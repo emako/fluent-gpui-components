@@ -18,18 +18,18 @@ This refactor was built directly from the following exact upstream vendor commit
 ## What Was Ported from Each Vendor
 
 - From **`vendor/fluxent`** (`330985260e9c735ed247e0198edee0d9d5a704de`):
-  - Exact WinUI 3 Light & Dark color token palettes (`src/theme.rs` ← `include/fluxent/flux_theme.h`, `src/theme/flux_theme_manager.c`).
-  - Exact InfoBar severity palettes (`src/theme.rs` ← `src/controls/draw/flux_info_bar_record.c`).
-  - Exact Fluent Design control metrics, corner radii, paddings, and dimensions (`src/theme.rs::metrics` ← `src/render/flux_fluent.h`).
-  - Full `Segoe Fluent Icons` lookup table (`src/icon.rs` ← `src/render/flux_icon.h`).
-  - Full per-frame WinUI 3 animation & motion engine (`src/motion.rs` + GPUI `window.request_animation_frame()`):
+  - Exact WinUI 3 Light & Dark color token palettes (`theme.rs` ← `include/fluxent/flux_theme.h`, `src/theme/flux_theme_manager.c`).
+  - Exact InfoBar severity palettes (`theme.rs` ← `src/controls/draw/flux_info_bar_record.c`).
+  - Exact Fluent Design control metrics, corner radii, paddings, and dimensions (`theme.rs::metrics` ← `src/render/flux_fluent.h`).
+  - Full `Segoe Fluent Icons` lookup table (`icon.rs` ← `src/render/flux_icon.h`).
+  - Full per-frame WinUI 3 animation & motion engine (`motion.rs` + GPUI `window.request_animation_frame()`):
     - Premultiplied linear-sRGB color interpolation & 4-channel state tweens (`flux_anim.h`: `83ms`/`110ms`/`167ms`/`250ms`).
     - Implicit property transitions with mid-flight retargeting (`flux_motion_implicit.c`).
     - Theme transitions with PVL stagger, unloading ghost retention & reorder delta glide (`flux_motion_lifecycle.c`).
     - Frame `NavigationTransitionInfo` (all 6 kinds + Back direction, outgoing & incoming tracks: `flux_motion_frame.c`).
     - `ConnectedAnimation` Gravity parabolic dip + dynamic elevation shadow, Direct, Basic (`flux_motion_connected.c`).
     - Control micro-animations: 260-frame 60fps Lottie Up/Down Chevron & 28-frame ComboBox bounce (`flux_animated_chevron.c`), CheckBox 3-point vector trim stroke, ToggleSwitch knob travel/hover-grow/press-stretch, RadioButton dot scale & press preview (`flux_toggle_record.c`), Slider inner thumb scale (`flux_value_record.c`), ProgressBar dual-bar 2.0s wave & ProgressRing 900°-cycle breathing arc (`flux_progress_record.c`), NavigationView 600ms elastic stretch-and-snap indicator pill (`flux_nav_view.c`), SplitView pane transitions (`flux_split_view.c`), and SelectorBar 167ms pill grow (`flux_selector_bar.c`).
-  - Visual design & interaction semantics for all WinUI 3 control families (`src/controls/`).
+  - Visual design & interaction semantics for all WinUI 3 control families (`controls/`).
 - From **`vendor/oxent`** (`48ba926ac749d5b2f8b49e89b4122c69305c81db`):
   - Ergonomic Rust control API surface, enums (`ThemeMode`, `Backdrop`, `ButtonStyle`, `CheckState`, `BadgeMode`, `InfoBarSeverity`, `NavKind`, `NavPaneMode`, `SplitViewDisplayMode`, `ImageStretch`, `TreeNode`, `TabView::on_move`).
   - Complete 62-entry, 49-control gallery architecture, search ranking + alias matching, and interactive pages in `../fluent-gpui-gallery`.
@@ -44,30 +44,34 @@ src/
 ├── fluent-gpui-components/     # Pure-Rust Fluent Design GPUI library
 │   ├── AGENTS.md               # This file
 │   ├── Cargo.toml
-│   └── src/
-│       ├── lib.rs
-│       ├── theme.rs            # FluentTheme, Light/Dark palettes, Backdrop, metrics
-│       ├── icon.rs             # Segoe Fluent Icons table & FontIcon
-│       ├── typography.rs       # WinUI 3 Type Ramp & FluentText
-│       ├── motion.rs           # Cubic-bezier solver, durations, tweens
-│       └── controls/
-│           ├── primitives.rs   # Card, Divider
-│           ├── basic_input.rs  # Button, IconButton, ToggleButton, RepeatButton,
-│           │                   # HyperlinkButton, DropDownButton, SplitButton,
-│           │                   # ToggleSplitButton, CheckBox, RadioButton(s),
-│           │                   # ToggleSwitch, Slider, ComboBox, RatingControl, ColorPicker
-│           ├── text_input.rs   # TextInputState, TextBox, PasswordBox, NumberBox, AutoSuggestBox
-│           ├── status.rs       # InfoBadge, InfoBar, ProgressBar, ProgressRing, ToolTip
-│           ├── layout.rs       # Expander, SplitView, PagerControl, ScrollBar
-│           ├── navigation.rs   # BreadcrumbBar, SelectorBar, TabView, NavigationView
-│           ├── menus.rs        # MenuBar, MenuFlyout, CommandBar, ContentDialog, TeachingTip
-│           ├── collections.rs  # ListView, ListBox, GridView, FlipView, PipsPager,
-│           │                   # TreeView, DetailsHeader, RefreshContainer
-│           ├── datetime.rs     # CalendarDate, ClockTime, CalendarView, DatePicker,
-│           │                   # TimePicker, LoopingSelector
-│           ├── media.rs        # PersonPicture, FluentImage
-│           └── windowing.rs    # TitleBar (draggable + Windows caption buttons)
+│   ├── lib.rs
+│   ├── theme.rs                # FluentTheme, Light/Dark palettes, Backdrop, metrics
+│   ├── icon.rs                 # Segoe Fluent Icons table & FontIcon
+│   ├── typography.rs           # WinUI 3 Type Ramp & FluentText
+│   ├── motion.rs               # Cubic-bezier solver, durations, tweens
+│   └── controls/
+│       ├── primitives.rs       # Card, Divider
+│       ├── basic_input.rs      # Button, IconButton, ToggleButton, RepeatButton,
+│       │                       # HyperlinkButton, DropDownButton, SplitButton,
+│       │                       # ToggleSplitButton, CheckBox, RadioButton(s),
+│       │                       # ToggleSwitch, Slider, ComboBox, RatingControl, ColorPicker
+│       ├── text_input.rs       # TextInputState, TextBox, PasswordBox, NumberBox, AutoSuggestBox
+│       ├── status.rs           # InfoBadge, InfoBar, ProgressBar, ProgressRing, ToolTip
+│       ├── layout.rs           # Expander, SplitView, PagerControl, ScrollBar
+│       ├── navigation.rs       # BreadcrumbBar, SelectorBar, TabView, NavigationView
+│       ├── menus.rs            # MenuBar, MenuFlyout, CommandBar, ContentDialog, TeachingTip
+│       ├── collections.rs      # ListView, ListBox, GridView, FlipView, PipsPager,
+│       │                       # TreeView, DetailsHeader, RefreshContainer
+│       ├── datetime.rs         # CalendarDate, ClockTime, CalendarView, DatePicker,
+│       │                       # TimePicker, LoopingSelector
+│       ├── media.rs            # PersonPicture, FluentImage
+│       └── windowing.rs        # TitleBar (draggable + Windows caption buttons)
 └── fluent-gpui-gallery/        # Interactive 49-page WinUI 3 Gallery binary
+    ├── Cargo.toml
+    ├── main.rs
+    ├── gallery_pages.rs
+    ├── state.rs
+    └── pages/
 ```
 
 ## Build, Test & Run
