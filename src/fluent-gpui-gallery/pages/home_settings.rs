@@ -4,8 +4,8 @@ use fluent_gpui_components::{
     rgb_bytes,
 };
 use gpui::{
-    AnyElement, Context, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement,
-    Styled, Window, div, px,
+    AnyElement, Context, InteractiveElement, IntoElement, ParentElement,
+    StatefulInteractiveElement, Styled, Window, div, px,
 };
 
 use crate::gallery_pages::{self, Page};
@@ -41,7 +41,11 @@ pub fn example_section(
                 .flex()
                 .flex_col()
                 .gap(px(4.0))
-                .child(fluent_text("Output:").style(TypeStyle::BodyStrong).size(12.0))
+                .child(
+                    fluent_text("Output:")
+                        .style(TypeStyle::BodyStrong)
+                        .size(12.0),
+                )
                 .child(fluent_text(out).size(13.0).secondary()),
         );
     }
@@ -55,7 +59,11 @@ pub fn example_section(
         .child(card().w_full().child(inner))
 }
 
-pub fn render_home(_app: &GalleryApp, _window: &mut Window, cx: &mut Context<GalleryApp>) -> AnyElement {
+pub fn render_home(
+    _app: &GalleryApp,
+    _window: &mut Window,
+    cx: &mut Context<GalleryApp>,
+) -> AnyElement {
     let accent = cx.fluent_theme().colors.accent_default;
 
     let tile = |icon: &str, title: &str, body: &str, target: Page| {
@@ -64,7 +72,11 @@ pub fn render_home(_app: &GalleryApp, _window: &mut Window, cx: &mut Context<Gal
             .flex_1()
             .min_w(px(210.0))
             .child(font_icon(icon.to_string()).size(22.0).color(accent))
-            .child(fluent_text(title.to_string()).style(TypeStyle::BodyStrong).size(15.0))
+            .child(
+                fluent_text(title.to_string())
+                    .style(TypeStyle::BodyStrong)
+                    .size(15.0),
+            )
             .child(fluent_text(body.to_string()).size(13.0).secondary())
             .child(
                 div().pt(px(4.0)).child(
@@ -145,7 +157,11 @@ pub fn render_category(
                         .gap(6.0)
                         .child(font_icon("ChevronRight").size(14.0).color(accent))
                         .child(fluent_text(name).style(TypeStyle::BodyStrong))
-                        .child(fluent_text("Open interactive sample").size(12.0).secondary()),
+                        .child(
+                            fluent_text("Open interactive sample")
+                                .size(12.0)
+                                .secondary(),
+                        ),
                 ),
         );
     }
@@ -155,7 +171,10 @@ pub fn render_category(
         .flex()
         .flex_col()
         .gap(px(20.0))
-        .child(page_header(gallery_pages::label(cat), gallery_pages::blurb(cat)))
+        .child(page_header(
+            gallery_pages::label(cat),
+            gallery_pages::blurb(cat),
+        ))
         .child(grid)
         .into_any_element()
 }

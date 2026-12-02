@@ -6,8 +6,7 @@ use fluent_gpui_components::{
     prop_mask, radio_buttons, rgb_bytes, rgba_bytes, rgba_u32, teaching_tip,
 };
 use gpui::{
-    AnyElement, Context, ElementId, FontWeight, IntoElement, ParentElement, Styled, Window, div,
-    px,
+    AnyElement, Context, ElementId, FontWeight, IntoElement, ParentElement, Styled, Window, div, px,
 };
 
 use crate::pages::home_settings::{example_section, page_header};
@@ -103,7 +102,10 @@ pub fn render_motion(
     let colors = cx.fluent_theme().colors.clone();
     let root_entity = cx.entity().clone();
 
-    let pill = |id: &str, label: &str, active: bool, cb: Box<dyn Fn(&mut GalleryApp, &mut Context<GalleryApp>)>| {
+    let pill = |id: &str,
+                label: &str,
+                active: bool,
+                cb: Box<dyn Fn(&mut GalleryApp, &mut Context<GalleryApp>)>| {
         let view = root_entity.clone();
         button(id.to_string(), label.to_string())
             .style(if active {
@@ -170,59 +172,102 @@ pub fn render_motion(
                     .flex()
                     .flex_wrap()
                     .gap(px(6.0))
-                    .child(pill("imp-m-op", "Opacity", app.imp_mask & prop_mask::OPACITY != 0, Box::new(|a, _| a.imp_mask ^= prop_mask::OPACITY)))
-                    .child(pill("imp-m-tr", "Translate", app.imp_mask & prop_mask::TRANSLATE_X != 0, Box::new(|a, _| a.imp_mask ^= prop_mask::TRANSLATE)))
-                    .child(pill("imp-m-sc", "Scale", app.imp_mask & prop_mask::SCALE_X != 0, Box::new(|a, _| a.imp_mask ^= prop_mask::SCALE)))
-                    .child(pill("imp-m-rot", "Rotation", app.imp_mask & prop_mask::ROTATION != 0, Box::new(|a, _| a.imp_mask ^= prop_mask::ROTATION)))
-                    .child(pill("imp-m-br", "Brush", app.imp_mask & prop_mask::BACKGROUND != 0, Box::new(|a, _| a.imp_mask ^= prop_mask::BACKGROUND | prop_mask::BORDER_COLOR)))
-                    .child(pill("imp-m-rad", "Radius", app.imp_mask & prop_mask::CORNER_RADIUS != 0, Box::new(|a, _| a.imp_mask ^= prop_mask::CORNER_RADIUS))),
+                    .child(pill(
+                        "imp-m-op",
+                        "Opacity",
+                        app.imp_mask & prop_mask::OPACITY != 0,
+                        Box::new(|a, _| a.imp_mask ^= prop_mask::OPACITY),
+                    ))
+                    .child(pill(
+                        "imp-m-tr",
+                        "Translate",
+                        app.imp_mask & prop_mask::TRANSLATE_X != 0,
+                        Box::new(|a, _| a.imp_mask ^= prop_mask::TRANSLATE),
+                    ))
+                    .child(pill(
+                        "imp-m-sc",
+                        "Scale",
+                        app.imp_mask & prop_mask::SCALE_X != 0,
+                        Box::new(|a, _| a.imp_mask ^= prop_mask::SCALE),
+                    ))
+                    .child(pill(
+                        "imp-m-rot",
+                        "Rotation",
+                        app.imp_mask & prop_mask::ROTATION != 0,
+                        Box::new(|a, _| a.imp_mask ^= prop_mask::ROTATION),
+                    ))
+                    .child(pill(
+                        "imp-m-br",
+                        "Brush",
+                        app.imp_mask & prop_mask::BACKGROUND != 0,
+                        Box::new(|a, _| {
+                            a.imp_mask ^= prop_mask::BACKGROUND | prop_mask::BORDER_COLOR
+                        }),
+                    ))
+                    .child(pill(
+                        "imp-m-rad",
+                        "Radius",
+                        app.imp_mask & prop_mask::CORNER_RADIUS != 0,
+                        Box::new(|a, _| a.imp_mask ^= prop_mask::CORNER_RADIUS),
+                    )),
             )
             .child(
                 div()
                     .flex()
                     .gap(px(8.0))
-                    .child(pill("imp-st-a", "State A", app.imp_step == 0, Box::new(|a, _| a.imp_step = 0)))
-                    .child(pill("imp-st-b", "State B", app.imp_step == 1, Box::new(|a, _| a.imp_step = 1)))
-                    .child(pill("imp-st-c", "State C", app.imp_step == 2, Box::new(|a, _| a.imp_step = 2))),
+                    .child(pill(
+                        "imp-st-a",
+                        "State A",
+                        app.imp_step == 0,
+                        Box::new(|a, _| a.imp_step = 0),
+                    ))
+                    .child(pill(
+                        "imp-st-b",
+                        "State B",
+                        app.imp_step == 1,
+                        Box::new(|a, _| a.imp_step = 1),
+                    ))
+                    .child(pill(
+                        "imp-st-c",
+                        "State C",
+                        app.imp_step == 2,
+                        Box::new(|a, _| a.imp_step = 2),
+                    )),
             )
             .child(
-                div()
-                    .relative()
-                    .w_full()
-                    .h(px(92.0))
-                    .child(
-                        div()
-                            .absolute()
-                            .left(px(imp.tx))
-                            .top(px(8.0 + imp.ty))
-                            .w(px(180.0 * imp.sx))
-                            .h(px(64.0 * imp.sy))
-                            .rounded(px(imp.corner_radius))
-                            .bg(imp.background)
-                            .border_2()
-                            .border_color(imp.border_color)
-                            .opacity(imp.opacity)
-                            .px(px(14.0))
-                            .flex()
-                            .flex_col()
-                            .justify_center()
-                            .child(
-                                div()
-                                    .text_size(px(13.0))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(rgb_bytes(255, 255, 255))
-                                    .child("Implicit Target"),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(11.0))
-                                    .text_color(rgba_bytes(255, 255, 255, 0xd8))
-                                    .child(format!(
-                                        "x:{:.0} s:{:.2} r:{:.0}px rot:{:.1}°",
-                                        imp.tx, imp.sx, imp.corner_radius, imp.rotation
-                                    )),
-                            ),
-                    ),
+                div().relative().w_full().h(px(92.0)).child(
+                    div()
+                        .absolute()
+                        .left(px(imp.tx))
+                        .top(px(8.0 + imp.ty))
+                        .w(px(180.0 * imp.sx))
+                        .h(px(64.0 * imp.sy))
+                        .rounded(px(imp.corner_radius))
+                        .bg(imp.background)
+                        .border_2()
+                        .border_color(imp.border_color)
+                        .opacity(imp.opacity)
+                        .px(px(14.0))
+                        .flex()
+                        .flex_col()
+                        .justify_center()
+                        .child(
+                            div()
+                                .text_size(px(13.0))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(rgb_bytes(255, 255, 255))
+                                .child("Implicit Target"),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(11.0))
+                                .text_color(rgba_bytes(255, 255, 255, 0xd8))
+                                .child(format!(
+                                    "x:{:.0} s:{:.2} r:{:.0}px rot:{:.1}°",
+                                    imp.tx, imp.sx, imp.corner_radius, imp.rotation
+                                )),
+                        ),
+                ),
             ),
         None,
     );
@@ -279,11 +324,36 @@ pub fn render_motion(
                     .flex()
                     .flex_wrap()
                     .gap(px(6.0))
-                    .child(pill("th-ent", "Entrance", app.theme_kind == ThemeTransitionKind::Entrance, Box::new(|a, _| a.theme_kind = ThemeTransitionKind::Entrance)))
-                    .child(pill("th-add", "AddDelete", app.theme_kind == ThemeTransitionKind::AddDelete, Box::new(|a, _| a.theme_kind = ThemeTransitionKind::AddDelete)))
-                    .child(pill("th-cnt", "Content", app.theme_kind == ThemeTransitionKind::Content, Box::new(|a, _| a.theme_kind = ThemeTransitionKind::Content)))
-                    .child(pill("th-reo", "Reorder", app.theme_kind == ThemeTransitionKind::Reorder, Box::new(|a, _| a.theme_kind = ThemeTransitionKind::Reorder)))
-                    .child(pill("th-pop", "Popup", app.theme_kind == ThemeTransitionKind::Popup, Box::new(|a, _| a.theme_kind = ThemeTransitionKind::Popup))),
+                    .child(pill(
+                        "th-ent",
+                        "Entrance",
+                        app.theme_kind == ThemeTransitionKind::Entrance,
+                        Box::new(|a, _| a.theme_kind = ThemeTransitionKind::Entrance),
+                    ))
+                    .child(pill(
+                        "th-add",
+                        "AddDelete",
+                        app.theme_kind == ThemeTransitionKind::AddDelete,
+                        Box::new(|a, _| a.theme_kind = ThemeTransitionKind::AddDelete),
+                    ))
+                    .child(pill(
+                        "th-cnt",
+                        "Content",
+                        app.theme_kind == ThemeTransitionKind::Content,
+                        Box::new(|a, _| a.theme_kind = ThemeTransitionKind::Content),
+                    ))
+                    .child(pill(
+                        "th-reo",
+                        "Reorder",
+                        app.theme_kind == ThemeTransitionKind::Reorder,
+                        Box::new(|a, _| a.theme_kind = ThemeTransitionKind::Reorder),
+                    ))
+                    .child(pill(
+                        "th-pop",
+                        "Popup",
+                        app.theme_kind == ThemeTransitionKind::Popup,
+                        Box::new(|a, _| a.theme_kind = ThemeTransitionKind::Popup),
+                    )),
             )
             .child(
                 div()
@@ -351,7 +421,11 @@ pub fn render_motion(
                     .h_full()
                     .padding(14.0)
                     .gap(4.0)
-                    .child(fluent_text(format!("Subpage {title}")).style(TypeStyle::BodyStrong).size(16.0))
+                    .child(
+                        fluent_text(format!("Subpage {title}"))
+                            .style(TypeStyle::BodyStrong)
+                            .size(16.0),
+                    )
                     .child(
                         fluent_text(if app.frame_back {
                             "Direction: Back"
@@ -366,13 +440,10 @@ pub fn render_motion(
 
     let v_fb = cx.entity().clone();
     let v_fn = cx.entity().clone();
-    let mut frame_stage = div()
-        .relative()
-        .w(px(480.0))
-        .h(px(94.0))
-        .overflow_hidden();
+    let mut frame_stage = div().relative().w(px(480.0)).h(px(94.0)).overflow_hidden();
     if let Some((out_key, out_pose)) = frame_sample.outgoing {
-        frame_stage = frame_stage.child(subpage_card((out_key.saturating_sub(1)) as usize, out_pose));
+        frame_stage =
+            frame_stage.child(subpage_card((out_key.saturating_sub(1)) as usize, out_pose));
     }
     frame_stage = frame_stage.child(subpage_card(app.frame_page, frame_sample.incoming));
 
@@ -388,12 +459,42 @@ pub fn render_motion(
                     .flex()
                     .flex_wrap()
                     .gap(px(6.0))
-                    .child(pill("fr-ent", "Entrance", app.frame_kind == NavTransitionKind::Entrance, Box::new(|a, _| a.frame_kind = NavTransitionKind::Entrance)))
-                    .child(pill("fr-sr", "SlideRight", app.frame_kind == NavTransitionKind::SlideRight, Box::new(|a, _| a.frame_kind = NavTransitionKind::SlideRight)))
-                    .child(pill("fr-sl", "SlideLeft", app.frame_kind == NavTransitionKind::SlideLeft, Box::new(|a, _| a.frame_kind = NavTransitionKind::SlideLeft)))
-                    .child(pill("fr-sb", "SlideBottom", app.frame_kind == NavTransitionKind::SlideBottom, Box::new(|a, _| a.frame_kind = NavTransitionKind::SlideBottom)))
-                    .child(pill("fr-dr", "DrillIn", app.frame_kind == NavTransitionKind::DrillIn, Box::new(|a, _| a.frame_kind = NavTransitionKind::DrillIn)))
-                    .child(pill("fr-sup", "Suppress", app.frame_kind == NavTransitionKind::Suppress, Box::new(|a, _| a.frame_kind = NavTransitionKind::Suppress))),
+                    .child(pill(
+                        "fr-ent",
+                        "Entrance",
+                        app.frame_kind == NavTransitionKind::Entrance,
+                        Box::new(|a, _| a.frame_kind = NavTransitionKind::Entrance),
+                    ))
+                    .child(pill(
+                        "fr-sr",
+                        "SlideRight",
+                        app.frame_kind == NavTransitionKind::SlideRight,
+                        Box::new(|a, _| a.frame_kind = NavTransitionKind::SlideRight),
+                    ))
+                    .child(pill(
+                        "fr-sl",
+                        "SlideLeft",
+                        app.frame_kind == NavTransitionKind::SlideLeft,
+                        Box::new(|a, _| a.frame_kind = NavTransitionKind::SlideLeft),
+                    ))
+                    .child(pill(
+                        "fr-sb",
+                        "SlideBottom",
+                        app.frame_kind == NavTransitionKind::SlideBottom,
+                        Box::new(|a, _| a.frame_kind = NavTransitionKind::SlideBottom),
+                    ))
+                    .child(pill(
+                        "fr-dr",
+                        "DrillIn",
+                        app.frame_kind == NavTransitionKind::DrillIn,
+                        Box::new(|a, _| a.frame_kind = NavTransitionKind::DrillIn),
+                    ))
+                    .child(pill(
+                        "fr-sup",
+                        "Suppress",
+                        app.frame_kind == NavTransitionKind::Suppress,
+                        Box::new(|a, _| a.frame_kind = NavTransitionKind::Suppress),
+                    )),
             )
             .child(
                 div()
@@ -406,13 +507,17 @@ pub fn render_motion(
                             cx.notify();
                         });
                     }))
-                    .child(button("fr-next", "Next page").accent().on_click(move |_, cx| {
-                        v_fn.update(cx, |a, cx| {
-                            a.frame_back = false;
-                            a.frame_page = (a.frame_page + 1) % 4;
-                            cx.notify();
-                        });
-                    })),
+                    .child(
+                        button("fr-next", "Next page")
+                            .accent()
+                            .on_click(move |_, cx| {
+                                v_fn.update(cx, |a, cx| {
+                                    a.frame_back = false;
+                                    a.frame_page = (a.frame_page + 1) % 4;
+                                    cx.notify();
+                                });
+                            }),
+                    ),
             )
             .child(frame_stage),
         None,
@@ -467,7 +572,11 @@ pub fn render_motion(
                 .flex()
                 .flex_col()
                 .gap(px(4.0))
-                .child(fluent_text("Coordinated Details").style(TypeStyle::BodyStrong).size(15.0))
+                .child(
+                    fluent_text("Coordinated Details")
+                        .style(TypeStyle::BodyStrong)
+                        .size(15.0),
+                )
                 .child(
                     fluent_text("Flies smoothly alongside the hero element")
                         .size(12.0)
@@ -480,11 +589,17 @@ pub fn render_motion(
                 .absolute()
                 .left(px(116.0))
                 .top(px(40.0))
-                .opacity(if flight.active { 1.0 - flight.progress } else { 1.0 })
+                .opacity(if flight.active {
+                    1.0 - flight.progress
+                } else {
+                    1.0
+                })
                 .child(
-                    fluent_text("Thumbnail state — pick Gravity / Direct / Basic and click Expand detail")
-                        .size(12.0)
-                        .secondary(),
+                    fluent_text(
+                        "Thumbnail state — pick Gravity / Direct / Basic and click Expand detail",
+                    )
+                    .size(12.0)
+                    .secondary(),
                 ),
         );
     }
@@ -540,9 +655,24 @@ pub fn render_motion(
                     .flex()
                     .flex_wrap()
                     .gap(px(6.0))
-                    .child(pill("cn-grv", "Gravity", app.conn_kind == ConnectedKind::Gravity, Box::new(|a, _| a.conn_kind = ConnectedKind::Gravity)))
-                    .child(pill("cn-dir", "Direct", app.conn_kind == ConnectedKind::Direct, Box::new(|a, _| a.conn_kind = ConnectedKind::Direct)))
-                    .child(pill("cn-bas", "Basic", app.conn_kind == ConnectedKind::Basic, Box::new(|a, _| a.conn_kind = ConnectedKind::Basic)))
+                    .child(pill(
+                        "cn-grv",
+                        "Gravity",
+                        app.conn_kind == ConnectedKind::Gravity,
+                        Box::new(|a, _| a.conn_kind = ConnectedKind::Gravity),
+                    ))
+                    .child(pill(
+                        "cn-dir",
+                        "Direct",
+                        app.conn_kind == ConnectedKind::Direct,
+                        Box::new(|a, _| a.conn_kind = ConnectedKind::Direct),
+                    ))
+                    .child(pill(
+                        "cn-bas",
+                        "Basic",
+                        app.conn_kind == ConnectedKind::Basic,
+                        Box::new(|a, _| a.conn_kind = ConnectedKind::Basic),
+                    ))
                     .child(
                         button(
                             "cn-toggle",
@@ -796,7 +926,11 @@ pub fn render_menus(app: &GalleryApp, _w: &mut Window, cx: &mut Context<GalleryA
         .into_any_element()
 }
 
-pub fn render_dialog(app: &GalleryApp, _w: &mut Window, cx: &mut Context<GalleryApp>) -> AnyElement {
+pub fn render_dialog(
+    app: &GalleryApp,
+    _w: &mut Window,
+    cx: &mut Context<GalleryApp>,
+) -> AnyElement {
     let v_open = cx.entity().clone();
     let v_prim = cx.entity().clone();
     let v_sec = cx.entity().clone();
@@ -813,12 +947,14 @@ pub fn render_dialog(app: &GalleryApp, _w: &mut Window, cx: &mut Context<Gallery
         ))
         .child(example_section(
             "Open a ContentDialog and choose an action.",
-            button("dlg-open", "Show ContentDialog").accent().on_click(move |_, cx| {
-                v_open.update(cx, |a, cx| {
-                    a.dialog_open = true;
-                    cx.notify();
-                });
-            }),
+            button("dlg-open", "Show ContentDialog")
+                .accent()
+                .on_click(move |_, cx| {
+                    v_open.update(cx, |a, cx| {
+                        a.dialog_open = true;
+                        cx.notify();
+                    });
+                }),
             Some(format!("Result: {}", app.dialog_result)),
         ));
 

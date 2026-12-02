@@ -49,7 +49,12 @@ impl RenderOnce for BreadcrumbBar {
         let text_secondary = colors.text_secondary;
         let on_select = self.on_select;
 
-        let mut row = div().id(self.id).flex().flex_wrap().items_center().gap(px(4.0));
+        let mut row = div()
+            .id(self.id)
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(px(4.0));
         for (i, label) in self.items.into_iter().enumerate() {
             let is_last = i + 1 == len;
             let cb = on_select.clone();
@@ -64,7 +69,11 @@ impl RenderOnce for BreadcrumbBar {
                 } else {
                     FontWeight::NORMAL
                 })
-                .text_color(if is_last { text_primary } else { text_secondary })
+                .text_color(if is_last {
+                    text_primary
+                } else {
+                    text_secondary
+                })
                 .child(label);
             if !is_last {
                 item = item.cursor_pointer().hover(move |s| s.bg(hover_bg));
@@ -367,7 +376,11 @@ impl RenderOnce for TabView {
                 });
 
             if is_sel {
-                item = item.border_t_1().border_l_1().border_r_1().border_color(border);
+                item = item
+                    .border_t_1()
+                    .border_l_1()
+                    .border_r_1()
+                    .border_color(border);
             } else {
                 item = item.hover(move |s| s.bg(hover_bg));
             }
@@ -674,9 +687,11 @@ impl RenderOnce for NavigationView {
                 .items_center()
                 .gap(px(4.0));
 
-            for item in self.items.into_iter().filter(|it| {
-                it.visible && matches!(it.kind, NavKind::Item | NavKind::Footer)
-            }) {
+            for item in self
+                .items
+                .into_iter()
+                .filter(|it| it.visible && matches!(it.kind, NavKind::Item | NavKind::Footer))
+            {
                 let is_sel = item.id == selected;
                 let item_id = item.id;
                 let cb = self.on_select.clone();
@@ -800,14 +815,8 @@ impl RenderOnce for NavigationView {
         }
 
         let ind_visual = if let Some(target_top) = selected_main_pill_top {
-            let ind = FluentAnimator::step_nav_indicator(
-                key,
-                selected,
-                target_top,
-                PILL_LEN,
-                window,
-                cx,
-            );
+            let ind =
+                FluentAnimator::step_nav_indicator(key, selected, target_top, PILL_LEN, window, cx);
             Some((ind.top_px, ind.length_px))
         } else {
             FluentAnimator::reset_nav_indicator(key, cx);
@@ -1000,23 +1009,18 @@ impl RenderOnce for NavigationView {
             pane = pane.child(footer_items);
         }
 
-        div()
-            .id(self.id)
-            .size_full()
-            .flex()
-            .child(pane)
-            .child(
-                div()
-                    .flex_1()
-                    .h_full()
-                    .rounded_tl(px(metrics::CARD_CORNER_RADIUS))
-                    .bg(layer_bg)
-                    .border_t_1()
-                    .border_l_1()
-                    .border_color(card_border)
-                    .overflow_hidden()
-                    .children(self.content),
-            )
+        div().id(self.id).size_full().flex().child(pane).child(
+            div()
+                .flex_1()
+                .h_full()
+                .rounded_tl(px(metrics::CARD_CORNER_RADIUS))
+                .bg(layer_bg)
+                .border_t_1()
+                .border_l_1()
+                .border_color(card_border)
+                .overflow_hidden()
+                .children(self.content),
+        )
     }
 }
 

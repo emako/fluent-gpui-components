@@ -6,8 +6,8 @@ use fluent_gpui_components::{
     radio_buttons, rgba_u32, selector_bar, slider, tab_view, text_box, title_bar, tooltip,
 };
 use gpui::{
-    AnyElement, Context, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement,
-    Styled, Window, div, px,
+    AnyElement, Context, InteractiveElement, IntoElement, ParentElement,
+    StatefulInteractiveElement, Styled, Window, div, px,
 };
 
 use crate::pages::home_settings::{example_section, page_header};
@@ -35,28 +35,26 @@ pub fn render_breadcrumb(
                 .flex()
                 .flex_col()
                 .gap(px(12.0))
-                .child(
-                    breadcrumb_bar("bc-main", app.crumbs.clone()).on_select(move |idx, _, cx| {
+                .child(breadcrumb_bar("bc-main", app.crumbs.clone()).on_select(
+                    move |idx, _, cx| {
                         v_sel.update(cx, |a, cx| {
                             a.crumbs.truncate(idx + 1);
                             cx.notify();
                         });
-                    }),
-                )
-                .child(
-                    button("bc-reset", "Reset path").on_click(move |_, cx| {
-                        v_rst.update(cx, |a, cx| {
-                            a.crumbs = vec![
-                                "Home".into(),
-                                "QuickLook".into(),
-                                "src".into(),
-                                "ui".into(),
-                                "fluent-gpui-components".into(),
-                            ];
-                            cx.notify();
-                        });
-                    }),
-                ),
+                    },
+                ))
+                .child(button("bc-reset", "Reset path").on_click(move |_, cx| {
+                    v_rst.update(cx, |a, cx| {
+                        a.crumbs = vec![
+                            "Home".into(),
+                            "QuickLook".into(),
+                            "src".into(),
+                            "ui".into(),
+                            "fluent-gpui-components".into(),
+                        ];
+                        cx.notify();
+                    });
+                })),
             Some(app.crumbs.join(" / ")),
         ))
         .into_any_element()
@@ -75,7 +73,14 @@ pub fn render_nav_view(
         NavItem::item(4, Some("Folder"), "Documents"),
         NavItem::footer(5, Some("Settings"), "Preferences"),
     ];
-    let labels = ["Dashboard", "Inbox", "Calendar", "", "Documents", "Preferences"];
+    let labels = [
+        "Dashboard",
+        "Inbox",
+        "Calendar",
+        "",
+        "Documents",
+        "Preferences",
+    ];
     let cur = labels.get(app.mini_nav_sel).copied().unwrap_or("Dashboard");
     let v_sel = cx.entity().clone();
     let v_cmp = cx.entity().clone();
@@ -116,9 +121,10 @@ pub fn render_nav_view(
                                 NavPaneMode::Left
                             })
                             .content(
-                                div()
-                                    .p(px(20.0))
-                                    .child(fluent_text(format!("Active section: {cur}")).style(TypeStyle::Subtitle)),
+                                div().p(px(20.0)).child(
+                                    fluent_text(format!("Active section: {cur}"))
+                                        .style(TypeStyle::Subtitle),
+                                ),
                             )
                             .on_select(move |id, _, cx| {
                                 v_sel.update(cx, |a, cx| {
@@ -330,16 +336,14 @@ pub fn render_infobar(
             "Status banners for Informational, Success, Warning, and Error states.",
         ))
         .child(stack)
-        .child(
-            div().child(
-                button("ib-restore", "Restore all info bars").on_click(move |_, cx| {
-                    v_rst.update(cx, |a, cx| {
-                        a.infobar_open = [true; 4];
-                        cx.notify();
-                    });
-                }),
-            ),
-        )
+        .child(div().child(
+            button("ib-restore", "Restore all info bars").on_click(move |_, cx| {
+                v_rst.update(cx, |a, cx| {
+                    a.infobar_open = [true; 4];
+                    cx.notify();
+                });
+            }),
+        ))
         .into_any_element()
 }
 
@@ -479,9 +483,10 @@ pub fn render_tooltip(
                         });
                     }),
                 )
-                .children(app.tooltip_preview.then(|| {
-                    tooltip("Opens the QuickLook file inspector (Space)")
-                })),
+                .children(
+                    app.tooltip_preview
+                        .then(|| tooltip("Opens the QuickLook file inspector (Space)")),
+                ),
             None,
         ))
         .into_any_element()
@@ -869,7 +874,12 @@ pub fn render_drag_drop(
                         cx.notify();
                     });
                 })
-                .child(div().text_size(px(14.0)).text_color(text_primary).child(item.clone()))
+                .child(
+                    div()
+                        .text_size(px(14.0))
+                        .text_color(text_primary)
+                        .child(item.clone()),
+                )
                 .child(
                     div()
                         .flex()

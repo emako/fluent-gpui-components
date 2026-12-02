@@ -1,6 +1,6 @@
 use fluent_gpui_components::{
-    ButtonStyle, CheckState, FluentAnimator, MenuFlyoutEntry, PopupPlacement,
-    anchor_bounds_tracker, anim_key, button, checkbox, color_picker, combo_box,
+    ButtonStyle, CheckState, FluentAnimator, MenuFlyoutEntry, PopupPlacement, SliderSnap,
+    TickPlacement, anchor_bounds_tracker, anim_key, button, checkbox, color_picker, combo_box,
     compute_popup_position, dropdown_button, hyperlink_button, icon_button, menu_flyout,
     radio_button, radio_buttons, rating_control, repeat_button, rgb_bytes, slider, split_button,
     toggle_button, toggle_split_button, toggle_switch,
@@ -52,25 +52,28 @@ pub fn render_button(app: &GalleryApp, w: &mut Window, cx: &mut Context<GalleryA
             let v_dismiss = cx.entity().clone();
             dd_col = dd_col.child(
                 deferred(
-                    anchored().position(point(px(pos.x), px(pos.y))).snap_to_window().child(
-                        div()
-                            .on_mouse_down_out(move |_, _, cx| {
-                                v_dismiss.update(cx, |a, cx| {
-                                    a.dropdown_open = false;
-                                    cx.notify();
-                                });
-                            })
-                            .child(menu_flyout("dd-flyout", entries).on_select(
-                                move |idx, _, cx| {
-                                    let picked = choices[idx].to_string();
-                                    v7.update(cx, |a, cx| {
-                                        a.dropdown_choice = picked;
+                    anchored()
+                        .position(point(px(pos.x), px(pos.y)))
+                        .snap_to_window()
+                        .child(
+                            div()
+                                .on_mouse_down_out(move |_, _, cx| {
+                                    v_dismiss.update(cx, |a, cx| {
                                         a.dropdown_open = false;
                                         cx.notify();
                                     });
-                                },
-                            )),
-                    ),
+                                })
+                                .child(menu_flyout("dd-flyout", entries).on_select(
+                                    move |idx, _, cx| {
+                                        let picked = choices[idx].to_string();
+                                        v7.update(cx, |a, cx| {
+                                            a.dropdown_choice = picked;
+                                            a.dropdown_open = false;
+                                            cx.notify();
+                                        });
+                                    },
+                                )),
+                        ),
                 )
                 .with_priority(10),
             );
@@ -211,24 +214,27 @@ pub fn render_split(app: &GalleryApp, w: &mut Window, cx: &mut Context<GalleryAp
             let v_dismiss = cx.entity().clone();
             col = col.child(
                 deferred(
-                    anchored().position(point(px(pos.x), px(pos.y))).snap_to_window().child(
-                        div()
-                            .on_mouse_down_out(move |_, _, cx| {
-                                v_dismiss.update(cx, |a, cx| {
-                                    a.split_flyout_open = false;
-                                    cx.notify();
-                                });
-                            })
-                            .child(menu_flyout("split-fly", entries).on_select(
-                                move |idx, _, cx| {
-                                    v3.update(cx, |a, cx| {
-                                        a.split_swatch_idx = idx;
+                    anchored()
+                        .position(point(px(pos.x), px(pos.y)))
+                        .snap_to_window()
+                        .child(
+                            div()
+                                .on_mouse_down_out(move |_, _, cx| {
+                                    v_dismiss.update(cx, |a, cx| {
                                         a.split_flyout_open = false;
                                         cx.notify();
                                     });
-                                },
-                            )),
-                    ),
+                                })
+                                .child(menu_flyout("split-fly", entries).on_select(
+                                    move |idx, _, cx| {
+                                        v3.update(cx, |a, cx| {
+                                            a.split_swatch_idx = idx;
+                                            a.split_flyout_open = false;
+                                            cx.notify();
+                                        });
+                                    },
+                                )),
+                        ),
                 )
                 .with_priority(10),
             );
@@ -302,25 +308,28 @@ pub fn render_toggle_split(
             let v_dismiss = cx.entity().clone();
             col = col.child(
                 deferred(
-                    anchored().position(point(px(pos.x), px(pos.y))).snap_to_window().child(
-                        div()
-                            .on_mouse_down_out(move |_, _, cx| {
-                                v_dismiss.update(cx, |a, cx| {
-                                    a.toggle_split_open = false;
-                                    cx.notify();
-                                });
-                            })
-                            .child(menu_flyout("tsplit-fly", entries).on_select(
-                                move |idx, _, cx| {
-                                    v3.update(cx, |a, cx| {
-                                        a.toggle_split_mode = idx;
-                                        a.toggle_split_on = true;
+                    anchored()
+                        .position(point(px(pos.x), px(pos.y)))
+                        .snap_to_window()
+                        .child(
+                            div()
+                                .on_mouse_down_out(move |_, _, cx| {
+                                    v_dismiss.update(cx, |a, cx| {
                                         a.toggle_split_open = false;
                                         cx.notify();
                                     });
-                                },
-                            )),
-                    ),
+                                })
+                                .child(menu_flyout("tsplit-fly", entries).on_select(
+                                    move |idx, _, cx| {
+                                        v3.update(cx, |a, cx| {
+                                            a.toggle_split_mode = idx;
+                                            a.toggle_split_on = true;
+                                            a.toggle_split_open = false;
+                                            cx.notify();
+                                        });
+                                    },
+                                )),
+                        ),
                 )
                 .with_priority(10),
             );
@@ -716,8 +725,11 @@ pub fn render_slider(
     _w: &mut Window,
     cx: &mut Context<GalleryApp>,
 ) -> AnyElement {
-    let v1 = cx.entity().clone();
-    let v2 = cx.entity().clone();
+    let v_basic = cx.entity().clone();
+    let v_step = cx.entity().clone();
+    let v_tick = cx.entity().clone();
+    let v_vert = cx.entity().clone();
+    let v_range = cx.entity().clone();
     div()
         .w_full()
         .flex()
@@ -725,39 +737,90 @@ pub fn render_slider(
         .gap(px(20.0))
         .child(page_header(
             "Slider",
-            "WinUI 3 range slider with accent active track and dual-ring thumb.",
+            "Use a Slider when users should be able to set a value along a continuous or stepped range.",
         ))
         .child(example_section(
-            "Standard 0..100 Slider (drag the thumb, or click anywhere along the track).",
-            slider("sl-vol")
-                .header("Volume")
-                .range(0.0, 100.0)
-                .step(1.0)
-                .value(app.slider_val)
-                .width(280.0)
+            "A simple Slider.",
+            slider("sl-basic")
+                .width(300.0)
+                .value(app.slider_basic)
+                .show_value(false)
                 .on_change(move |val, _, cx| {
-                    v1.update(cx, |a, cx| {
-                        a.slider_val = val;
+                    v_basic.update(cx, |a, cx| {
+                        a.slider_basic = val;
                         cx.notify();
                     });
                 }),
-            Some(format!("Volume: {:.0}%", app.slider_val)),
+            Some(format!("{:.0}", app.slider_basic)),
         ))
         .child(example_section(
-            "Stepped decimal Slider (0.0..5.0, step 0.25).",
+            "A Slider with range and steps specified.",
             slider("sl-step")
-                .header("Zoom factor")
-                .range(0.0, 5.0)
-                .step(0.25)
-                .value(app.slider_step_val)
-                .width(280.0)
+                .width(300.0)
+                .range(500.0, 1000.0)
+                .value(app.slider_step)
+                .step(10.0)
+                .small_change(10.0)
+                .large_change(100.0)
+                .show_value(false)
                 .on_change(move |val, _, cx| {
-                    v2.update(cx, |a, cx| {
-                        a.slider_step_val = val;
+                    v_step.update(cx, |a, cx| {
+                        a.slider_step = val;
                         cx.notify();
                     });
                 }),
-            Some(format!("Zoom: {:.2}x", app.slider_step_val)),
+            Some(format!("{:.0}", app.slider_step)),
+        ))
+        .child(example_section(
+            "A Slider with tick marks.",
+            slider("sl-tick")
+                .width(300.0)
+                .value(app.slider_tick)
+                .tick(20.0)
+                .tick_placement(TickPlacement::Outside)
+                .snap_to(SliderSnap::Ticks)
+                .show_value(false)
+                .on_change(move |val, _, cx| {
+                    v_tick.update(cx, |a, cx| {
+                        a.slider_tick = val;
+                        cx.notify();
+                    });
+                }),
+            Some(format!("{:.0}", app.slider_tick)),
+        ))
+        .child(example_section(
+            "A vertical Slider: arrow keys move it, the minimum sits at the bottom.",
+            slider("sl-vert")
+                .vertical(true)
+                .height(180.0)
+                .value(app.slider_vert)
+                .tick(20.0)
+                .tick_placement(TickPlacement::Outside)
+                .show_value(false)
+                .on_change(move |val, _, cx| {
+                    v_vert.update(cx, |a, cx| {
+                        a.slider_vert = val;
+                        cx.notify();
+                    });
+                }),
+            Some(format!("{:.0}", app.slider_vert)),
+        ))
+        .child(example_section(
+            "A range Slider: two thumbs that cannot cross, each reachable with Tab.",
+            slider("sl-range")
+                .width(300.0)
+                .range_values(app.slider_lo, app.slider_hi)
+                .tick(10.0)
+                .tick_placement(TickPlacement::Outside)
+                .show_value(false)
+                .on_range(move |lo, hi, _, cx| {
+                    v_range.update(cx, |a, cx| {
+                        a.slider_lo = lo;
+                        a.slider_hi = hi;
+                        cx.notify();
+                    });
+                }),
+            Some(format!("{:.0} - {:.0}", app.slider_lo, app.slider_hi)),
         ))
         .into_any_element()
 }

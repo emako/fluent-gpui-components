@@ -142,13 +142,7 @@ pub fn render_looping(
     cx: &mut Context<GalleryApp>,
 ) -> AnyElement {
     let cities = [
-        "Seattle",
-        "Tokyo",
-        "Shanghai",
-        "London",
-        "Berlin",
-        "Sydney",
-        "Toronto",
+        "Seattle", "Tokyo", "Shanghai", "London", "Berlin", "Sydney", "Toronto",
     ];
     let v = cx.entity().clone();
     div()
@@ -170,7 +164,10 @@ pub fn render_looping(
                         cx.notify();
                     });
                 }),
-            Some(format!("Selected: {}", cities[app.looping_idx % cities.len()])),
+            Some(format!(
+                "Selected: {}",
+                cities[app.looping_idx % cities.len()]
+            )),
         ))
         .into_any_element()
 }
@@ -245,7 +242,11 @@ pub fn render_split_view(
         .flex_col()
         .gap(px(8.0))
         .child(fluent_text("SplitView Pane").size(14.0))
-        .child(fluent_text("Inline, Overlay, or Compact").size(12.0).secondary());
+        .child(
+            fluent_text("Inline, Overlay, or Compact")
+                .size(12.0)
+                .secondary(),
+        );
 
     let content = div()
         .flex()

@@ -82,10 +82,9 @@ impl PersonPicture {
             (0x00, 0x5A, 0x9E),
             (0x74, 0x4D, 0xA9),
         ];
-        let hash: usize = self
-            .display_name
-            .bytes()
-            .fold(0usize, |acc, b| acc.wrapping_mul(31).wrapping_add(b as usize));
+        let hash: usize = self.display_name.bytes().fold(0usize, |acc, b| {
+            acc.wrapping_mul(31).wrapping_add(b as usize)
+        });
         let (r, g, b) = PALETTE[hash % PALETTE.len()];
         rgb_bytes(r, g, b)
     }
@@ -158,7 +157,11 @@ impl RenderOnce for PersonPicture {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .child(font_icon(icon).size(10.0).color(colors.info_success.icon_fg)),
+                    .child(
+                        font_icon(icon)
+                            .size(10.0)
+                            .color(colors.info_success.icon_fg),
+                    ),
             );
         }
 
@@ -278,7 +281,11 @@ impl RenderOnce for FluentImage {
                             .flex()
                             .items_center()
                             .justify_center()
-                            .child(font_icon("SlideShow").size(18.0).color(rgb_bytes(255, 255, 255))),
+                            .child(
+                                font_icon("SlideShow")
+                                    .size(18.0)
+                                    .color(rgb_bytes(255, 255, 255)),
+                            ),
                     )
                     .child(
                         div()

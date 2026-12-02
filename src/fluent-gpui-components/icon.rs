@@ -1,4 +1,6 @@
-use gpui::{App, Hsla, IntoElement, ParentElement, RenderOnce, SharedString, Styled, Window, div, px};
+use gpui::{
+    App, Hsla, IntoElement, ParentElement, RenderOnce, SharedString, Styled, Window, div, px,
+};
 
 use crate::theme::ActiveFluentTheme;
 

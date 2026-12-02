@@ -647,7 +647,9 @@ impl RenderOnce for ProgressRing {
             move |bounds, _, window, _cx| {
                 let cx_pt = f32::from(bounds.origin.x) + f32::from(bounds.size.width) * 0.5;
                 let cy_pt = f32::from(bounds.origin.y) + f32::from(bounds.size.height) * 0.5;
-                let r = radius.min((f32::from(bounds.size.width).min(f32::from(bounds.size.height)) - sw) * 0.5);
+                let r = radius.min(
+                    (f32::from(bounds.size.width).min(f32::from(bounds.size.height)) - sw) * 0.5,
+                );
                 if r <= 1.0 {
                     return;
                 }

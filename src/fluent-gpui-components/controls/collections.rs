@@ -108,17 +108,11 @@ impl RenderOnce for ListView {
                     gpui::transparent_black()
                 })
                 .hover(move |s| s.bg(hover_bg))
-                .child(
-                    div()
-                        .w(px(3.0))
-                        .h(px(16.0))
-                        .rounded_full()
-                        .bg(if is_sel {
-                            accent
-                        } else {
-                            gpui::transparent_black()
-                        }),
-                )
+                .child(div().w(px(3.0)).h(px(16.0)).rounded_full().bg(if is_sel {
+                    accent
+                } else {
+                    gpui::transparent_black()
+                }))
                 .child(
                     div()
                         .text_size(px(14.0))
@@ -335,7 +329,11 @@ impl RenderOnce for PipsPager {
             .justify_center()
             .cursor_pointer()
             .hover(move |s| s.bg(hover_bg))
-            .child(font_icon("ChevronLeft").size(10.0).color(colors.text_secondary));
+            .child(
+                font_icon("ChevronLeft")
+                    .size(10.0)
+                    .color(colors.text_secondary),
+            );
         if cur > 0 {
             if let Some(ref cb) = on_select {
                 let cb = cb.clone();
@@ -352,7 +350,11 @@ impl RenderOnce for PipsPager {
             .justify_center()
             .cursor_pointer()
             .hover(move |s| s.bg(hover_bg))
-            .child(font_icon("ChevronRight").size(10.0).color(colors.text_secondary));
+            .child(
+                font_icon("ChevronRight")
+                    .size(10.0)
+                    .color(colors.text_secondary),
+            );
         if cur + 1 < n {
             if let Some(ref cb) = on_select {
                 let cb = cb.clone();
@@ -360,7 +362,12 @@ impl RenderOnce for PipsPager {
             }
         }
 
-        let mut row = div().id(self.id).flex().items_center().gap(px(6.0)).child(prev);
+        let mut row = div()
+            .id(self.id)
+            .flex()
+            .items_center()
+            .gap(px(6.0))
+            .child(prev);
         for i in 0..n {
             let is_sel = i == cur;
             let cb = on_select.clone();
@@ -658,18 +665,15 @@ impl RenderOnce for TreeView {
                 .justify_center();
 
             if has_kids {
-                chev = chev
-                    .cursor_pointer()
-                    .hover(move |s| s.bg(hover_bg))
-                    .child(
-                        font_icon(if node.expanded {
-                            "ChevronDown"
-                        } else {
-                            "ChevronRight"
-                        })
-                        .size(10.0)
-                        .color(text_secondary),
-                    );
+                chev = chev.cursor_pointer().hover(move |s| s.bg(hover_bg)).child(
+                    font_icon(if node.expanded {
+                        "ChevronDown"
+                    } else {
+                        "ChevronRight"
+                    })
+                    .size(10.0)
+                    .color(text_secondary),
+                );
                 if let Some(cb) = on_tog {
                     chev = chev.on_click(move |_, w, cx| {
                         cx.stop_propagation();
@@ -694,17 +698,11 @@ impl RenderOnce for TreeView {
                     gpui::transparent_black()
                 })
                 .hover(move |s| s.bg(hover_bg))
-                .child(
-                    div()
-                        .w(px(3.0))
-                        .h(px(14.0))
-                        .rounded_full()
-                        .bg(if is_sel {
-                            accent
-                        } else {
-                            gpui::transparent_black()
-                        }),
-                )
+                .child(div().w(px(3.0)).h(px(14.0)).rounded_full().bg(if is_sel {
+                    accent
+                } else {
+                    gpui::transparent_black()
+                }))
                 .child(chev);
 
             if let Some(icon) = node.icon {
@@ -834,7 +832,11 @@ impl RenderOnce for DetailsHeader {
                     div()
                         .text_size(px(12.0))
                         .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(if is_sorted { text_primary } else { text_secondary })
+                        .text_color(if is_sorted {
+                            text_primary
+                        } else {
+                            text_secondary
+                        })
                         .child(col.label.clone()),
                 );
             if is_sorted {
@@ -885,7 +887,11 @@ impl RenderOnce for DetailsHeader {
                         .w(px(col.width))
                         .px(px(6.0))
                         .text_size(px(13.0))
-                        .text_color(if ci == 0 { text_primary } else { text_secondary })
+                        .text_color(if ci == 0 {
+                            text_primary
+                        } else {
+                            text_secondary
+                        })
                         .child(text),
                 );
             }

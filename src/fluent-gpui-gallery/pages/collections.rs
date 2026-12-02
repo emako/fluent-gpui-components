@@ -14,10 +14,30 @@ pub fn render_flipview(
     cx: &mut Context<GalleryApp>,
 ) -> AnyElement {
     let slides = [
-        ("Fluent Mica", "Translucent desktop-sampled material", rgb_bytes(0, 95, 184), "SlideShow"),
-        ("GPUI Rendering", "GPU-accelerated pure-Rust UI", rgb_bytes(0x03, 0x83, 0x87), "TaskView"),
-        ("WinUI 3 Tokens", "Authentic light & dark color ramp", rgb_bytes(0x88, 0x17, 0x98), "Edit"),
-        ("Zero FFI", "Self-contained Rust components", rgb_bytes(0x10, 0x7C, 0x10), "Accept"),
+        (
+            "Fluent Mica",
+            "Translucent desktop-sampled material",
+            rgb_bytes(0, 95, 184),
+            "SlideShow",
+        ),
+        (
+            "GPUI Rendering",
+            "GPU-accelerated pure-Rust UI",
+            rgb_bytes(0x03, 0x83, 0x87),
+            "TaskView",
+        ),
+        (
+            "WinUI 3 Tokens",
+            "Authentic light & dark color ramp",
+            rgb_bytes(0x88, 0x17, 0x98),
+            "Edit",
+        ),
+        (
+            "Zero FFI",
+            "Self-contained Rust components",
+            rgb_bytes(0x10, 0x7C, 0x10),
+            "Accept",
+        ),
     ];
     let (title, sub, tint, icon) = slides[app.flip_idx % slides.len()];
     let v = cx.entity().clone();
@@ -38,11 +58,7 @@ pub fn render_flipview(
                 .style(TypeStyle::Subtitle)
                 .color(rgb_bytes(255, 255, 255)),
         )
-        .child(
-            fluent_text(sub)
-                .size(13.0)
-                .color(rgb_bytes(235, 245, 255)),
-        );
+        .child(fluent_text(sub).size(13.0).color(rgb_bytes(235, 245, 255)));
 
     div()
         .w_full()
@@ -63,7 +79,11 @@ pub fn render_flipview(
                         cx.notify();
                     });
                 }),
-            Some(format!("Slide {} / {}: {title}", app.flip_idx + 1, slides.len())),
+            Some(format!(
+                "Slide {} / {}: {title}",
+                app.flip_idx + 1,
+                slides.len()
+            )),
         ))
         .into_any_element()
 }

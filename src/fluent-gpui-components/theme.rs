@@ -440,9 +440,19 @@ impl FluentThemeColors {
     /// Re-tint the accent tokens around a custom base accent color.
     pub fn with_accent(mut self, accent: Hsla, is_dark: bool) -> Self {
         let base = if is_dark {
-            hsla(accent.h, accent.s.clamp(0.45, 0.95), (accent.l + 0.16).clamp(0.55, 0.78), 1.0)
+            hsla(
+                accent.h,
+                accent.s.clamp(0.45, 0.95),
+                (accent.l + 0.16).clamp(0.55, 0.78),
+                1.0,
+            )
         } else {
-            hsla(accent.h, accent.s.clamp(0.45, 0.95), (accent.l - 0.06).clamp(0.28, 0.45), 1.0)
+            hsla(
+                accent.h,
+                accent.s.clamp(0.45, 0.95),
+                (accent.l - 0.06).clamp(0.28, 0.45),
+                1.0,
+            )
         };
         self.accent_default = base;
         self.accent_secondary = hsla(base.h, base.s, base.l, 0.90);

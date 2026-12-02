@@ -47,8 +47,12 @@ pub struct GalleryApp {
     pub radio_single: usize,
     pub radio_group: usize,
     pub rating_val: i32,
-    pub slider_val: f32,
-    pub slider_step_val: f32,
+    pub slider_basic: f32,
+    pub slider_step: f32,
+    pub slider_tick: f32,
+    pub slider_vert: f32,
+    pub slider_lo: f32,
+    pub slider_hi: f32,
     pub switch_wifi: bool,
     pub switch_bt: bool,
 
@@ -157,8 +161,9 @@ impl GalleryApp {
         let combo_edit_input = cx.new(|cx| TextInputState::new("", cx));
 
         let subscriptions = vec![
-            cx.subscribe(&search_input, |this, input, event: &TextInputEvent, cx| {
-                match event {
+            cx.subscribe(
+                &search_input,
+                |this, input, event: &TextInputEvent, cx| match event {
                     TextInputEvent::Changed(_) => cx.notify(),
                     TextInputEvent::Submit(query) => {
                         if let Some(target) = crate::gallery_pages::find(query) {
@@ -166,8 +171,8 @@ impl GalleryApp {
                             this.navigate(target, cx);
                         }
                     }
-                }
-            }),
+                },
+            ),
             cx.subscribe(&suggest_input, |this, _, event: &TextInputEvent, cx| {
                 if let TextInputEvent::Submit(text) = event {
                     this.suggest_picked = text.clone();
@@ -176,7 +181,9 @@ impl GalleryApp {
             }),
             cx.subscribe(&textbox_input, |_, _, _: &TextInputEvent, cx| cx.notify()),
             cx.subscribe(&password_input, |_, _, _: &TextInputEvent, cx| cx.notify()),
-            cx.subscribe(&combo_edit_input, |_, _, _: &TextInputEvent, cx| cx.notify()),
+            cx.subscribe(&combo_edit_input, |_, _, _: &TextInputEvent, cx| {
+                cx.notify()
+            }),
         ];
 
         let tree_nodes = vec![
@@ -237,8 +244,12 @@ impl GalleryApp {
             radio_single: 0,
             radio_group: 1,
             rating_val: 4,
-            slider_val: 60.0,
-            slider_step_val: 2.5,
+            slider_basic: 50.0,
+            slider_step: 800.0,
+            slider_tick: 40.0,
+            slider_vert: 40.0,
+            slider_lo: 30.0,
+            slider_hi: 70.0,
             switch_wifi: true,
             switch_bt: false,
 
