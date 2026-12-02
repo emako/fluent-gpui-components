@@ -4,7 +4,10 @@ use fluent_gpui_components::{
     rating_control, repeat_button, rgb_bytes, slider, split_button, toggle_button,
     toggle_split_button, toggle_switch,
 };
-use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, Window, div, px};
+use gpui::{
+    AnyElement, Context, InteractiveElement, IntoElement, ParentElement, Styled, Window, anchored,
+    deferred, div, px,
+};
 
 use crate::pages::home_settings::{example_section, page_header};
 use crate::state::GalleryApp;
@@ -18,7 +21,7 @@ pub fn render_button(app: &GalleryApp, _w: &mut Window, cx: &mut Context<Gallery
     let v6 = cx.entity().clone();
     let v7 = cx.entity().clone();
 
-    let mut dd_col = div().flex().flex_col().gap(px(4.0)).child(
+    let mut dd_col = div().relative().flex().flex_col().gap(px(4.0)).child(
         dropdown_button("dd-btn", format!("Email: {}", app.dropdown_choice))
             .icon("Mail")
             .on_click(move |_, cx| {
@@ -34,14 +37,32 @@ pub fn render_button(app: &GalleryApp, _w: &mut Window, cx: &mut Context<Gallery
             .iter()
             .map(|c| MenuFlyoutEntry::item(*c))
             .collect();
-        dd_col = dd_col.child(menu_flyout("dd-flyout", entries).on_select(move |idx, _, cx| {
-            let picked = choices[idx].to_string();
-            v7.update(cx, |a, cx| {
-                a.dropdown_choice = picked;
-                a.dropdown_open = false;
-                cx.notify();
-            });
-        }));
+        let v_dismiss = cx.entity().clone();
+        dd_col = dd_col.child(
+            deferred(
+                anchored().snap_to_window_with_margin(px(8.0)).child(
+                    div()
+                        .mt(px(4.0))
+                        .on_mouse_down_out(move |_, _, cx| {
+                            v_dismiss.update(cx, |a, cx| {
+                                a.dropdown_open = false;
+                                cx.notify();
+                            });
+                        })
+                        .child(menu_flyout("dd-flyout", entries).on_select(
+                            move |idx, _, cx| {
+                                let picked = choices[idx].to_string();
+                                v7.update(cx, |a, cx| {
+                                    a.dropdown_choice = picked;
+                                    a.dropdown_open = false;
+                                    cx.notify();
+                                });
+                            },
+                        )),
+                ),
+            )
+            .with_priority(10),
+        );
     }
 
     div()
@@ -156,13 +177,31 @@ pub fn render_split(app: &GalleryApp, _w: &mut Window, cx: &mut Context<GalleryA
 
     if app.split_flyout_open {
         let entries = swatches.iter().map(|(n, _)| MenuFlyoutEntry::item(*n)).collect();
-        col = col.child(menu_flyout("split-fly", entries).on_select(move |idx, _, cx| {
-            v3.update(cx, |a, cx| {
-                a.split_swatch_idx = idx;
-                a.split_flyout_open = false;
-                cx.notify();
-            });
-        }));
+        let v_dismiss = cx.entity().clone();
+        col = col.child(
+            deferred(
+                anchored().snap_to_window_with_margin(px(8.0)).child(
+                    div()
+                        .mt(px(4.0))
+                        .on_mouse_down_out(move |_, _, cx| {
+                            v_dismiss.update(cx, |a, cx| {
+                                a.split_flyout_open = false;
+                                cx.notify();
+                            });
+                        })
+                        .child(menu_flyout("split-fly", entries).on_select(
+                            move |idx, _, cx| {
+                                v3.update(cx, |a, cx| {
+                                    a.split_swatch_idx = idx;
+                                    a.split_flyout_open = false;
+                                    cx.notify();
+                                });
+                            },
+                        )),
+                ),
+            )
+            .with_priority(10),
+        );
     }
 
     div()
@@ -213,14 +252,32 @@ pub fn render_toggle_split(
 
     if app.toggle_split_open {
         let entries = modes.iter().map(|m| MenuFlyoutEntry::item(*m)).collect();
-        col = col.child(menu_flyout("tsplit-fly", entries).on_select(move |idx, _, cx| {
-            v3.update(cx, |a, cx| {
-                a.toggle_split_mode = idx;
-                a.toggle_split_on = true;
-                a.toggle_split_open = false;
-                cx.notify();
-            });
-        }));
+        let v_dismiss = cx.entity().clone();
+        col = col.child(
+            deferred(
+                anchored().snap_to_window_with_margin(px(8.0)).child(
+                    div()
+                        .mt(px(4.0))
+                        .on_mouse_down_out(move |_, _, cx| {
+                            v_dismiss.update(cx, |a, cx| {
+                                a.toggle_split_open = false;
+                                cx.notify();
+                            });
+                        })
+                        .child(menu_flyout("tsplit-fly", entries).on_select(
+                            move |idx, _, cx| {
+                                v3.update(cx, |a, cx| {
+                                    a.toggle_split_mode = idx;
+                                    a.toggle_split_on = true;
+                                    a.toggle_split_open = false;
+                                    cx.notify();
+                                });
+                            },
+                        )),
+                ),
+            )
+            .with_priority(10),
+        );
     }
 
     div()
@@ -338,14 +395,65 @@ pub fn render_color_picker(
 }
 
 pub fn render_combo(app: &GalleryApp, _w: &mut Window, cx: &mut Context<GalleryApp>) -> AnyElement {
-    let items = ["Segoe UI Variable", "Cascadia Code", "Consolas", "Georgia", "Arial"];
-    let v1 = cx.entity().clone();
-    let v2 = cx.entity().clone();
-    let picked = app
-        .combo_selected
-        .and_then(|i| items.get(i))
-        .copied()
-        .unwrap_or("None");
+    const COLORS: [&str; 4] = ["Blue", "Green", "Red", "Yellow"];
+    const FONTS: [&str; 28] = [
+        "Arial",
+        "Bahnschrift",
+        "Cambria",
+        "Candara",
+        "Comic Sans MS",
+        "Consolas",
+        "Constantia",
+        "Corbel",
+        "Courier New",
+        "Ebrima",
+        "Gabriola",
+        "Gadugi",
+        "Georgia",
+        "Impact",
+        "Lucida Console",
+        "MS Gothic",
+        "MV Boli",
+        "Marlett",
+        "Segoe Print",
+        "Segoe Script",
+        "Segoe UI",
+        "SimSun",
+        "Sylfaen",
+        "Symbol",
+        "Tahoma",
+        "Times New Roman",
+        "Trebuchet MS",
+        "Verdana",
+    ];
+
+    let picked_color = app
+        .combo_color_selected
+        .and_then(|i| COLORS.get(i))
+        .map(|s| format!("Selected: {s}"))
+        .unwrap_or_else(|| "Nothing selected yet".to_owned());
+
+    let picked_font = app
+        .combo_font_selected
+        .and_then(|i| FONTS.get(i))
+        .map(|s| format!("Selected: {s}"))
+        .unwrap_or_else(|| "Nothing selected yet".to_owned());
+
+    let edit_out = if let Some(sel) = app.combo_edit_selected.and_then(|i| COLORS.get(i)) {
+        format!("Selected: {sel}")
+    } else if !app.combo_edit_submitted.is_empty() {
+        format!("Submitted: {}", app.combo_edit_submitted)
+    } else {
+        "Nothing submitted yet".to_owned()
+    };
+
+    let vc_tog = cx.entity().clone();
+    let vc_sel = cx.entity().clone();
+    let vf_tog = cx.entity().clone();
+    let vf_sel = cx.entity().clone();
+    let ve_tog = cx.entity().clone();
+    let ve_sel = cx.entity().clone();
+    let ve_sub = cx.entity().clone();
 
     div()
         .w_full()
@@ -354,28 +462,92 @@ pub fn render_combo(app: &GalleryApp, _w: &mut Window, cx: &mut Context<GalleryA
         .gap(px(20.0))
         .child(page_header(
             "ComboBox",
-            "Dropdown selection control with WinUI 3 Fluent popup surface.",
+            "Use a ComboBox to let the user pick one item from a drop-down list.",
         ))
         .child(example_section(
-            "Font family ComboBox.",
-            combo_box("combo-font", items)
-                .header("Font family")
-                .selected(app.combo_selected)
-                .open(app.combo_open)
+            "A ComboBox with items defined inline.",
+            combo_box("combo-color", COLORS)
+                .placeholder("Pick a color")
+                .selected(app.combo_color_selected)
+                .open(app.combo_color_open)
                 .on_toggle(move |open, _, cx| {
-                    v1.update(cx, |a, cx| {
-                        a.combo_open = open;
+                    vc_tog.update(cx, |a, cx| {
+                        a.combo_color_open = open;
+                        if open {
+                            a.combo_font_open = false;
+                            a.combo_edit_open = false;
+                        }
                         cx.notify();
                     });
                 })
                 .on_select(move |idx, _, cx| {
-                    v2.update(cx, |a, cx| {
-                        a.combo_selected = Some(idx);
-                        a.combo_open = false;
+                    vc_sel.update(cx, |a, cx| {
+                        a.combo_color_selected = Some(idx);
+                        a.combo_color_open = false;
                         cx.notify();
                     });
                 }),
-            Some(format!("Selected: {picked}")),
+            Some(picked_color),
+        ))
+        .child(example_section(
+            "A ComboBox with a long scrolling list.",
+            combo_box("combo-font", FONTS)
+                .placeholder("Pick a font")
+                .selected(app.combo_font_selected)
+                .open(app.combo_font_open)
+                .on_toggle(move |open, _, cx| {
+                    vf_tog.update(cx, |a, cx| {
+                        a.combo_font_open = open;
+                        if open {
+                            a.combo_color_open = false;
+                            a.combo_edit_open = false;
+                        }
+                        cx.notify();
+                    });
+                })
+                .on_select(move |idx, _, cx| {
+                    vf_sel.update(cx, |a, cx| {
+                        a.combo_font_selected = Some(idx);
+                        a.combo_font_open = false;
+                        cx.notify();
+                    });
+                }),
+            Some(picked_font),
+        ))
+        .child(example_section(
+            "An editable ComboBox: type to highlight a match, press Enter to submit any text.",
+            combo_box("combo-edit", COLORS)
+                .placeholder("Type or pick a color")
+                .editable(app.combo_edit_input.clone())
+                .selected(app.combo_edit_selected)
+                .open(app.combo_edit_open)
+                .on_toggle(move |open, _, cx| {
+                    ve_tog.update(cx, |a, cx| {
+                        a.combo_edit_open = open;
+                        if open {
+                            a.combo_color_open = false;
+                            a.combo_font_open = false;
+                        }
+                        cx.notify();
+                    });
+                })
+                .on_select(move |idx, _, cx| {
+                    ve_sel.update(cx, |a, cx| {
+                        a.combo_edit_selected = Some(idx);
+                        a.combo_edit_submitted.clear();
+                        a.combo_edit_open = false;
+                        cx.notify();
+                    });
+                })
+                .on_submit(move |text, _, cx| {
+                    ve_sub.update(cx, |a, cx| {
+                        a.combo_edit_selected = None;
+                        a.combo_edit_submitted = text.to_string();
+                        a.combo_edit_open = false;
+                        cx.notify();
+                    });
+                }),
+            Some(edit_out),
         ))
         .into_any_element()
 }

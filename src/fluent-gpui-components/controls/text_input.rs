@@ -3,10 +3,15 @@ use std::rc::Rc;
 use gpui::{
     App, ClipboardItem, Context, ElementId, Entity, EventEmitter, FocusHandle, Focusable,
     InteractiveElement, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, ParentElement,
-    RenderOnce, SharedString, StatefulInteractiveElement, Styled, Window, div, px,
+    RenderOnce, SharedString, StatefulInteractiveElement, Styled, Window, anchored, deferred, div,
+    px,
 };
 
+use crate::controls::primitives::{
+    PopupAnimStyle, eval_popup_menu_frame, step_popup_open_progress,
+};
 use crate::icon::font_icon;
+use crate::motion::anim_key;
 use crate::theme::{ActiveFluentTheme, metrics};
 
 /// Events emitted by `TextInputState`.
@@ -46,6 +51,10 @@ impl TextInputState {
 
     pub fn text(&self) -> &str {
         &self.text
+    }
+
+    pub fn cursor(&self) -> usize {
+        self.cursor
     }
 
     pub fn set_text(&mut self, text: impl Into<String>, cx: &mut Context<Self>) {
@@ -684,10 +693,19 @@ impl AutoSuggestBox {
 }
 
 impl RenderOnce for AutoSuggestBox {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let colors = &cx.fluent_theme().colors;
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let colors = cx.fluent_theme().colors.clone();
         let id_str = self.id.to_string();
+        let popup_key = anim_key(&ElementId::Name(format!("{id_str}-sug-popup").into()));
         let has_query = !self.state.read(cx).text().trim().is_empty();
+        let show_popup = has_query && !self.suggestions.is_empty();
+        let popup_anim = step_popup_open_progress(
+            popup_key,
+            show_popup,
+            PopupAnimStyle::Menu,
+            window,
+            cx,
+        );
         let hover_bg = colors.subtle_fill_secondary;
         let text_primary = colors.text_primary;
 
@@ -700,7 +718,7 @@ impl RenderOnce for AutoSuggestBox {
             tb.full_width()
         };
 
-        let mut root = div().id(self.id).flex().flex_col().gap(px(4.0));
+        let mut root = div().id(self.id).relative().flex().flex_col().gap(px(4.0));
         if let Some(w) = self.width {
             root = root.w(px(w));
         } else {
@@ -708,17 +726,16 @@ impl RenderOnce for AutoSuggestBox {
         }
         root = root.child(tb);
 
-        if has_query && !self.suggestions.is_empty() {
+        if let Some((eased, _)) = popup_anim {
+            let full_h = (10.0 + self.suggestions.len() as f32 * 32.0).min(260.0).max(36.0);
+            let reveal = eval_popup_menu_frame(full_h, eased);
+            let popup_w = self.width.unwrap_or(240.0);
             let on_pick = self.on_pick;
             let state = self.state;
-            let mut list = div()
-                .w_full()
+            let mut list_content = div()
+                .relative()
+                .top(px(reveal.content_offset_y))
                 .p(px(4.0))
-                .rounded(px(metrics::OVERLAY_CORNER_RADIUS))
-                .bg(colors.flyout_background)
-                .border_1()
-                .border_color(colors.flyout_border)
-                .shadow_md()
                 .flex()
                 .flex_col()
                 .gap(px(2.0));
@@ -734,6 +751,7 @@ impl RenderOnce for AutoSuggestBox {
                     .rounded(px(4.0))
                     .flex()
                     .items_center()
+                    .flex_shrink_0()
                     .cursor_pointer()
                     .hover(move |s| s.bg(hover_bg))
                     .text_size(px(13.0))
@@ -745,9 +763,32 @@ impl RenderOnce for AutoSuggestBox {
                         cb(picked.clone(), w, cx);
                     }
                 });
-                list = list.child(row);
+                list_content = list_content.child(row);
             }
-            root = root.child(list);
+
+            let mut list_shell = div()
+                .mt(px(2.0))
+                .w(px(popup_w))
+                .opacity(reveal.opacity)
+                .rounded(px(metrics::OVERLAY_CORNER_RADIUS))
+                .bg(colors.flyout_background)
+                .border_1()
+                .border_color(colors.flyout_border)
+                .shadow_lg()
+                .overflow_hidden()
+                .child(list_content);
+            if eased < 0.999 {
+                list_shell = list_shell.h(px(reveal.visible_h.max(1.0)));
+            }
+
+            root = root.child(
+                deferred(
+                    anchored()
+                        .snap_to_window_with_margin(px(8.0))
+                        .child(list_shell),
+                )
+                .with_priority(10),
+            );
         }
 
         root

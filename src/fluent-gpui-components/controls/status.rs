@@ -6,6 +6,7 @@ use gpui::{
     point, px,
 };
 
+use crate::controls::primitives::{PopupAnimStyle, step_popup_open_progress};
 use crate::icon::font_icon;
 use crate::motion::{Easing, FluentAnimator, anim_key, clamp01, cubic_bezier};
 use crate::theme::{ActiveFluentTheme, metrics, rgb_bytes};
@@ -711,9 +712,14 @@ impl ToolTip {
 }
 
 impl RenderOnce for ToolTip {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let key = anim_key(&ElementId::Name(format!("tooltip-{}", self.text).into()));
+        let alpha = step_popup_open_progress(key, true, PopupAnimStyle::Tooltip, window, cx)
+            .map(|(e, _)| e)
+            .unwrap_or(1.0);
         let colors = &cx.fluent_theme().colors;
         div()
+            .opacity(alpha)
             .px(px(10.0))
             .py(px(6.0))
             .rounded(px(metrics::CORNER_RADIUS))

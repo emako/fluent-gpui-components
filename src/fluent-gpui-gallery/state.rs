@@ -36,8 +36,14 @@ pub struct GalleryApp {
     pub checkbox_basic: bool,
     pub checkbox_tri: CheckState,
     pub picker_color: Hsla,
-    pub combo_open: bool,
-    pub combo_selected: Option<usize>,
+    pub combo_color_open: bool,
+    pub combo_color_selected: Option<usize>,
+    pub combo_font_open: bool,
+    pub combo_font_selected: Option<usize>,
+    pub combo_edit_open: bool,
+    pub combo_edit_selected: Option<usize>,
+    pub combo_edit_input: Entity<TextInputState>,
+    pub combo_edit_submitted: String,
     pub radio_single: usize,
     pub radio_group: usize,
     pub rating_val: i32,
@@ -148,6 +154,7 @@ impl GalleryApp {
         let suggest_input = cx.new(|cx| TextInputState::new("", cx));
         let textbox_input = cx.new(|cx| TextInputState::new("Hello Fluent GPUI!", cx));
         let password_input = cx.new(|cx| TextInputState::new("QuickLookV5!", cx));
+        let combo_edit_input = cx.new(|cx| TextInputState::new("", cx));
 
         let subscriptions = vec![
             cx.subscribe(&search_input, |this, input, event: &TextInputEvent, cx| {
@@ -169,6 +176,7 @@ impl GalleryApp {
             }),
             cx.subscribe(&textbox_input, |_, _, _: &TextInputEvent, cx| cx.notify()),
             cx.subscribe(&password_input, |_, _, _: &TextInputEvent, cx| cx.notify()),
+            cx.subscribe(&combo_edit_input, |_, _, _: &TextInputEvent, cx| cx.notify()),
         ];
 
         let tree_nodes = vec![
@@ -218,8 +226,14 @@ impl GalleryApp {
             checkbox_basic: true,
             checkbox_tri: CheckState::Indeterminate,
             picker_color: rgb_bytes(0, 95, 184),
-            combo_open: false,
-            combo_selected: Some(0),
+            combo_color_open: false,
+            combo_color_selected: Some(0),
+            combo_font_open: false,
+            combo_font_selected: Some(0),
+            combo_edit_open: false,
+            combo_edit_selected: None,
+            combo_edit_input,
+            combo_edit_submitted: String::new(),
             radio_single: 0,
             radio_group: 1,
             rating_val: 4,

@@ -1,12 +1,16 @@
 use std::rc::Rc;
 
 use gpui::{
-    App, ElementId, FontWeight, Hsla, InteractiveElement, IntoElement, MouseButton, MouseDownEvent,
-    MouseUpEvent, ParentElement, PathBuilder, RenderOnce, SharedString, StatefulInteractiveElement,
-    Styled, Window, canvas, div, hsla, point, px,
+    App, ElementId, Entity, Focusable, FontWeight, Hsla, InteractiveElement, IntoElement,
+    KeyDownEvent, MouseButton, MouseDownEvent, MouseUpEvent, ParentElement, PathBuilder,
+    RenderOnce, SharedString, StatefulInteractiveElement, Styled, Window, anchored, canvas,
+    deferred, div, hsla, point, px,
 };
 
-use crate::controls::primitives::control_chrome_layer;
+use crate::controls::primitives::{
+    PopupAnimStyle, control_chrome_layer, eval_popup_split_frame, step_popup_open_progress,
+};
+use crate::controls::text_input::TextInputState;
 use crate::icon::font_icon;
 use crate::motion::{
     ANIM_FAST_SECS, Easing, FluentAnimator, anim_key, clamp01, ease_out_quad, lerp_color, lerpf,
@@ -1676,7 +1680,8 @@ pub fn slider(id: impl Into<ElementId>) -> Slider {
     Slider::new(id)
 }
 
-/// WinUI 3 `ComboBox` with exact 28-frame Down-Chevron bounce & WinUI 3 popup reveal animation.
+/// WinUI 3 `ComboBox` with exact 28-frame Down-Chevron bounce, editable input support,
+/// and WinUI 3 `FLUX_POPUP_ANIM_SPLIT` bidirectional clip-reveal overlay animation.
 #[derive(IntoElement)]
 pub struct ComboBox {
     id: ElementId,
@@ -1686,9 +1691,11 @@ pub struct ComboBox {
     selected: Option<usize>,
     open: bool,
     enabled: bool,
-    width: f32,
+    width: Option<f32>,
+    editable_state: Option<Entity<TextInputState>>,
     on_toggle: Option<BoolCallback>,
     on_select: Option<IndexCallback>,
+    on_submit: Option<Rc<dyn Fn(SharedString, &mut Window, &mut App)>>,
 }
 
 impl ComboBox {
@@ -1704,9 +1711,11 @@ impl ComboBox {
             selected: None,
             open: false,
             enabled: true,
-            width: 220.0,
+            width: None,
+            editable_state: None,
             on_toggle: None,
             on_select: None,
+            on_submit: None,
         }
     }
 
@@ -1736,7 +1745,12 @@ impl ComboBox {
     }
 
     pub fn width(mut self, width: f32) -> Self {
-        self.width = width;
+        self.width = Some(width);
+        self
+    }
+
+    pub fn editable(mut self, state: Entity<TextInputState>) -> Self {
+        self.editable_state = Some(state);
         self
     }
 
@@ -1749,11 +1763,21 @@ impl ComboBox {
         self.on_select = Some(Rc::new(f));
         self
     }
+
+    pub fn on_submit(mut self, f: impl Fn(SharedString, &mut Window, &mut App) + 'static) -> Self {
+        self.on_submit = Some(Rc::new(f));
+        self
+    }
 }
 
 impl RenderOnce for ComboBox {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        const CB_ROW_H: f32 = 36.0;
+        const CB_CONTENT_MARGIN_Y: f32 = 4.0;
+        const CB_MAX_HEIGHT: f32 = 360.0;
+
         let key = anim_key(&self.id);
+        let popup_key = anim_key(&ElementId::Name(format!("{}-popup", self.id).into()));
         let theme = cx.fluent_theme();
         let is_dark = theme.is_dark();
         let colors = theme.colors.clone();
@@ -1765,22 +1789,33 @@ impl RenderOnce for ComboBox {
             .unwrap_or((false, false));
 
         let bounce_y = FluentAnimator::step_down_chevron(key, self.enabled, window, cx);
-        let popup_t = FluentAnimator::step_scalar(
-            key,
-            if self.open && self.enabled { 1.0 } else { 0.0 },
-            0.167,
-            Easing::Bezier(0.1, 0.9, 0.2, 1.0),
+        let popup_anim = step_popup_open_progress(
+            popup_key,
+            self.open && self.enabled,
+            PopupAnimStyle::Split,
             window,
             cx,
         );
+
+        let is_editable = self.editable_state.is_some();
+        let (edit_text, edit_cursor, edit_focused) = if let Some(ref st) = self.editable_state {
+            let s = st.read(cx);
+            let fh = s.focus_handle(cx);
+            (s.text().to_string(), s.cursor(), fh.is_focused(window))
+        } else {
+            (String::new(), 0, false)
+        };
 
         let display = self
             .selected
             .and_then(|i| self.items.get(i).cloned())
             .unwrap_or_else(|| self.placeholder.clone());
         let is_placeholder = self.selected.is_none();
+
         let (target_bg, use_elevation, fg) = if !self.enabled {
             (colors.ctrl_fill_disabled, false, colors.text_disabled)
+        } else if is_editable && edit_focused {
+            (colors.ctrl_fill_input_active, false, colors.text_primary)
         } else if pressed {
             (
                 colors.ctrl_fill_tertiary,
@@ -1834,11 +1869,8 @@ impl RenderOnce for ComboBox {
         let mut trigger = div()
             .id(ElementId::Name(format!("{id_str}-trigger").into()))
             .relative()
-            .w(px(self.width))
             .h(px(32.0))
-            .pl(px(12.0))
-            .pr(px(14.0))
-            .gap(px(12.0))
+            .min_w(px(if is_editable { 180.0 } else { 80.0 }))
             .rounded(px(metrics::CORNER_RADIUS))
             .flex()
             .items_center()
@@ -1853,39 +1885,232 @@ impl RenderOnce for ComboBox {
                 false,
                 is_dark,
                 colors.clone(),
-            ))
-            .child(div().overflow_hidden().whitespace_nowrap().child(display))
-            .child(
+            ));
+
+        if let Some(w) = self.width {
+            trigger = trigger.w(px(w));
+        }
+
+        if let Some(ref edit_state) = self.editable_state {
+            let focus_handle = edit_state.read(cx).focus_handle(cx);
+            let is_empty = edit_text.is_empty();
+            let text_content = if is_empty {
                 div()
-                    .relative()
-                    .top(px(bounce_y))
-                    .w(px(12.0))
+                    .flex_1()
                     .flex()
                     .items_center()
-                    .justify_center()
-                    .flex_shrink_0()
-                    .child(font_icon("ChevronDown").size(10.0).color(chevron_fg)),
-            );
+                    .overflow_hidden()
+                    .child(
+                        div()
+                            .text_size(px(14.0))
+                            .text_color(if self.enabled {
+                                colors.text_secondary
+                            } else {
+                                colors.text_disabled
+                            })
+                            .whitespace_nowrap()
+                            .child(self.placeholder.clone()),
+                    )
+                    .children(
+                        edit_focused
+                            .then(|| div().w(px(1.5)).h(px(16.0)).bg(accent).ml(px(1.0))),
+                    )
+            } else {
+                let safe_cursor = if edit_text.is_char_boundary(edit_cursor) {
+                    edit_cursor
+                } else {
+                    edit_text.len()
+                };
+                let before = edit_text[..safe_cursor].to_string();
+                let after = edit_text[safe_cursor..].to_string();
+                div()
+                    .flex_1()
+                    .flex()
+                    .items_center()
+                    .overflow_hidden()
+                    .text_size(px(14.0))
+                    .text_color(if self.enabled {
+                        colors.text_primary
+                    } else {
+                        colors.text_disabled
+                    })
+                    .whitespace_nowrap()
+                    .child(before)
+                    .children(edit_focused.then(|| div().w(px(1.5)).h(px(16.0)).bg(accent)))
+                    .child(after)
+            };
 
-        if self.enabled {
+            let state_for_focus = edit_state.clone();
+            let state_for_key = edit_state.clone();
+            let items_for_key = self.items.clone();
+            let on_select_key = self.on_select.clone();
+            let on_submit_key = self.on_submit.clone();
+            let on_toggle_key = on_toggle.clone();
+            let is_open_now = self.open;
+
+            let mut editor_zone = div()
+                .id(ElementId::Name(format!("{id_str}-editor").into()))
+                .flex_1()
+                .h_full()
+                .pl(px(12.0))
+                .pr(px(4.0))
+                .flex()
+                .items_center()
+                .overflow_hidden()
+                .child(text_content);
+
+            if self.enabled {
+                editor_zone = editor_zone
+                    .track_focus(&focus_handle)
+                    .cursor_text()
+                    .on_mouse_down(MouseButton::Left, move |_: &MouseDownEvent, w, cx| {
+                        let fh = state_for_focus.read(cx).focus_handle(cx);
+                        w.focus(&fh, cx);
+                    })
+                    .on_key_down(move |ev: &KeyDownEvent, w, cx| {
+                        match ev.keystroke.key.as_str() {
+                            "enter" => {
+                                let text = state_for_key.read(cx).text().trim().to_string();
+                                if !text.is_empty() {
+                                    if let Some(exact) = items_for_key
+                                        .iter()
+                                        .position(|it| it.eq_ignore_ascii_case(&text))
+                                    {
+                                        let matched = items_for_key[exact].clone();
+                                        state_for_key.update(cx, |s, cx| {
+                                            s.set_text(matched.to_string(), cx);
+                                        });
+                                        if let Some(ref cb) = on_select_key {
+                                            cb(exact, w, cx);
+                                        }
+                                    } else if let Some(ref cb) = on_submit_key {
+                                        cb(SharedString::from(text), w, cx);
+                                    }
+                                }
+                                if is_open_now {
+                                    if let Some(ref cb) = on_toggle_key {
+                                        cb(false, w, cx);
+                                    }
+                                }
+                            }
+                            "escape" => {
+                                if is_open_now {
+                                    if let Some(ref cb) = on_toggle_key {
+                                        cb(false, w, cx);
+                                    }
+                                }
+                            }
+                            "down" if !is_open_now => {
+                                if let Some(ref cb) = on_toggle_key {
+                                    cb(true, w, cx);
+                                }
+                            }
+                            _ => {
+                                state_for_key.update(cx, |s, cx| s.handle_key_down(ev, w, cx));
+                            }
+                        }
+                    });
+            }
+
+            let on_toggle_btn = on_toggle.clone();
+            let mut chevron_btn = div()
+                .id(ElementId::Name(format!("{id_str}-drop").into()))
+                .w(px(30.0))
+                .h(px(24.0))
+                .mr(px(4.0))
+                .rounded(px(metrics::CORNER_RADIUS))
+                .flex()
+                .items_center()
+                .justify_center()
+                .flex_shrink_0()
+                .child(
+                    div()
+                        .relative()
+                        .top(px(bounce_y))
+                        .child(font_icon("ChevronDown").size(10.0).color(chevron_fg)),
+                );
+
+            if self.enabled {
+                chevron_btn = chevron_btn
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(subtle_hover))
+                    .on_mouse_down(MouseButton::Left, move |_: &MouseDownEvent, w, cx| {
+                        FluentAnimator::set_pressed(key, true, w, cx);
+                    })
+                    .on_mouse_up(MouseButton::Left, move |_: &MouseUpEvent, w, cx| {
+                        FluentAnimator::set_pressed(key, false, w, cx);
+                    })
+                    .on_mouse_up_out(MouseButton::Left, move |_: &MouseUpEvent, w, cx| {
+                        FluentAnimator::set_pressed(key, false, w, cx);
+                    });
+                if let Some(cb) = on_toggle_btn {
+                    chevron_btn = chevron_btn.on_click(move |_, w, cx| cb(next_open, w, cx));
+                }
+            }
+
             trigger = trigger
-                .cursor_pointer()
-                .on_hover(move |h, w, cx| FluentAnimator::set_hovered(key, *h, w, cx))
-                .on_mouse_down(MouseButton::Left, move |_: &MouseDownEvent, w, cx| {
-                    FluentAnimator::set_pressed(key, true, w, cx);
-                })
-                .on_mouse_up(MouseButton::Left, move |_: &MouseUpEvent, w, cx| {
-                    FluentAnimator::set_pressed(key, false, w, cx);
-                })
-                .on_mouse_up_out(MouseButton::Left, move |_: &MouseUpEvent, w, cx| {
-                    FluentAnimator::set_pressed(key, false, w, cx);
-                });
-            if let Some(cb) = on_toggle {
-                trigger = trigger.on_click(move |_, w, cx| cb(next_open, w, cx));
+                .child(editor_zone)
+                .child(chevron_btn)
+                .child(
+                    div()
+                        .absolute()
+                        .bottom_0()
+                        .left(px(1.0))
+                        .right(px(1.0))
+                        .h(px(if edit_focused { 2.0 } else { 1.0 }))
+                        .rounded_b(px(metrics::CORNER_RADIUS))
+                        .bg(if !self.enabled {
+                            gpui::transparent_black()
+                        } else if edit_focused {
+                            accent
+                        } else {
+                            colors.ctrl_strong_stroke_default
+                        }),
+                );
+
+            if self.enabled {
+                trigger = trigger
+                    .on_hover(move |h, w, cx| FluentAnimator::set_hovered(key, *h, w, cx));
+            }
+        } else {
+            trigger = trigger
+                .pl(px(12.0))
+                .pr(px(14.0))
+                .gap(px(12.0))
+                .child(div().overflow_hidden().whitespace_nowrap().child(display))
+                .child(
+                    div()
+                        .relative()
+                        .top(px(bounce_y))
+                        .w(px(12.0))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .flex_shrink_0()
+                        .child(font_icon("ChevronDown").size(10.0).color(chevron_fg)),
+                );
+
+            if self.enabled {
+                let on_toggle_click = on_toggle.clone();
+                trigger = trigger
+                    .cursor_pointer()
+                    .on_hover(move |h, w, cx| FluentAnimator::set_hovered(key, *h, w, cx))
+                    .on_mouse_down(MouseButton::Left, move |_: &MouseDownEvent, w, cx| {
+                        FluentAnimator::set_pressed(key, true, w, cx);
+                    })
+                    .on_mouse_up(MouseButton::Left, move |_: &MouseUpEvent, w, cx| {
+                        FluentAnimator::set_pressed(key, false, w, cx);
+                    })
+                    .on_mouse_up_out(MouseButton::Left, move |_: &MouseUpEvent, w, cx| {
+                        FluentAnimator::set_pressed(key, false, w, cx);
+                    });
+                if let Some(cb) = on_toggle_click {
+                    trigger = trigger.on_click(move |_, w, cx| cb(next_open, w, cx));
+                }
             }
         }
 
-        let mut root = div().id(self.id).flex().flex_col().gap(px(4.0));
+        let mut root = div().id(self.id).relative().flex().flex_col().gap(px(4.0));
         if let Some(header) = self.header {
             root = root.child(
                 div()
@@ -1894,41 +2119,89 @@ impl RenderOnce for ComboBox {
                     .child(header),
             );
         }
-        root = root.child(trigger);
 
-        if popup_t > 0.01 {
+        let mut anchor_wrap = div().relative().child(trigger);
+
+        if let Some((eased, closing)) = popup_anim {
+            let item_count = self.items.len();
+            let raw_content_h = 2.0 * CB_CONTENT_MARGIN_Y + item_count as f32 * CB_ROW_H + 2.0;
+            let full_h = raw_content_h.min(CB_MAX_HEIGHT).max(40.0);
+            let max_chars = self
+                .items
+                .iter()
+                .map(|s| s.chars().count())
+                .max()
+                .unwrap_or(6);
+            let est_w = (max_chars as f32 * 8.2 + 44.0).clamp(112.0, 280.0);
+            let popup_w = self.width.unwrap_or(est_w).max(est_w);
+
+            // Compute centered split-open geometry matching `combo_show_centered` (`flux_combo_box.c:378-401`)
+            let (popup_top_offset, offset_from_center) = if !is_editable && item_count > 0 {
+                let sel_idx = self.selected.unwrap_or(0).min(item_count - 1);
+                let sel_center = CB_CONTENT_MARGIN_Y + 1.0 + sel_idx as f32 * CB_ROW_H + CB_ROW_H * 0.5;
+                let anchor_y = sel_center.clamp(
+                    CB_ROW_H * 0.5 + CB_CONTENT_MARGIN_Y + 1.0,
+                    (full_h - CB_ROW_H * 0.5 - CB_CONTENT_MARGIN_Y - 1.0)
+                        .max(CB_ROW_H * 0.5 + CB_CONTENT_MARGIN_Y + 1.0),
+                );
+                // Place selected row directly over the 32px trigger center (y = 16px)
+                (16.0 - anchor_y, anchor_y - full_h * 0.5)
+            } else {
+                // Editable or empty: unfold downward directly below the 32px trigger
+                (34.0, -full_h * 0.5 + 16.0)
+            };
+
+            let split = eval_popup_split_frame(
+                full_h,
+                32.0,
+                offset_from_center,
+                eased,
+                false,
+                closing,
+            );
+
             let on_select = self.on_select;
+            let edit_state_pick = self.editable_state.clone();
             let selected = self.selected;
             let text_primary = colors.text_primary;
-            let mut popup = div()
-                .relative()
-                .top(px(-10.0 * (1.0 - popup_t)))
-                .opacity(popup_t)
-                .w(px(self.width))
-                .mt(px(2.0))
-                .p(px(4.0))
-                .rounded(px(metrics::OVERLAY_CORNER_RADIUS))
-                .bg(colors.flyout_background)
-                .border_1()
-                .border_color(colors.flyout_border)
-                .shadow_md()
+            let prefix_match_idx = if is_editable && !edit_text.trim().is_empty() {
+                let q = edit_text.trim().to_ascii_lowercase();
+                self.items
+                    .iter()
+                    .position(|it| it.to_ascii_lowercase().starts_with(&q))
+            } else {
+                None
+            };
+
+            let mut list_inner = div()
+                .id(ElementId::Name(format!("{id_str}-scroll").into()))
+                .w(px(popup_w))
+                .h(px(full_h - 2.0))
+                .py(px(CB_CONTENT_MARGIN_Y))
+                .px(px(5.0))
+                .overflow_y_scroll()
                 .flex()
-                .flex_col()
-                .gap(px(2.0));
+                .flex_col();
 
             for (i, item) in self.items.into_iter().enumerate() {
                 let is_sel = selected == Some(i);
+                let is_match = !is_sel && prefix_match_idx == Some(i);
                 let cb = on_select.clone();
+                let st_pick = edit_state_pick.clone();
+                let item_text = item.clone();
                 let mut row = div()
                     .id(ElementId::Name(format!("{id_str}-opt-{i}").into()))
-                    .h(px(32.0))
-                    .px(px(8.0))
-                    .rounded(px(metrics::CORNER_RADIUS))
+                    .h(px(CB_ROW_H - 4.0))
+                    .my(px(2.0))
+                    .pl(px(0.0))
+                    .pr(px(11.0))
+                    .rounded(px(3.0))
                     .flex()
                     .items_center()
                     .gap(px(8.0))
+                    .flex_shrink_0()
                     .cursor_pointer()
-                    .bg(if is_sel {
+                    .bg(if is_sel || is_match {
                         subtle_hover
                     } else {
                         gpui::transparent_black()
@@ -1945,16 +2218,63 @@ impl RenderOnce for ComboBox {
                                 gpui::transparent_black()
                             }),
                     )
-                    .child(div().text_size(px(14.0)).text_color(text_primary).child(item));
-                if let Some(cb) = cb {
-                    row = row.on_click(move |_, w, cx| cb(i, w, cx));
-                }
-                popup = popup.child(row);
+                    .child(
+                        div()
+                            .text_size(px(14.0))
+                            .text_color(text_primary)
+                            .whitespace_nowrap()
+                            .child(item),
+                    );
+                row = row.on_click(move |_, w, cx| {
+                    if let Some(ref st) = st_pick {
+                        let s_val = item_text.to_string();
+                        st.update(cx, |s, cx| s.set_text(s_val, cx));
+                    }
+                    if let Some(ref cb) = cb {
+                        cb(i, w, cx);
+                    }
+                });
+                list_inner = list_inner.child(row);
             }
-            root = root.child(popup);
+
+            let mut popup_shell = div()
+                .id(ElementId::Name(format!("{id_str}-popup-shell").into()))
+                .relative()
+                .top(px(popup_top_offset + split.visible_top))
+                .w(px(popup_w))
+                .h(px(split.visible_h.max(1.0)))
+                .opacity(split.opacity)
+                .rounded(px(metrics::OVERLAY_CORNER_RADIUS))
+                .bg(colors.flyout_background)
+                .border_1()
+                .border_color(colors.flyout_border)
+                .shadow_lg()
+                .overflow_hidden()
+                .child(
+                    div()
+                        .relative()
+                        .top(px(-split.visible_top))
+                        .w_full()
+                        .child(list_inner),
+                );
+
+            if let Some(on_dismiss) = on_toggle {
+                popup_shell = popup_shell.on_mouse_down_out(move |_, w, cx| {
+                    on_dismiss(false, w, cx);
+                });
+            }
+
+            anchor_wrap = anchor_wrap.child(
+                deferred(
+                    anchored()
+                        .snap_to_window_with_margin(px(8.0))
+                        .child(popup_shell),
+                )
+                .with_priority(10),
+            );
         }
 
-        root
+        root.child(anchor_wrap)
     }
 }
 

@@ -5,8 +5,138 @@ use gpui::{
 };
 use smallvec::SmallVec;
 
-use crate::motion::lerp_color;
+use crate::motion::{FluentAnimator, cubic_bezier, lerp_color};
 use crate::theme::{ActiveFluentTheme, FluentThemeColors, metrics};
+
+pub const POPUP_MENU_DURATION_SECS: f64 = 0.250;
+pub const POPUP_FLYOUT_DURATION_SECS: f64 = 0.167;
+pub const POPUP_PICKER_CLOSE_SECS: f64 = 0.167;
+pub const POPUP_MENU_CLOSED_SCALE: f32 = 0.5;
+pub const POPUP_FLYOUT_OFFSET_DIP: f32 = 24.0;
+
+/// WinUI 3 popup reveal animation style ported from `FluxPopupAnimStyle` (`flux_popup.c`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PopupAnimStyle {
+    /// Bidirectional split-open clip expansion around anchor (`ComboBox`, `250ms`).
+    Split,
+    /// Unfolding menu reveal from 50% height (`MenuFlyout`, `MenuBar`, `AutoSuggestBox`, `250ms`).
+    Menu,
+    /// Bidirectional picker expansion (`250ms` open, `167ms` close collapse) (`DatePicker`, `TimePicker`).
+    Picker,
+    /// Slide + fade flyout entrance (`TeachingTip`, `167ms`).
+    Flyout,
+    /// Soft fade-in (`ToolTip`, `167ms`).
+    Tooltip,
+}
+
+/// Computed clip-band geometry for `PopupAnimStyle::Split` and `PopupAnimStyle::Picker`.
+#[derive(Clone, Copy, Debug)]
+pub struct PopupSplitFrame {
+    pub visible_top: f32,
+    pub visible_h: f32,
+    pub opacity: f32,
+}
+
+/// Computed reveal geometry for `PopupAnimStyle::Menu`.
+#[derive(Clone, Copy, Debug)]
+pub struct PopupMenuFrame {
+    pub visible_h: f32,
+    pub content_offset_y: f32,
+    pub opacity: f32,
+}
+
+/// Step a WinUI 3 popup open/close animation timeline (`flux_popup.c:732-840`).
+/// Returns `None` when completely hidden, or `Some((eased_progress, is_closing))`.
+pub fn step_popup_open_progress(
+    key: u64,
+    open: bool,
+    style: PopupAnimStyle,
+    window: &Window,
+    cx: &mut App,
+) -> Option<(f32, bool)> {
+    let animate = FluentAnimator::global(cx).animations_enabled();
+    let (prev, age) = FluentAnimator::step_visual_state(key, if open { 1 } else { 0 }, cx);
+
+    if open {
+        let dur = match style {
+            PopupAnimStyle::Split | PopupAnimStyle::Menu | PopupAnimStyle::Picker => {
+                POPUP_MENU_DURATION_SECS
+            }
+            PopupAnimStyle::Flyout | PopupAnimStyle::Tooltip => POPUP_FLYOUT_DURATION_SECS,
+        };
+        if !animate || dur <= 0.0 || age >= dur {
+            return Some((1.0, false));
+        }
+        FluentAnimator::schedule_frame(window, cx);
+        let raw = (age / dur).clamp(0.0, 1.0) as f32;
+        let eased = match style {
+            PopupAnimStyle::Tooltip => raw,
+            _ => cubic_bezier(raw, 0.0, 0.0, 0.0, 1.0),
+        };
+        Some((eased, false))
+    } else if style == PopupAnimStyle::Picker && prev == 1 && animate && age < POPUP_PICKER_CLOSE_SECS {
+        FluentAnimator::schedule_frame(window, cx);
+        let raw = (age / POPUP_PICKER_CLOSE_SECS).clamp(0.0, 1.0) as f32;
+        let eased = cubic_bezier(raw, 0.0, 0.0, 0.0, 1.0);
+        Some((eased, true))
+    } else {
+        None
+    }
+}
+
+/// Exact port of `popup_split_band` (`vendor/fluxent/src/popup/flux_popup.c:593-612`).
+pub fn eval_popup_split_frame(
+    full_h: f32,
+    closed_h: f32,
+    offset_from_center: f32,
+    eased: f32,
+    is_picker: bool,
+    closing: bool,
+) -> PopupSplitFrame {
+    if full_h <= 0.0 {
+        return PopupSplitFrame {
+            visible_top: 0.0,
+            visible_h: 0.0,
+            opacity: 0.0,
+        };
+    }
+    let off = offset_from_center.abs() / full_h;
+    let mut from = if is_picker {
+        0.5 + 2.0 * (off - 0.25).max(0.0)
+    } else {
+        (closed_h / full_h).clamp(0.0, 1.0)
+    };
+    let mut to = (0.5 + off) * 2.0;
+    if closing {
+        from = to;
+        to = 0.15 + 2.0 * (off - 0.425).max(0.0);
+    }
+    let h = full_h * (from + (to - from) * eased.clamp(0.0, 1.0));
+    let top = full_h * 0.5 + offset_from_center - h * 0.5;
+    let y0 = top.clamp(0.0, full_h);
+    let y1 = (top + h).clamp(0.0, full_h);
+    let opacity = if closing {
+        (1.0 - eased).clamp(0.0, 1.0)
+    } else {
+        (0.25 + 0.75 * (eased * 2.5).clamp(0.0, 1.0)).clamp(0.0, 1.0)
+    };
+    PopupSplitFrame {
+        visible_top: y0,
+        visible_h: (y1 - y0).max(0.0),
+        opacity,
+    }
+}
+
+/// Exact port of `flux_popup_menutransition` (`vendor/fluxent/src/popup/flux_popup.c:871-893`).
+pub fn eval_popup_menu_frame(full_h: f32, eased: f32) -> PopupMenuFrame {
+    let e = eased.clamp(0.0, 1.0);
+    let remaining = full_h * POPUP_MENU_CLOSED_SCALE * (1.0 - e);
+    PopupMenuFrame {
+        visible_h: (full_h - remaining).max(0.0),
+        content_offset_y: -remaining,
+        opacity: (0.2 + 0.8 * (e * 2.2).clamp(0.0, 1.0)).clamp(0.0, 1.0),
+    }
+}
 
 const ELEVATION_HEIGHT: f32 = 3.0;
 const ELEVATION_STOP1: f32 = 0.33;
@@ -428,5 +558,25 @@ mod tests {
                 outer_bottom - stroke_px
             );
         }
+    }
+
+    #[test]
+    fn popup_split_and_menu_frames_match_fluxent_endpoints() {
+        // ComboBox split open: starts at 32px around center, expands to full height 200px
+        let start = eval_popup_split_frame(200.0, 32.0, 0.0, 0.0, false, false);
+        let mid = eval_popup_split_frame(200.0, 32.0, 0.0, 0.5, false, false);
+        let end = eval_popup_split_frame(200.0, 32.0, 0.0, 1.0, false, false);
+        assert!((start.visible_h - 32.0).abs() < 0.01);
+        assert!(mid.visible_h > start.visible_h && mid.visible_h < end.visible_h);
+        assert!((end.visible_h - 200.0).abs() < 0.01);
+        assert!((end.visible_top - 0.0).abs() < 0.01);
+
+        // Menu unfold: starts at 50% height with -50% content offset, ends at 100% / 0 offset
+        let m0 = eval_popup_menu_frame(160.0, 0.0);
+        let m1 = eval_popup_menu_frame(160.0, 1.0);
+        assert!((m0.visible_h - 80.0).abs() < 0.01);
+        assert!((m0.content_offset_y + 80.0).abs() < 0.01);
+        assert!((m1.visible_h - 160.0).abs() < 0.01);
+        assert!(m1.content_offset_y.abs() < 0.01);
     }
 }

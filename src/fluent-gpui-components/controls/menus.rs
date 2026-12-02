@@ -2,10 +2,14 @@ use std::rc::Rc;
 
 use gpui::{
     AnyElement, App, ElementId, FontWeight, InteractiveElement, IntoElement, ParentElement,
-    RenderOnce, SharedString, StatefulInteractiveElement, Styled, Window, div, px,
+    RenderOnce, SharedString, StatefulInteractiveElement, Styled, Window, anchored, deferred, div,
+    px,
 };
 
 use crate::controls::basic_input::{Button, ButtonStyle};
+use crate::controls::primitives::{
+    POPUP_FLYOUT_OFFSET_DIP, PopupAnimStyle, eval_popup_menu_frame, step_popup_open_progress,
+};
 use crate::icon::font_icon;
 use crate::motion::{Easing, FluentAnimator, anim_key};
 use crate::theme::{ActiveFluentTheme, metrics, rgba_bytes};
@@ -105,14 +109,19 @@ impl MenuFlyout {
 impl RenderOnce for MenuFlyout {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let key = anim_key(&self.id);
-        let (_, age) = FluentAnimator::step_visual_state(key, 1, cx);
-        let anim_en = FluentAnimator::global(cx).animations_enabled();
-        let pop_t = if !anim_en || age >= 0.167 {
-            1.0
-        } else {
-            FluentAnimator::schedule_frame(window, cx);
-            crate::motion::cubic_bezier((age / 0.167) as f32, 0.1, 0.9, 0.2, 1.0)
-        };
+        let eased = step_popup_open_progress(key, true, PopupAnimStyle::Menu, window, cx)
+            .map(|(e, _)| e)
+            .unwrap_or(1.0);
+        let full_h: f32 = 10.0
+            + self
+                .entries
+                .iter()
+                .map(|e| match e {
+                    MenuFlyoutEntry::Separator => 7.0,
+                    MenuFlyoutEntry::Item { .. } => 34.0,
+                })
+                .sum::<f32>();
+        let reveal = eval_popup_menu_frame(full_h.max(36.0), eased);
         let colors = &cx.fluent_theme().colors;
         let id_str = self.id.to_string();
         let hover_bg = colors.subtle_fill_secondary;
@@ -121,18 +130,11 @@ impl RenderOnce for MenuFlyout {
         let text_disabled = colors.text_disabled;
         let on_select = self.on_select;
 
-        let mut panel = div()
-            .id(self.id)
+        let mut content = div()
             .relative()
-            .top(px(-10.0 * (1.0 - pop_t)))
-            .opacity(pop_t)
+            .top(px(reveal.content_offset_y))
             .w(px(self.width))
             .p(px(4.0))
-            .rounded(px(metrics::OVERLAY_CORNER_RADIUS))
-            .bg(colors.flyout_background)
-            .border_1()
-            .border_color(colors.flyout_border)
-            .shadow_lg()
             .flex()
             .flex_col()
             .gap(px(2.0));
@@ -140,7 +142,7 @@ impl RenderOnce for MenuFlyout {
         for (i, entry) in self.entries.into_iter().enumerate() {
             match entry {
                 MenuFlyoutEntry::Separator => {
-                    panel = panel.child(
+                    content = content.child(
                         div()
                             .my(px(3.0))
                             .h(px(1.0))
@@ -202,11 +204,26 @@ impl RenderOnce for MenuFlyout {
                                 .child(sc),
                         );
                     }
-                    panel = panel.child(row);
+                    content = content.child(row);
                 }
             }
         }
-        panel
+
+        let mut shell = div()
+            .id(self.id)
+            .opacity(reveal.opacity)
+            .w(px(self.width))
+            .rounded(px(metrics::OVERLAY_CORNER_RADIUS))
+            .bg(colors.flyout_background)
+            .border_1()
+            .border_color(colors.flyout_border)
+            .shadow_lg()
+            .overflow_hidden()
+            .child(content);
+        if eased < 0.999 {
+            shell = shell.h(px(reveal.visible_h.max(1.0)));
+        }
+        shell
     }
 }
 
@@ -316,13 +333,23 @@ impl RenderOnce for MenuBar {
             }
         }
 
-        div()
-            .id(self.id)
-            .flex()
-            .flex_col()
-            .gap(px(4.0))
-            .child(bar)
-            .children(open_flyout)
+        let mut root = div().id(self.id).relative().flex().flex_col().gap(px(4.0)).child(bar);
+        if let Some(flyout) = open_flyout {
+            let dismiss_cb = on_toggle;
+            let mut popup_wrap = div().mt(px(2.0)).child(flyout);
+            if let Some(cb) = dismiss_cb {
+                popup_wrap = popup_wrap.on_mouse_down_out(move |_, w, cx| cb(None, w, cx));
+            }
+            root = root.child(
+                deferred(
+                    anchored()
+                        .snap_to_window_with_margin(px(8.0))
+                        .child(popup_wrap),
+                )
+                .with_priority(10),
+            );
+        }
+        root
     }
 }
 
@@ -752,14 +779,10 @@ impl TeachingTip {
 impl RenderOnce for TeachingTip {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let key = anim_key(&self.id);
-        let (_, age) = FluentAnimator::step_visual_state(key, 1, cx);
-        let anim_en = FluentAnimator::global(cx).animations_enabled();
-        let pop_t = if !anim_en || age >= 0.200 {
-            1.0
-        } else {
-            FluentAnimator::schedule_frame(window, cx);
-            crate::motion::cubic_bezier((age / 0.200) as f32, 0.1, 0.9, 0.2, 1.0)
-        };
+        let pop_t = step_popup_open_progress(key, true, PopupAnimStyle::Flyout, window, cx)
+            .map(|(e, _)| e)
+            .unwrap_or(1.0);
+        let _flyout_offset = POPUP_FLYOUT_OFFSET_DIP * (1.0 - pop_t);
         let colors = &cx.fluent_theme().colors;
         let id_str = self.id.to_string();
         let hover_bg = colors.subtle_fill_secondary;

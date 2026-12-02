@@ -2,10 +2,14 @@ use std::rc::Rc;
 
 use gpui::{
     App, ElementId, FontWeight, InteractiveElement, IntoElement, ParentElement, RenderOnce,
-    SharedString, StatefulInteractiveElement, Styled, Window, div, px,
+    SharedString, StatefulInteractiveElement, Styled, Window, anchored, deferred, div, px,
 };
 
+use crate::controls::primitives::{
+    PopupAnimStyle, control_chrome_layer, eval_popup_split_frame, step_popup_open_progress,
+};
 use crate::icon::font_icon;
+use crate::motion::anim_key;
 use crate::theme::{ActiveFluentTheme, metrics};
 
 type DateCallback = Rc<dyn Fn(CalendarDate, &mut Window, &mut App)>;
@@ -495,27 +499,43 @@ impl DatePicker {
 }
 
 impl RenderOnce for DatePicker {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let colors = &cx.fluent_theme().colors;
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let theme = cx.fluent_theme();
+        let is_dark = theme.is_dark();
+        let colors = theme.colors.clone();
         let id_str = self.id.to_string();
+        let popup_key = anim_key(&ElementId::Name(format!("{id_str}-dp-popup").into()));
+        let popup_anim = step_popup_open_progress(
+            popup_key,
+            self.open,
+            PopupAnimStyle::Picker,
+            window,
+            cx,
+        );
         let d = self.date;
         let next_open = !self.open;
-        let hover_bg = colors.ctrl_fill_secondary;
         let sep = colors.ctrl_stroke_default;
         let text_primary = colors.text_primary;
+        let on_toggle = self.on_toggle;
 
         let mut trigger = div()
             .id(ElementId::Name(format!("{id_str}-trg").into()))
+            .relative()
             .w(px(296.0))
             .h(px(32.0))
             .rounded(px(metrics::CORNER_RADIUS))
-            .bg(colors.ctrl_fill_default)
-            .border_1()
-            .border_color(colors.ctrl_stroke_default)
             .flex()
             .items_center()
             .cursor_pointer()
-            .hover(move |s| s.bg(hover_bg))
+            .child(control_chrome_layer(
+                colors.ctrl_fill_default,
+                colors.ctrl_stroke_default,
+                metrics::CORNER_RADIUS,
+                true,
+                false,
+                is_dark,
+                colors.clone(),
+            ))
             .child(
                 div()
                     .flex_1()
@@ -545,11 +565,12 @@ impl RenderOnce for DatePicker {
                     .child(d.year.to_string()),
             );
 
-        if let Some(cb) = self.on_toggle {
+        if let Some(ref cb) = on_toggle {
+            let cb = cb.clone();
             trigger = trigger.on_click(move |_, w, cx| cb(next_open, w, cx));
         }
 
-        let mut root = div().id(self.id).flex().flex_col().gap(px(4.0));
+        let mut root = div().id(self.id).relative().flex().flex_col().gap(px(4.0));
         if let Some(header) = self.header {
             root = root.child(
                 div()
@@ -558,9 +579,12 @@ impl RenderOnce for DatePicker {
                     .child(header),
             );
         }
-        root = root.child(trigger);
 
-        if self.open {
+        let mut anchor_wrap = div().relative().child(trigger);
+
+        if let Some((eased, closing)) = popup_anim {
+            let full_h = 180.0;
+            let split = eval_popup_split_frame(full_h, 32.0, 0.0, eased, true, closing);
             let days_list: Vec<String> = (1..=days_in_month(d.year, d.month))
                 .map(|v| v.to_string())
                 .collect();
@@ -606,17 +630,44 @@ impl RenderOnce for DatePicker {
                 });
             }
 
-            root = root.child(
-                div()
-                    .mt(px(4.0))
-                    .flex()
-                    .gap(px(6.0))
-                    .child(m_sel)
-                    .child(d_sel)
-                    .child(y_sel),
+            let mut popup_shell = div()
+                .relative()
+                .top(px(16.0 - full_h * 0.5 + split.visible_top))
+                .h(px(split.visible_h.max(1.0)))
+                .opacity(split.opacity)
+                .rounded(px(metrics::OVERLAY_CORNER_RADIUS))
+                .bg(colors.flyout_background)
+                .border_1()
+                .border_color(colors.flyout_border)
+                .shadow_lg()
+                .overflow_hidden()
+                .child(
+                    div()
+                        .relative()
+                        .top(px(-split.visible_top))
+                        .p(px(4.0))
+                        .flex()
+                        .gap(px(4.0))
+                        .child(m_sel)
+                        .child(d_sel)
+                        .child(y_sel),
+                );
+            if let Some(dismiss_cb) = on_toggle {
+                popup_shell = popup_shell.on_mouse_down_out(move |_, w, cx| {
+                    dismiss_cb(false, w, cx);
+                });
+            }
+
+            anchor_wrap = anchor_wrap.child(
+                deferred(
+                    anchored()
+                        .snap_to_window_with_margin(px(8.0))
+                        .child(popup_shell),
+                )
+                .with_priority(10),
             );
         }
-        root
+        root.child(anchor_wrap)
     }
 }
 
@@ -676,14 +727,24 @@ impl TimePicker {
 }
 
 impl RenderOnce for TimePicker {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let colors = &cx.fluent_theme().colors;
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let theme = cx.fluent_theme();
+        let is_dark = theme.is_dark();
+        let colors = theme.colors.clone();
         let id_str = self.id.to_string();
+        let popup_key = anim_key(&ElementId::Name(format!("{id_str}-tp-popup").into()));
+        let popup_anim = step_popup_open_progress(
+            popup_key,
+            self.open,
+            PopupAnimStyle::Picker,
+            window,
+            cx,
+        );
         let t = self.time;
         let next_open = !self.open;
-        let hover_bg = colors.ctrl_fill_secondary;
         let sep = colors.ctrl_stroke_default;
         let text_primary = colors.text_primary;
+        let on_toggle = self.on_toggle;
 
         let hour_text = if self.use_24h {
             format!("{:02}", t.hour)
@@ -699,16 +760,22 @@ impl RenderOnce for TimePicker {
 
         let mut trigger = div()
             .id(ElementId::Name(format!("{id_str}-trg").into()))
+            .relative()
             .w(px(240.0))
             .h(px(32.0))
             .rounded(px(metrics::CORNER_RADIUS))
-            .bg(colors.ctrl_fill_default)
-            .border_1()
-            .border_color(colors.ctrl_stroke_default)
             .flex()
             .items_center()
             .cursor_pointer()
-            .hover(move |s| s.bg(hover_bg))
+            .child(control_chrome_layer(
+                colors.ctrl_fill_default,
+                colors.ctrl_stroke_default,
+                metrics::CORNER_RADIUS,
+                true,
+                false,
+                is_dark,
+                colors.clone(),
+            ))
             .child(
                 div()
                     .flex_1()
@@ -743,11 +810,12 @@ impl RenderOnce for TimePicker {
                 );
         }
 
-        if let Some(cb) = self.on_toggle {
+        if let Some(ref cb) = on_toggle {
+            let cb = cb.clone();
             trigger = trigger.on_click(move |_, w, cx| cb(next_open, w, cx));
         }
 
-        let mut root = div().id(self.id).flex().flex_col().gap(px(4.0));
+        let mut root = div().id(self.id).relative().flex().flex_col().gap(px(4.0));
         if let Some(header) = self.header {
             root = root.child(
                 div()
@@ -756,9 +824,12 @@ impl RenderOnce for TimePicker {
                     .child(header),
             );
         }
-        root = root.child(trigger);
 
-        if self.open {
+        let mut anchor_wrap = div().relative().child(trigger);
+
+        if let Some((eased, closing)) = popup_anim {
+            let full_h = 180.0;
+            let split = eval_popup_split_frame(full_h, 32.0, 0.0, eased, true, closing);
             let hours: Vec<String> = (0..24).map(|h| format!("{h:02}")).collect();
             let mins: Vec<String> = (0..12).map(|m| format!("{:02}", m * 5)).collect();
             let on_h = self.on_change.clone();
@@ -788,9 +859,43 @@ impl RenderOnce for TimePicker {
                 });
             }
 
-            root = root.child(div().mt(px(4.0)).flex().gap(px(6.0)).child(h_sel).child(m_sel));
+            let mut popup_shell = div()
+                .relative()
+                .top(px(16.0 - full_h * 0.5 + split.visible_top))
+                .h(px(split.visible_h.max(1.0)))
+                .opacity(split.opacity)
+                .rounded(px(metrics::OVERLAY_CORNER_RADIUS))
+                .bg(colors.flyout_background)
+                .border_1()
+                .border_color(colors.flyout_border)
+                .shadow_lg()
+                .overflow_hidden()
+                .child(
+                    div()
+                        .relative()
+                        .top(px(-split.visible_top))
+                        .p(px(4.0))
+                        .flex()
+                        .gap(px(4.0))
+                        .child(h_sel)
+                        .child(m_sel),
+                );
+            if let Some(dismiss_cb) = on_toggle {
+                popup_shell = popup_shell.on_mouse_down_out(move |_, w, cx| {
+                    dismiss_cb(false, w, cx);
+                });
+            }
+
+            anchor_wrap = anchor_wrap.child(
+                deferred(
+                    anchored()
+                        .snap_to_window_with_margin(px(8.0))
+                        .child(popup_shell),
+                )
+                .with_priority(10),
+            );
         }
-        root
+        root.child(anchor_wrap)
     }
 }
 
