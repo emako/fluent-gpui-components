@@ -1,11 +1,14 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, ElementId, FontWeight, InteractiveElement, IntoElement, ParentElement,
-    RenderOnce, SharedString, StatefulInteractiveElement, Styled, Window, div, px,
+    AnyElement, App, Corners, Edges, ElementId, FontWeight, InteractiveElement, IntoElement,
+    ParentElement, RenderOnce, SharedString, StatefulInteractiveElement, Styled, Window, div, px,
 };
 
 use crate::controls::layout::scroll_viewer;
+use crate::controls::primitives::{
+    hairline_px, inner_border_stroke_layer, inner_border_surface_layer,
+};
 use crate::icon::font_icon;
 use crate::motion::{Easing, FluentAnimator, anim_key};
 use crate::theme::{ActiveFluentTheme, metrics};
@@ -328,7 +331,7 @@ impl TabView {
 }
 
 impl RenderOnce for TabView {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let colors = &cx.fluent_theme().colors;
         let id_str = self.id.to_string();
         let tab_count = self.tabs.len();
@@ -492,23 +495,38 @@ impl RenderOnce for TabView {
             strip = strip.child(add);
         }
 
+        let hairline = hairline_px(window);
+        let radius = px(metrics::CARD_CORNER_RADIUS);
+        let inner_radius = px((metrics::CARD_CORNER_RADIUS - f32::from(hairline)).max(0.0));
+
         div()
             .id(self.id)
+            .relative()
             .w_full()
-            .rounded(px(metrics::CARD_CORNER_RADIUS))
-            .border_1()
-            .border_color(border)
+            .rounded(radius)
+            .p(hairline)
             .overflow_hidden()
-            .flex()
-            .flex_col()
-            .child(strip)
             .child(
                 div()
                     .w_full()
-                    .p(px(16.0))
-                    .bg(active_tab_bg)
-                    .children(self.content),
+                    .rounded(inner_radius)
+                    .overflow_hidden()
+                    .flex()
+                    .flex_col()
+                    .child(strip)
+                    .child(
+                        div()
+                            .w_full()
+                            .p(px(16.0))
+                            .bg(active_tab_bg)
+                            .children(self.content),
+                    ),
             )
+            .child(inner_border_stroke_layer(
+                border,
+                Corners::all(radius),
+                Edges::all(true),
+            ))
     }
 }
 
@@ -1006,16 +1024,34 @@ impl RenderOnce for NavigationView {
             pane = pane.child(footer_items);
         }
 
+        let hairline = hairline_px(window);
+        let content_radius = px(metrics::CARD_CORNER_RADIUS);
+
         div().id(self.id).size_full().flex().child(pane).child(
             div()
+                .relative()
                 .flex_1()
                 .h_full()
-                .rounded_tl(px(metrics::CARD_CORNER_RADIUS))
-                .bg(layer_bg)
-                .border_t_1()
-                .border_l_1()
-                .border_color(card_border)
+                .rounded_tl(content_radius)
+                .pt(hairline)
+                .pl(hairline)
                 .overflow_hidden()
+                .child(inner_border_surface_layer(
+                    layer_bg,
+                    card_border,
+                    Corners {
+                        top_left: content_radius,
+                        top_right: px(0.0),
+                        bottom_right: px(0.0),
+                        bottom_left: px(0.0),
+                    },
+                    Edges {
+                        top: true,
+                        left: true,
+                        right: false,
+                        bottom: false,
+                    },
+                ))
                 .children(self.content),
         )
     }

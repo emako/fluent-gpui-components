@@ -1,15 +1,16 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, ElementId, FontWeight, InteractiveElement, IntoElement, ParentElement,
-    RenderOnce, SharedString, StatefulInteractiveElement, Styled, Window, anchored, deferred, div,
-    point, px,
+    AnyElement, App, Corners, Edges, ElementId, FontWeight, InteractiveElement, IntoElement,
+    ParentElement, RenderOnce, SharedString, StatefulInteractiveElement, Styled, Window, anchored,
+    deferred, div, point, px,
 };
 
 use crate::controls::basic_input::{Button, ButtonStyle};
 use crate::controls::primitives::{
     POPUP_FLYOUT_OFFSET_DIP, PopupAnimStyle, PopupPlacement, anchor_bounds_tracker,
-    compute_popup_position, eval_popup_menu_frame, step_popup_open_progress,
+    compute_popup_position, eval_popup_menu_frame, hairline_px, inner_border_stroke_layer,
+    inner_border_surface_layer, step_popup_open_progress,
 };
 use crate::icon::font_icon;
 use crate::motion::{Easing, FluentAnimator, anim_key};
@@ -219,16 +220,21 @@ impl RenderOnce for MenuFlyout {
             }
         }
 
+        let radius = px(metrics::OVERLAY_CORNER_RADIUS);
         let mut shell = div()
             .id(self.id)
+            .relative()
             .opacity(reveal.opacity)
             .w(px(self.width))
-            .rounded(px(metrics::OVERLAY_CORNER_RADIUS))
-            .bg(colors.flyout_background)
-            .border_1()
-            .border_color(colors.flyout_border)
+            .rounded(radius)
             .shadow_lg()
             .overflow_hidden()
+            .child(inner_border_surface_layer(
+                colors.flyout_background,
+                colors.flyout_border,
+                Corners::all(radius),
+                Edges::all(true),
+            ))
             .child(content);
         if eased < 0.999 {
             shell = shell.h(px(reveal.visible_h.max(1.0)));
@@ -480,15 +486,19 @@ impl RenderOnce for CommandBar {
 
         let mut bar = div()
             .w_full()
+            .relative()
             .px(px(6.0))
             .py(px(4.0))
             .rounded(px(metrics::CORNER_RADIUS))
-            .bg(colors.layer_default)
-            .border_1()
-            .border_color(colors.card_stroke_default)
             .flex()
             .items_center()
-            .justify_between();
+            .justify_between()
+            .child(inner_border_surface_layer(
+                colors.layer_default,
+                colors.card_stroke_default,
+                Corners::all(px(metrics::CORNER_RADIUS)),
+                Edges::all(true),
+            ));
 
         let mut left = div().flex().items_center().gap(px(2.0));
         for (i, item) in self.primary.into_iter().enumerate() {
@@ -738,32 +748,45 @@ impl RenderOnce for ContentDialog {
                 div()
                     .relative()
                     .top(px(14.0 * (1.0 - pop_t)))
+                    .relative()
                     .opacity(pop_t)
                     .w(px(420.0))
                     .rounded(px(metrics::OVERLAY_CORNER_RADIUS))
-                    .bg(colors.flyout_background)
-                    .border_1()
-                    .border_color(colors.flyout_border)
+                    .p(hairline_px(window))
                     .shadow_lg()
                     .overflow_hidden()
-                    .flex()
-                    .flex_col()
                     .child(
                         div()
-                            .p(px(24.0))
+                            .w_full()
+                            .rounded(px((metrics::OVERLAY_CORNER_RADIUS
+                                - f32::from(hairline_px(window)))
+                            .max(0.0)))
+                            .bg(colors.flyout_background)
+                            .overflow_hidden()
                             .flex()
                             .flex_col()
-                            .gap(px(12.0))
                             .child(
                                 div()
-                                    .text_size(px(20.0))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(colors.text_primary)
-                                    .child(self.title),
+                                    .p(px(24.0))
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(12.0))
+                                    .child(
+                                        div()
+                                            .text_size(px(20.0))
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(colors.text_primary)
+                                            .child(self.title),
+                                    )
+                                    .children(self.body),
                             )
-                            .children(self.body),
+                            .child(footer),
                     )
-                    .child(footer),
+                    .child(inner_border_stroke_layer(
+                        colors.flyout_border,
+                        Corners::all(px(metrics::OVERLAY_CORNER_RADIUS)),
+                        Edges::all(true),
+                    )),
             )
     }
 }
@@ -891,16 +914,20 @@ impl RenderOnce for TeachingTip {
             .relative()
             .top(px(16.0 * (1.0 - pop_t)))
             .opacity(pop_t)
+            .relative()
             .w(px(340.0))
             .p(px(16.0))
             .rounded(px(metrics::OVERLAY_CORNER_RADIUS))
-            .bg(colors.flyout_background)
-            .border_1()
-            .border_color(colors.flyout_border)
             .shadow_lg()
             .flex()
             .flex_col()
             .gap(px(8.0))
+            .child(inner_border_surface_layer(
+                colors.flyout_background,
+                colors.flyout_border,
+                Corners::all(px(metrics::OVERLAY_CORNER_RADIUS)),
+                Edges::all(true),
+            ))
             .child(header)
             .child(
                 div()

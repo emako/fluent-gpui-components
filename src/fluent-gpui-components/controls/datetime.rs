@@ -1,13 +1,14 @@
 use std::rc::Rc;
 
 use gpui::{
-    App, ElementId, FontWeight, InteractiveElement, IntoElement, ParentElement, RenderOnce,
-    SharedString, StatefulInteractiveElement, Styled, Window, anchored, deferred, div, point, px,
+    App, Corners, Edges, ElementId, FontWeight, InteractiveElement, IntoElement, ParentElement,
+    RenderOnce, SharedString, StatefulInteractiveElement, Styled, Window, anchored, deferred, div,
+    point, px,
 };
 
 use crate::controls::primitives::{
     PopupAnimStyle, anchor_bounds_tracker, control_chrome_layer, eval_popup_split_frame,
-    step_popup_open_progress,
+    inner_border_surface_layer, step_popup_open_progress,
 };
 use crate::icon::font_icon;
 use crate::motion::{FluentAnimator, anim_key};
@@ -328,15 +329,19 @@ impl RenderOnce for CalendarView {
 
         div()
             .id(self.id)
+            .relative()
             .w(px(292.0))
             .p(px(12.0))
             .rounded(px(metrics::CARD_CORNER_RADIUS))
-            .bg(colors.flyout_background)
-            .border_1()
-            .border_color(colors.flyout_border)
             .flex()
             .flex_col()
             .gap(px(6.0))
+            .child(inner_border_surface_layer(
+                colors.flyout_background,
+                colors.flyout_border,
+                Corners::all(px(metrics::CARD_CORNER_RADIUS)),
+                Edges::all(true),
+            ))
             .child(header)
             .child(dow_row)
             .child(weeks)
@@ -406,15 +411,19 @@ impl RenderOnce for LoopingSelector {
 
         let mut col = div()
             .id(self.id)
+            .relative()
             .w(px(self.width))
             .p(px(4.0))
             .rounded(px(metrics::CORNER_RADIUS))
-            .bg(colors.flyout_background)
-            .border_1()
-            .border_color(colors.flyout_border)
             .flex()
             .flex_col()
-            .gap(px(2.0));
+            .gap(px(2.0))
+            .child(inner_border_surface_layer(
+                colors.flyout_background,
+                colors.flyout_border,
+                Corners::all(px(metrics::CORNER_RADIUS)),
+                Edges::all(true),
+            ));
 
         for delta in [-2isize, -1, 0, 1, 2] {
             let idx = ((cur as isize + delta).rem_euclid(n as isize)) as usize;
@@ -650,15 +659,19 @@ impl RenderOnce for DatePicker {
                 }
 
                 let mut popup_shell = div()
+                    .relative()
                     .w(px(full_w))
                     .h(px(split.visible_h.max(1.0)))
                     .opacity(split.opacity)
                     .rounded(px(metrics::OVERLAY_CORNER_RADIUS))
-                    .bg(colors.flyout_background)
-                    .border_1()
-                    .border_color(colors.flyout_border)
                     .shadow_lg()
                     .overflow_hidden()
+                    .child(inner_border_surface_layer(
+                        colors.flyout_background,
+                        colors.flyout_border,
+                        Corners::all(px(metrics::OVERLAY_CORNER_RADIUS)),
+                        Edges::all(true),
+                    ))
                     .child(
                         div()
                             .relative()
@@ -891,15 +904,19 @@ impl RenderOnce for TimePicker {
                 }
 
                 let mut popup_shell = div()
+                    .relative()
                     .w(px(full_w))
                     .h(px(split.visible_h.max(1.0)))
                     .opacity(split.opacity)
                     .rounded(px(metrics::OVERLAY_CORNER_RADIUS))
-                    .bg(colors.flyout_background)
-                    .border_1()
-                    .border_color(colors.flyout_border)
                     .shadow_lg()
                     .overflow_hidden()
+                    .child(inner_border_surface_layer(
+                        colors.flyout_background,
+                        colors.flyout_border,
+                        Corners::all(px(metrics::OVERLAY_CORNER_RADIUS)),
+                        Edges::all(true),
+                    ))
                     .child(
                         div()
                             .relative()

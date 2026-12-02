@@ -1,12 +1,15 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, ElementId, FontWeight, InteractiveElement, IntoElement, ParentElement,
-    RenderOnce, SharedString, StatefulInteractiveElement, Styled, Window, div, px,
+    AnyElement, App, Corners, Edges, ElementId, FontWeight, InteractiveElement, IntoElement,
+    ParentElement, RenderOnce, SharedString, StatefulInteractiveElement, Styled, Window, div, px,
 };
 
 use crate::controls::basic_input::Button;
 use crate::controls::layout::scroll_viewer;
+use crate::controls::primitives::{
+    hairline_px, inner_border_stroke_layer, inner_border_surface_layer,
+};
 use crate::icon::font_icon;
 use crate::theme::{ActiveFluentTheme, metrics};
 
@@ -113,18 +116,24 @@ impl RenderOnce for ListView {
             rows = rows.child(row);
         }
 
+        let bg = if self.bordered {
+            colors.list_box_bg
+        } else {
+            colors.layer_default
+        };
+        let radius = px(metrics::CORNER_RADIUS);
         let shell = div()
             .id(self.id)
+            .relative()
             .w_full()
-            .rounded(px(metrics::CORNER_RADIUS))
-            .bg(if self.bordered {
-                colors.list_box_bg
-            } else {
-                colors.layer_default
-            })
-            .border_1()
-            .border_color(colors.card_stroke_default)
-            .overflow_hidden();
+            .rounded(radius)
+            .overflow_hidden()
+            .child(inner_border_surface_layer(
+                bg,
+                colors.card_stroke_default,
+                Corners::all(radius),
+                Edges::all(true),
+            ));
 
         if let Some(h) = self.max_height {
             shell.child(
@@ -496,17 +505,21 @@ impl RenderOnce for FlipView {
             .gap(px(10.0))
             .child(
                 div()
+                    .relative()
                     .w_full()
                     .h(px(self.height))
                     .px(px(12.0))
                     .rounded(px(metrics::CARD_CORNER_RADIUS))
-                    .bg(colors.flip_view_bg)
-                    .border_1()
-                    .border_color(colors.card_stroke_default)
                     .flex()
                     .items_center()
                     .justify_between()
                     .gap(px(12.0))
+                    .child(inner_border_surface_layer(
+                        colors.flip_view_bg,
+                        colors.card_stroke_default,
+                        Corners::all(px(metrics::CARD_CORNER_RADIUS)),
+                        Edges::all(true),
+                    ))
                     .child(prev_btn)
                     .child(
                         div()
@@ -642,15 +655,19 @@ impl RenderOnce for TreeView {
 
         let mut tree = div()
             .id(self.id)
+            .relative()
             .w_full()
             .p(px(6.0))
             .rounded(px(metrics::CARD_CORNER_RADIUS))
-            .bg(colors.layer_default)
-            .border_1()
-            .border_color(colors.card_stroke_default)
             .flex()
             .flex_col()
-            .gap(px(2.0));
+            .gap(px(2.0))
+            .child(inner_border_surface_layer(
+                colors.layer_default,
+                colors.card_stroke_default,
+                Corners::all(px(metrics::CARD_CORNER_RADIUS)),
+                Edges::all(true),
+            ));
 
         for (idx, (path, depth, node)) in flat.into_iter().enumerate() {
             let is_sel = self.selected_path.as_ref() == Some(&path);
@@ -860,16 +877,21 @@ impl RenderOnce for DetailsHeader {
             header_row = header_row.child(cell);
         }
 
+        let radius = px(metrics::CARD_CORNER_RADIUS);
         let mut table = div()
             .id(self.id)
+            .relative()
             .w_full()
-            .rounded(px(metrics::CARD_CORNER_RADIUS))
-            .bg(colors.layer_default)
-            .border_1()
-            .border_color(colors.card_stroke_default)
+            .rounded(radius)
             .overflow_hidden()
             .flex()
             .flex_col()
+            .child(inner_border_surface_layer(
+                colors.layer_default,
+                colors.card_stroke_default,
+                Corners::all(radius),
+                Edges::all(true),
+            ))
             .child(header_row);
 
         for (ri, row_vals) in self.rows.into_iter().enumerate() {
@@ -957,7 +979,7 @@ impl RefreshContainer {
 }
 
 impl RenderOnce for RefreshContainer {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let colors = &cx.fluent_theme().colors;
         let id_str = self.id.to_string();
         let mut btn = Button::new(
@@ -973,36 +995,51 @@ impl RenderOnce for RefreshContainer {
             btn = btn.on_click(move |w, cx| cb(w, cx));
         }
 
+        let hairline = hairline_px(window);
+        let radius = px(metrics::CARD_CORNER_RADIUS);
+        let inner_radius = px((metrics::CARD_CORNER_RADIUS - f32::from(hairline)).max(0.0));
+
         div()
             .id(self.id)
+            .relative()
             .w_full()
-            .rounded(px(metrics::CARD_CORNER_RADIUS))
-            .bg(colors.layer_default)
-            .border_1()
-            .border_color(colors.card_stroke_default)
+            .rounded(radius)
+            .p(hairline)
             .overflow_hidden()
-            .flex()
-            .flex_col()
             .child(
                 div()
                     .w_full()
-                    .px(px(14.0))
-                    .py(px(10.0))
-                    .bg(colors.layer_alt)
-                    .border_b_1()
-                    .border_color(colors.divider_stroke_default)
+                    .rounded(inner_radius)
+                    .bg(colors.layer_default)
+                    .overflow_hidden()
                     .flex()
-                    .items_center()
-                    .justify_between()
-                    .child(btn)
+                    .flex_col()
                     .child(
                         div()
-                            .text_size(px(12.0))
-                            .text_color(colors.text_secondary)
-                            .child(self.status_text),
-                    ),
+                            .w_full()
+                            .px(px(14.0))
+                            .py(px(10.0))
+                            .bg(colors.layer_alt)
+                            .border_b_1()
+                            .border_color(colors.divider_stroke_default)
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .child(btn)
+                            .child(
+                                div()
+                                    .text_size(px(12.0))
+                                    .text_color(colors.text_secondary)
+                                    .child(self.status_text),
+                            ),
+                    )
+                    .child(div().p(px(14.0)).children(self.content)),
             )
-            .child(div().p(px(14.0)).children(self.content))
+            .child(inner_border_stroke_layer(
+                colors.card_stroke_default,
+                Corners::all(radius),
+                Edges::all(true),
+            ))
     }
 }
 

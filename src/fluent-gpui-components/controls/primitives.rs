@@ -700,6 +700,147 @@ pub fn control_chrome_layer(
         .into_any_element()
 }
 
+/// 1 physical device pixel expressed in logical pixels (matching `flux_rec_hairline`
+/// from `vendor/fluxent` PR #17 so 1px hairline borders stay crisp at 100%–250% DPI).
+#[inline]
+pub fn hairline_px(window: &Window) -> Pixels {
+    px(1.0 / window.scale_factor().max(1.0))
+}
+
+/// Paint a WinUI 3 `InnerBorderEdge` surface (matching `flux_rec_inner_border_rounded`
+/// from `vendor/fluxent` PR #17):
+/// - Snaps outer bounds to whole device pixels matching GPUI's `snap_bounds`.
+/// - Paints `fill` strictly inside the 1-device-pixel hairline stroke on enabled edges,
+///   with concentric inner corner radii so translucent strokes (`card_stroke_default`,
+///   `flyout_border`) composite directly over the backdrop instead of blending over the fill.
+/// - Paints the 1-device-pixel hairline stroke along enabled outer edges.
+pub fn paint_inner_border_surface(
+    bounds: Bounds<Pixels>,
+    corners: Corners<Pixels>,
+    edges: Edges<bool>,
+    fill: Hsla,
+    stroke: Hsla,
+    window: &mut Window,
+) {
+    if bounds.size.width <= px(0.0) || bounds.size.height <= px(0.0) {
+        return;
+    }
+
+    let scale = window.scale_factor().max(1.0);
+    let stroke_px = 1.0_f32;
+    let stroke_logical = px(stroke_px / scale);
+
+    if fill.a > 0.0 {
+        let left_px = round_to_device_px(f32::from(bounds.origin.x), scale);
+        let top_px = round_to_device_px(f32::from(bounds.origin.y), scale);
+        let right_px =
+            round_to_device_px(f32::from(bounds.origin.x + bounds.size.width), scale).max(left_px);
+        let bottom_px =
+            round_to_device_px(f32::from(bounds.origin.y + bounds.size.height), scale).max(top_px);
+
+        let fill_left = left_px + if edges.left { stroke_px } else { 0.0 };
+        let fill_top = top_px + if edges.top { stroke_px } else { 0.0 };
+        let fill_right = right_px - if edges.right { stroke_px } else { 0.0 };
+        let fill_bottom = bottom_px - if edges.bottom { stroke_px } else { 0.0 };
+
+        if fill_right > fill_left && fill_bottom > fill_top {
+            let inset_logical = stroke_px / scale;
+            let inner_r = |r: Pixels, e1: bool, e2: bool| -> Pixels {
+                let rv = f32::from(r);
+                if rv <= 0.0 {
+                    px(0.0)
+                } else if e1 || e2 {
+                    px((rv - inset_logical).max(0.0))
+                } else {
+                    r
+                }
+            };
+            let fill_corners = Corners {
+                top_left: inner_r(corners.top_left, edges.top, edges.left),
+                top_right: inner_r(corners.top_right, edges.top, edges.right),
+                bottom_right: inner_r(corners.bottom_right, edges.bottom, edges.right),
+                bottom_left: inner_r(corners.bottom_left, edges.bottom, edges.left),
+            };
+            let fill_bounds = Bounds::from_corners(
+                point(px(fill_left / scale), px(fill_top / scale)),
+                point(px(fill_right / scale), px(fill_bottom / scale)),
+            );
+            let mut transparent_border = fill;
+            transparent_border.a = 0.0;
+            window.paint_quad(quad(
+                fill_bounds,
+                fill_corners,
+                fill,
+                Edges::default(),
+                transparent_border,
+                BorderStyle::Solid,
+            ));
+        }
+    }
+
+    if stroke.a > 0.0 && (edges.top || edges.right || edges.bottom || edges.left) {
+        let border_widths = Edges {
+            top: if edges.top { stroke_logical } else { px(0.0) },
+            right: if edges.right {
+                stroke_logical
+            } else {
+                px(0.0)
+            },
+            bottom: if edges.bottom {
+                stroke_logical
+            } else {
+                px(0.0)
+            },
+            left: if edges.left { stroke_logical } else { px(0.0) },
+        };
+        let mut transparent_bg = stroke;
+        transparent_bg.a = 0.0;
+        window.paint_quad(quad(
+            bounds,
+            corners,
+            transparent_bg,
+            border_widths,
+            stroke,
+            BorderStyle::Solid,
+        ));
+    }
+}
+
+/// Absolute background + 1px hairline `InnerBorderEdge` layer for cards, info bars,
+/// navigation content surfaces, and flyout shells.
+pub fn inner_border_surface_layer(
+    fill: Hsla,
+    stroke: Hsla,
+    corners: Corners<Pixels>,
+    edges: Edges<bool>,
+) -> AnyElement {
+    div()
+        .absolute()
+        .inset_0()
+        .child(
+            canvas(
+                move |_, _, _| {},
+                move |bounds, _, window, _| {
+                    paint_inner_border_surface(bounds, corners, edges, fill, stroke, window);
+                },
+            )
+            .size_full(),
+        )
+        .into_any_element()
+}
+
+/// Absolute 1px hairline stroke-only overlay for composite containers (such as `Expander`,
+/// `SplitView`, and `TabView`) whose children are inset by `hairline_px(window)`.
+pub fn inner_border_stroke_layer(
+    stroke: Hsla,
+    corners: Corners<Pixels>,
+    edges: Edges<bool>,
+) -> AnyElement {
+    let mut transparent_fill = stroke;
+    transparent_fill.a = 0.0;
+    inner_border_surface_layer(transparent_fill, stroke, corners, edges)
+}
+
 /// WinUI 3 Fluent Card surface (`card_bg_default`, `card_stroke_default`, 8px radius).
 #[derive(IntoElement)]
 pub struct Card {
@@ -751,15 +892,20 @@ impl Styled for Card {
 impl RenderOnce for Card {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         let colors = &cx.fluent_theme().colors;
+        let radius = px(metrics::CARD_CORNER_RADIUS);
         let mut el: Div = div()
+            .relative()
             .flex()
             .flex_col()
             .gap(px(self.gap))
             .p(px(self.padding))
-            .rounded(px(metrics::CARD_CORNER_RADIUS))
-            .bg(colors.card_bg_default)
-            .border_1()
-            .border_color(colors.card_stroke_default);
+            .rounded(radius)
+            .child(inner_border_surface_layer(
+                colors.card_bg_default,
+                colors.card_stroke_default,
+                Corners::all(radius),
+                Edges::all(true),
+            ));
         el.style().refine(&self.style);
         el.children(self.children)
     }
@@ -869,6 +1015,24 @@ mod tests {
                 prev_ceil = ceiled_bottom;
             }
             assert_eq!(prev_ceil, bottom_px);
+        }
+    }
+
+    #[test]
+    fn inner_border_hairline_snaps_to_one_device_pixel_across_dpis() {
+        for scale in [1.0_f32, 1.25, 1.5, 1.75, 2.0, 2.5] {
+            let stroke_logical = 1.0 / scale;
+            assert_eq!(
+                snap_stroke_px(stroke_logical, scale),
+                1.0,
+                "hairline must snap to 1 device px at scale={scale}"
+            );
+            let outer_left = round_to_device_px(276.3333, scale);
+            let outer_right = round_to_device_px(512.6667, scale);
+            let fill_left = (outer_left + 1.0) / scale;
+            let fill_right = (outer_right - 1.0) / scale;
+            assert_eq!(round_to_device_px(fill_left, scale), outer_left + 1.0);
+            assert_eq!(round_to_device_px(fill_right, scale), outer_right - 1.0);
         }
     }
 

@@ -7,6 +7,7 @@ use gpui::{
     StatefulInteractiveElement, Styled, Window, canvas, div, point, px, quad,
 };
 
+use crate::controls::primitives::{hairline_px, inner_border_stroke_layer};
 use crate::icon::font_icon;
 use crate::motion::{
     Easing, FluentAnimator, SCROLL_EDGE_HOVER_PX, SCROLL_WHEEL_DURATION_SECS,
@@ -203,25 +204,39 @@ impl RenderOnce for Expander {
             None
         };
 
-        let mut container = div()
-            .id(self.id)
+        let hairline = hairline_px(window);
+        let radius = px(metrics::CARD_CORNER_RADIUS);
+        let inner_radius = px((metrics::CARD_CORNER_RADIUS - f32::from(hairline)).max(0.0));
+
+        let mut inner = div()
             .w_full()
-            .rounded(px(metrics::CARD_CORNER_RADIUS))
-            .border_1()
-            .border_color(colors.card_stroke_default)
+            .rounded(inner_radius)
             .overflow_hidden()
             .flex()
             .flex_col();
 
         match self.direction {
             ExpandDirection::Down => {
-                container = container.child(hdr).children(body);
+                inner = inner.child(hdr).children(body);
             }
             ExpandDirection::Up => {
-                container = container.children(body).child(hdr);
+                inner = inner.children(body).child(hdr);
             }
         }
-        container
+
+        div()
+            .id(self.id)
+            .relative()
+            .w_full()
+            .rounded(radius)
+            .p(hairline)
+            .overflow_hidden()
+            .child(inner)
+            .child(inner_border_stroke_layer(
+                colors.card_stroke_default,
+                Corners::all(radius),
+                Edges::all(true),
+            ))
     }
 }
 
@@ -378,30 +393,44 @@ impl RenderOnce for SplitView {
             .overflow_hidden()
             .children(self.content);
 
-        let mut root = div()
-            .id(self.id)
+        let hairline = hairline_px(window);
+        let radius = px(metrics::CARD_CORNER_RADIUS);
+        let inner_radius = px((metrics::CARD_CORNER_RADIUS - f32::from(hairline)).max(0.0));
+
+        let mut inner = div()
             .relative()
-            .w_full()
-            .h(px(self.height))
-            .rounded(px(metrics::CARD_CORNER_RADIUS))
-            .border_1()
-            .border_color(colors.card_stroke_default)
+            .size_full()
+            .rounded(inner_radius)
             .overflow_hidden()
             .flex();
 
         if is_overlay && anim_t > 0.01 {
-            root = root.child(content_el).children(pane_el);
+            inner = inner.child(content_el).children(pane_el);
         } else {
             match self.placement {
                 SplitViewPlacement::Left => {
-                    root = root.children(pane_el).child(content_el);
+                    inner = inner.children(pane_el).child(content_el);
                 }
                 SplitViewPlacement::Right => {
-                    root = root.child(content_el).children(pane_el);
+                    inner = inner.child(content_el).children(pane_el);
                 }
             }
         }
-        root
+
+        div()
+            .id(self.id)
+            .relative()
+            .w_full()
+            .h(px(self.height))
+            .rounded(radius)
+            .p(hairline)
+            .overflow_hidden()
+            .child(inner)
+            .child(inner_border_stroke_layer(
+                colors.card_stroke_default,
+                Corners::all(radius),
+                Edges::all(true),
+            ))
     }
 }
 

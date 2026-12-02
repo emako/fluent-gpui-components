@@ -1,12 +1,14 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, ElementId, FontWeight, Hsla, InteractiveElement, IntoElement, ParentElement,
-    PathBuilder, RenderOnce, SharedString, StatefulInteractiveElement, Styled, Window, canvas, div,
-    point, px,
+    AnyElement, App, Corners, Edges, ElementId, FontWeight, Hsla, InteractiveElement, IntoElement,
+    ParentElement, PathBuilder, RenderOnce, SharedString, StatefulInteractiveElement, Styled,
+    Window, canvas, div, point, px,
 };
 
-use crate::controls::primitives::{PopupAnimStyle, step_popup_open_progress};
+use crate::controls::primitives::{
+    PopupAnimStyle, inner_border_surface_layer, step_popup_open_progress,
+};
 use crate::icon::font_icon;
 use crate::motion::{Easing, FluentAnimator, anim_key, clamp01, cubic_bezier};
 use crate::theme::{ActiveFluentTheme, metrics, rgb_bytes};
@@ -214,17 +216,21 @@ impl RenderOnce for InfoBar {
 
         let mut row = div()
             .id(self.id)
+            .relative()
             .w_full()
             .min_h(px(48.0))
             .px(px(16.0))
             .py(px(12.0))
             .rounded(px(metrics::CORNER_RADIUS))
-            .bg(pal.bg)
-            .border_1()
-            .border_color(colors.card_stroke_default)
             .flex()
             .items_center()
             .gap(px(12.0))
+            .child(inner_border_surface_layer(
+                pal.bg,
+                colors.card_stroke_default,
+                Corners::all(px(metrics::CORNER_RADIUS)),
+                Edges::all(true),
+            ))
             .child(
                 div()
                     .size(px(18.0))
@@ -721,16 +727,20 @@ impl RenderOnce for ToolTip {
             .unwrap_or(1.0);
         let colors = &cx.fluent_theme().colors;
         div()
+            .relative()
             .opacity(alpha)
             .px(px(10.0))
             .py(px(6.0))
             .rounded(px(metrics::CORNER_RADIUS))
-            .bg(colors.flyout_background)
-            .border_1()
-            .border_color(colors.flyout_border)
             .shadow_md()
             .text_size(px(12.0))
             .text_color(colors.text_primary)
+            .child(inner_border_surface_layer(
+                colors.flyout_background,
+                colors.flyout_border,
+                Corners::all(px(metrics::CORNER_RADIUS)),
+                Edges::all(true),
+            ))
             .child(self.text)
     }
 }

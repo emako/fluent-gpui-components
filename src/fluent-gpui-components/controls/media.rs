@@ -1,8 +1,9 @@
 use gpui::{
-    App, FontWeight, Hsla, IntoElement, ParentElement, RenderOnce, SharedString, Styled, Window,
-    div, px,
+    App, Corners, Edges, FontWeight, Hsla, IntoElement, ParentElement, RenderOnce, SharedString,
+    Styled, Window, div, px,
 };
 
+use crate::controls::primitives::inner_border_surface_layer;
 use crate::icon::font_icon;
 use crate::theme::{ActiveFluentTheme, metrics, rgb_bytes};
 
@@ -254,14 +255,17 @@ impl RenderOnce for FluentImage {
             .w(px(self.width))
             .h(px(self.height))
             .rounded(px(metrics::CARD_CORNER_RADIUS))
-            .bg(colors.layer_alt)
-            .border_1()
-            .border_color(colors.card_stroke_default)
             .overflow_hidden()
             .flex()
             .items_center()
             .justify_center()
             .relative()
+            .child(inner_border_surface_layer(
+                colors.layer_alt,
+                colors.card_stroke_default,
+                Corners::all(px(metrics::CARD_CORNER_RADIUS)),
+                Edges::all(true),
+            ))
             .child(
                 div()
                     .w(px(inner_w))
