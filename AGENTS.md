@@ -20,5 +20,11 @@ See `src/fluent-gpui-components/AGENTS.md` for detailed module mapping, architec
 ```powershell
 cargo check --workspace
 cargo test --workspace
+cargo build -p fluent-gpui-gallery
 cargo run -p fluent-gpui-gallery
 ```
+
+## Agent Workflow
+
+- **After every code change**, automatically build `fluent-gpui-gallery` (`cargo build -p fluent-gpui-gallery`) so `target\debug\fluent-gpui-gallery.exe` is always up to date before finishing the turn.
+- On Windows, if linking fails because a previous `fluent-gpui-gallery.exe` process is still running and locks the binary (`Access is denied`), terminate the running process first (`Stop-Process -Name fluent-gpui-gallery -Force -ErrorAction SilentlyContinue`) and re-run `cargo build -p fluent-gpui-gallery`.
