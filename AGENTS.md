@@ -26,5 +26,8 @@ cargo run -p fluent-gpui-gallery
 
 ## Agent Workflow
 
-- **After every code change**, automatically build `fluent-gpui-gallery` (`cargo build -p fluent-gpui-gallery`) so `target\debug\fluent-gpui-gallery.exe` is always up to date before finishing the turn.
-- On Windows, if linking fails because a previous `fluent-gpui-gallery.exe` process is still running and locks the binary (`Access is denied`), terminate the running process first (`Stop-Process -Name fluent-gpui-gallery -Force -ErrorAction SilentlyContinue`) and re-run `cargo build -p fluent-gpui-gallery`.
+- **After every code change**, rebuild and relaunch `fluent-gpui-gallery` before finishing the turn:
+  1. Stop any running gallery so the linker can overwrite the binary: `Stop-Process -Name fluent-gpui-gallery -Force -ErrorAction SilentlyContinue`
+  2. Build: `cargo build -p fluent-gpui-gallery`
+  3. When the build succeeds, start it in the background and do not wait for the GUI process to exit: `Start-Process -FilePath "target\debug\fluent-gpui-gallery.exe"`
+- If linking still fails with `Access is denied` because the binary stayed locked, stop the process again, rebuild, then launch.
