@@ -117,8 +117,10 @@ pub fn eval_popup_split_frame(
     }
     let h = full_h * (from + (to - from) * eased.clamp(0.0, 1.0));
     let top = full_h * 0.5 + offset_from_center - h * 0.5;
-    let y0 = top.clamp(0.0, full_h);
-    let y1 = (top + h).clamp(0.0, full_h);
+    // Round to integer logical pixels so `anchored().position(popup_y + visible_top)` and
+    // inner `.top(-visible_top)` always sum to exact `popup_y` with zero sub-pixel jitter.
+    let y0 = top.clamp(0.0, full_h).round();
+    let y1 = (top + h).clamp(0.0, full_h).round();
     let opacity = if closing {
         (1.0 - eased).clamp(0.0, 1.0)
     } else {
@@ -141,7 +143,7 @@ pub fn eval_popup_menu_frame(full_h: f32, eased: f32) -> PopupMenuFrame {
 /// - `upward = true` (flipped above anchor): unfolds upward from bottom edge.
 pub fn eval_popup_menu_frame_directed(full_h: f32, eased: f32, upward: bool) -> PopupMenuFrame {
     let e = eased.clamp(0.0, 1.0);
-    let remaining = full_h * POPUP_MENU_CLOSED_SCALE * (1.0 - e);
+    let remaining = (full_h * POPUP_MENU_CLOSED_SCALE * (1.0 - e)).round();
     PopupMenuFrame {
         visible_h: (full_h - remaining).max(0.0),
         content_offset_y: if upward { remaining } else { -remaining },

@@ -52,7 +52,7 @@ pub fn render_button(app: &GalleryApp, w: &mut Window, cx: &mut Context<GalleryA
             let v_dismiss = cx.entity().clone();
             dd_col = dd_col.child(
                 deferred(
-                    anchored().position(point(px(pos.x), px(pos.y))).child(
+                    anchored().position(point(px(pos.x), px(pos.y))).snap_to_window().child(
                         div()
                             .on_mouse_down_out(move |_, _, cx| {
                                 v_dismiss.update(cx, |a, cx| {
@@ -211,7 +211,7 @@ pub fn render_split(app: &GalleryApp, w: &mut Window, cx: &mut Context<GalleryAp
             let v_dismiss = cx.entity().clone();
             col = col.child(
                 deferred(
-                    anchored().position(point(px(pos.x), px(pos.y))).child(
+                    anchored().position(point(px(pos.x), px(pos.y))).snap_to_window().child(
                         div()
                             .on_mouse_down_out(move |_, _, cx| {
                                 v_dismiss.update(cx, |a, cx| {
@@ -302,7 +302,7 @@ pub fn render_toggle_split(
             let v_dismiss = cx.entity().clone();
             col = col.child(
                 deferred(
-                    anchored().position(point(px(pos.x), px(pos.y))).child(
+                    anchored().position(point(px(pos.x), px(pos.y))).snap_to_window().child(
                         div()
                             .on_mouse_down_out(move |_, _, cx| {
                                 v_dismiss.update(cx, |a, cx| {

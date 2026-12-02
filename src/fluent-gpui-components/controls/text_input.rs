@@ -809,6 +809,7 @@ impl RenderOnce for AutoSuggestBox {
                     deferred(
                         anchored()
                             .position(point(px(pos.x), px(draw_y)))
+                            .snap_to_window()
                             .child(list_shell),
                     )
                     .with_priority(10),

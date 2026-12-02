@@ -378,6 +378,7 @@ impl RenderOnce for MenuBar {
                     deferred(
                         anchored()
                             .position(point(px(pos.x), px(pos.y)))
+                            .snap_to_window()
                             .child(popup_wrap),
                     )
                     .with_priority(10),

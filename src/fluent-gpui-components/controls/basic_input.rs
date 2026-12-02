@@ -2476,7 +2476,7 @@ impl RenderOnce for ComboBox {
                     };
 
                 let scroll_handle = FluentAnimator::popup_scroll_handle(popup_key, cx);
-                if eased < 0.05 && scroll_y > 0.0 {
+                if eased < 0.02 {
                     scroll_handle.set_offset(point(px(0.0), px(-scroll_y)));
                 }
 
@@ -2590,6 +2590,7 @@ impl RenderOnce for ComboBox {
                     deferred(
                         anchored()
                             .position(point(px(popup_x), px(popup_y + split.visible_top)))
+                            .snap_to_window()
                             .child(popup_shell),
                     )
                     .with_priority(10),

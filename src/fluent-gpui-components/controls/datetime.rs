@@ -680,6 +680,7 @@ impl RenderOnce for DatePicker {
                     deferred(
                         anchored()
                             .position(point(px(popup_x), px(popup_y + split.visible_top)))
+                            .snap_to_window()
                             .child(popup_shell),
                     )
                     .with_priority(10),
@@ -919,6 +920,7 @@ impl RenderOnce for TimePicker {
                     deferred(
                         anchored()
                             .position(point(px(popup_x), px(popup_y + split.visible_top)))
+                            .snap_to_window()
                             .child(popup_shell),
                     )
                     .with_priority(10),
