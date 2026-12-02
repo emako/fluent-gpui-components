@@ -6,6 +6,7 @@ use gpui::{
     Styled, Window, canvas, div, hsla, point, px,
 };
 
+use crate::controls::primitives::control_chrome_layer;
 use crate::icon::font_icon;
 use crate::motion::{
     ANIM_FAST_SECS, Easing, FluentAnimator, anim_key, clamp01, ease_out_quad, lerp_color, lerpf,
@@ -91,18 +92,24 @@ impl Button {
 impl RenderOnce for Button {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let key = anim_key(&self.id);
-        let colors = cx.fluent_theme().colors.clone();
+        let theme = cx.fluent_theme();
+        let is_dark = theme.is_dark();
+        let colors = theme.colors.clone();
         let (hovered, pressed) = FluentAnimator::global(cx)
             .controls
             .get(&key)
             .map(|c| (c.hovered, c.pressed))
             .unwrap_or((false, false));
 
-        let (target_bg, border, fg) = if !self.enabled {
+        let is_accent = self.style == ButtonStyle::Accent;
+        let is_subtle = self.style == ButtonStyle::Subtle;
+        let use_elevation = self.enabled && !pressed && !is_subtle;
+
+        let (target_bg, flat_stroke, fg) = if !self.enabled {
             match self.style {
                 ButtonStyle::Accent => (
                     colors.accent_disabled,
-                    colors.accent_disabled,
+                    gpui::transparent_black(),
                     colors.text_on_accent_disabled,
                 ),
                 ButtonStyle::Subtle => (
@@ -122,19 +129,19 @@ impl RenderOnce for Button {
                     if pressed {
                         (
                             colors.accent_tertiary,
-                            colors.ctrl_stroke_on_accent_default,
+                            gpui::transparent_black(),
                             colors.text_on_accent_secondary,
                         )
                     } else if hovered {
                         (
                             colors.accent_secondary,
-                            colors.ctrl_stroke_on_accent_default,
+                            gpui::transparent_black(),
                             colors.text_on_accent_primary,
                         )
                     } else {
                         (
                             colors.accent_default,
-                            colors.ctrl_stroke_on_accent_default,
+                            gpui::transparent_black(),
                             colors.text_on_accent_primary,
                         )
                     }
@@ -196,13 +203,11 @@ impl RenderOnce for Button {
 
         let mut el = div()
             .id(self.id)
+            .relative()
             .min_h(px(32.0))
             .px(px(metrics::BTN_PAD_LEFT))
             .py(px(metrics::BTN_PAD_TOP))
             .rounded(px(metrics::CORNER_RADIUS))
-            .bg(bg)
-            .border_1()
-            .border_color(border)
             .flex()
             .items_center()
             .justify_center()
@@ -211,8 +216,18 @@ impl RenderOnce for Button {
             .text_color(fg)
             .flex_shrink_0();
 
-        if self.style != ButtonStyle::Subtle && !pressed {
-            el = el.shadow_xs();
+        if is_subtle {
+            el = el.bg(bg);
+        } else {
+            el = el.child(control_chrome_layer(
+                bg,
+                flat_stroke,
+                metrics::CORNER_RADIUS,
+                use_elevation,
+                is_accent,
+                is_dark,
+                colors,
+            ));
         }
         if let Some(w) = self.width {
             el = el.w(px(w));
@@ -448,7 +463,14 @@ impl DropDownButton {
 impl RenderOnce for DropDownButton {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let key = anim_key(&self.id);
-        let colors = cx.fluent_theme().colors.clone();
+        let theme = cx.fluent_theme();
+        let is_dark = theme.is_dark();
+        let colors = theme.colors.clone();
+        let pressed = FluentAnimator::global(cx)
+            .controls
+            .get(&key)
+            .map(|c| c.pressed)
+            .unwrap_or(false);
         let st = FluentAnimator::step_control_states(key, self.enabled, false, false, window, cx);
         let bounce_y = FluentAnimator::step_down_chevron(key, self.enabled, window, cx);
 
@@ -461,27 +483,37 @@ impl RenderOnce for DropDownButton {
                 st.press,
             )
         };
-        let fg = if self.enabled {
-            colors.text_primary
-        } else {
+        let fg = if !self.enabled {
             colors.text_disabled
+        } else if pressed {
+            colors.text_secondary
+        } else {
+            colors.text_primary
         };
+        let use_elevation = self.enabled && !pressed;
 
         let mut el = div()
             .id(self.id)
+            .relative()
             .min_h(px(32.0))
             .px(px(11.0))
             .py(px(5.0))
             .rounded(px(metrics::CORNER_RADIUS))
-            .bg(bg)
-            .border_1()
-            .border_color(colors.ctrl_stroke_default)
             .flex()
             .items_center()
             .gap(px(8.0))
             .text_size(px(14.0))
             .text_color(fg)
-            .flex_shrink_0();
+            .flex_shrink_0()
+            .child(control_chrome_layer(
+                bg,
+                colors.ctrl_stroke_default,
+                metrics::CORNER_RADIUS,
+                use_elevation,
+                false,
+                is_dark,
+                colors,
+            ));
 
         if self.enabled {
             el = el
@@ -1722,8 +1754,15 @@ impl ComboBox {
 impl RenderOnce for ComboBox {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let key = anim_key(&self.id);
-        let colors = cx.fluent_theme().colors.clone();
+        let theme = cx.fluent_theme();
+        let is_dark = theme.is_dark();
+        let colors = theme.colors.clone();
         let id_str = self.id.to_string();
+        let (hovered, pressed) = FluentAnimator::global(cx)
+            .controls
+            .get(&key)
+            .map(|c| (c.hovered, c.pressed))
+            .unwrap_or((false, false));
 
         let bounce_y = FluentAnimator::step_down_chevron(key, self.enabled, window, cx);
         let popup_t = FluentAnimator::step_scalar(
@@ -1740,51 +1779,97 @@ impl RenderOnce for ComboBox {
             .and_then(|i| self.items.get(i).cloned())
             .unwrap_or_else(|| self.placeholder.clone());
         let is_placeholder = self.selected.is_none();
-        let bg = if self.enabled {
-            colors.ctrl_fill_default
+        let (target_bg, use_elevation, fg) = if !self.enabled {
+            (colors.ctrl_fill_disabled, false, colors.text_disabled)
+        } else if pressed {
+            (
+                colors.ctrl_fill_tertiary,
+                false,
+                if is_placeholder {
+                    colors.text_tertiary
+                } else {
+                    colors.text_secondary
+                },
+            )
+        } else if hovered {
+            (
+                colors.ctrl_fill_secondary,
+                true,
+                if is_placeholder {
+                    colors.text_secondary
+                } else {
+                    colors.text_primary
+                },
+            )
         } else {
-            colors.ctrl_fill_disabled
+            (
+                colors.ctrl_fill_default,
+                true,
+                if is_placeholder {
+                    colors.text_secondary
+                } else {
+                    colors.text_primary
+                },
+            )
         };
-        let hover_bg = colors.ctrl_fill_secondary;
-        let subtle_hover = colors.subtle_fill_secondary;
-        let accent = colors.accent_default;
-        let fg = if !self.enabled {
-            colors.text_disabled
-        } else if is_placeholder {
+        let bg = FluentAnimator::step_color(
+            key,
+            target_bg,
+            ANIM_FAST_SECS,
+            Easing::OutQuad,
+            window,
+            cx,
+        );
+        let chevron_fg = if self.enabled {
             colors.text_secondary
         } else {
-            colors.text_primary
+            colors.text_disabled
         };
+        let subtle_hover = colors.subtle_fill_secondary;
+        let accent = colors.accent_default;
 
         let next_open = !self.open;
         let on_toggle = self.on_toggle;
 
         let mut trigger = div()
             .id(ElementId::Name(format!("{id_str}-trigger").into()))
+            .relative()
             .w(px(self.width))
             .h(px(32.0))
-            .px(px(11.0))
+            .pl(px(12.0))
+            .pr(px(14.0))
+            .gap(px(12.0))
             .rounded(px(metrics::CORNER_RADIUS))
-            .bg(bg)
-            .border_1()
-            .border_color(colors.ctrl_stroke_default)
             .flex()
             .items_center()
             .justify_between()
             .text_size(px(14.0))
             .text_color(fg)
+            .child(control_chrome_layer(
+                bg,
+                colors.ctrl_stroke_default,
+                metrics::CORNER_RADIUS,
+                use_elevation,
+                false,
+                is_dark,
+                colors.clone(),
+            ))
             .child(div().overflow_hidden().whitespace_nowrap().child(display))
             .child(
                 div()
                     .relative()
                     .top(px(bounce_y))
-                    .child(font_icon("ChevronDown").size(10.0).color(colors.text_secondary)),
+                    .w(px(12.0))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .flex_shrink_0()
+                    .child(font_icon("ChevronDown").size(10.0).color(chevron_fg)),
             );
 
         if self.enabled {
             trigger = trigger
                 .cursor_pointer()
-                .hover(move |s| s.bg(hover_bg))
                 .on_hover(move |h, w, cx| FluentAnimator::set_hovered(key, *h, w, cx))
                 .on_mouse_down(MouseButton::Left, move |_: &MouseDownEvent, w, cx| {
                     FluentAnimator::set_pressed(key, true, w, cx);
