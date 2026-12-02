@@ -1,0 +1,427 @@
+use fluent_gpui_components::{
+    ActiveFluentTheme, DetailsColumn, GridTile, SortDir, TreeNode, TypeStyle, button,
+    details_header, flip_view, fluent_text, font_icon, grid_view, list_box, list_view,
+    refresh_container, rgb_bytes, tree_view,
+};
+use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, Window, div, px};
+
+use crate::pages::home_settings::{example_section, page_header};
+use crate::state::GalleryApp;
+
+pub fn render_flipview(
+    app: &GalleryApp,
+    _w: &mut Window,
+    cx: &mut Context<GalleryApp>,
+) -> AnyElement {
+    let slides = [
+        ("Fluent Mica", "Translucent desktop-sampled material", rgb_bytes(0, 95, 184), "SlideShow"),
+        ("GPUI Rendering", "GPU-accelerated pure-Rust UI", rgb_bytes(0x03, 0x83, 0x87), "TaskView"),
+        ("WinUI 3 Tokens", "Authentic light & dark color ramp", rgb_bytes(0x88, 0x17, 0x98), "Edit"),
+        ("Zero FFI", "Self-contained Rust components", rgb_bytes(0x10, 0x7C, 0x10), "Accept"),
+    ];
+    let (title, sub, tint, icon) = slides[app.flip_idx % slides.len()];
+    let v = cx.entity().clone();
+
+    let slide_content = div()
+        .w_full()
+        .h(px(176.0))
+        .rounded(px(6.0))
+        .bg(tint)
+        .flex()
+        .flex_col()
+        .items_center()
+        .justify_center()
+        .gap(px(8.0))
+        .child(font_icon(icon).size(32.0).color(rgb_bytes(255, 255, 255)))
+        .child(
+            fluent_text(title)
+                .style(TypeStyle::Subtitle)
+                .color(rgb_bytes(255, 255, 255)),
+        )
+        .child(
+            fluent_text(sub)
+                .size(13.0)
+                .color(rgb_bytes(235, 245, 255)),
+        );
+
+    div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap(px(20.0))
+        .child(page_header(
+            "FlipView & PipsPager",
+            "Carousel container paired with interactive PipsPager dot indicators.",
+        ))
+        .child(example_section(
+            "Flip between slides with arrows or PipsPager dots.",
+            flip_view("fv-main", slides.len(), app.flip_idx)
+                .content(slide_content)
+                .on_change(move |idx, _, cx| {
+                    v.update(cx, |a, cx| {
+                        a.flip_idx = idx;
+                        cx.notify();
+                    });
+                }),
+            Some(format!("Slide {} / {}: {title}", app.flip_idx + 1, slides.len())),
+        ))
+        .into_any_element()
+}
+
+pub fn render_gridview(
+    app: &GalleryApp,
+    _w: &mut Window,
+    cx: &mut Context<GalleryApp>,
+) -> AnyElement {
+    let tiles = vec![
+        GridTile::new("Documents", "24 files", "OpenFile"),
+        GridTile::new("Pictures", "142 items", "SlideShow"),
+        GridTile::new("Downloads", "18 archives", "Download"),
+        GridTile::new("Music", "64 tracks", "Sound"),
+        GridTile::new("Videos", "9 clips", "Video"),
+        GridTile::new("Projects", "12 repos", "Folder"),
+    ];
+    let label = app
+        .grid_sel
+        .and_then(|i| tiles.get(i))
+        .map(|t| t.title.to_string())
+        .unwrap_or_else(|| "None".into());
+    let v = cx.entity().clone();
+
+    div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap(px(20.0))
+        .child(page_header(
+            "GridView",
+            "Responsive tile grid with WinUI 3 accent selection outline and check badge.",
+        ))
+        .child(example_section(
+            "Click any tile to select.",
+            grid_view("gv-main", tiles)
+                .selected(app.grid_sel)
+                .on_select(move |i, _, cx| {
+                    v.update(cx, |a, cx| {
+                        a.grid_sel = Some(i);
+                        cx.notify();
+                    });
+                }),
+            Some(format!("Selected tile: {label}")),
+        ))
+        .into_any_element()
+}
+
+pub fn render_items_view(
+    app: &GalleryApp,
+    _w: &mut Window,
+    cx: &mut Context<GalleryApp>,
+) -> AnyElement {
+    let items = [
+        ("Button", "Basic input", "CheckboxComposite"),
+        ("NavigationView", "Navigation", "GlobalNavButton"),
+        ("InfoBar", "Status & info", "Info"),
+        ("CalendarView", "Date & time", "DateTime"),
+    ];
+    let v_mode = cx.entity().clone();
+    let v_sel = cx.entity().clone();
+    let v_sel2 = cx.entity().clone();
+
+    let body: AnyElement = if app.items_layout_grid {
+        let tiles = items
+            .iter()
+            .map(|(t, s, i)| GridTile::new(*t, *s, *i))
+            .collect();
+        grid_view("iv-grid", tiles)
+            .selected(app.items_sel)
+            .on_select(move |i, _, cx| {
+                v_sel.update(cx, |a, cx| {
+                    a.items_sel = Some(i);
+                    cx.notify();
+                });
+            })
+            .into_any_element()
+    } else {
+        let labels = items.iter().map(|(t, s, _)| format!("{t} — {s}"));
+        list_view("iv-list", labels)
+            .selected(app.items_sel)
+            .on_select(move |i, _, cx| {
+                v_sel2.update(cx, |a, cx| {
+                    a.items_sel = Some(i);
+                    cx.notify();
+                });
+            })
+            .into_any_element()
+    };
+
+    div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap(px(20.0))
+        .child(page_header(
+            "ItemsView",
+            "Flexible collection view that switches seamlessly between grid and stack layouts.",
+        ))
+        .child(example_section(
+            "Toggle between UniformGrid and Stack layouts.",
+            div()
+                .w_full()
+                .flex()
+                .flex_col()
+                .gap(px(12.0))
+                .child(
+                    button(
+                        "iv-toggle",
+                        if app.items_layout_grid {
+                            "Switch to Stack layout"
+                        } else {
+                            "Switch to Grid layout"
+                        },
+                    )
+                    .on_click(move |_, cx| {
+                        v_mode.update(cx, |a, cx| {
+                            a.items_layout_grid = !a.items_layout_grid;
+                            cx.notify();
+                        });
+                    }),
+                )
+                .child(body),
+            None,
+        ))
+        .into_any_element()
+}
+
+pub fn render_listview(
+    app: &GalleryApp,
+    _w: &mut Window,
+    cx: &mut Context<GalleryApp>,
+) -> AnyElement {
+    let items = [
+        "Alice Chen — Design Systems",
+        "Ben Park — GPU Rendering",
+        "Chloe Rivera — Accessibility",
+        "David Kim — Windowing & Mica",
+        "Elena Rossi — Typography",
+    ];
+    let sel = app
+        .listview_sel
+        .and_then(|i| items.get(i))
+        .copied()
+        .unwrap_or("None");
+    let v = cx.entity().clone();
+
+    div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap(px(20.0))
+        .child(page_header(
+            "ListView",
+            "Single-select vertical list with WinUI 3 accent indicator pill.",
+        ))
+        .child(example_section(
+            "Team members ListView.",
+            list_view("lv-main", items)
+                .selected(app.listview_sel)
+                .on_select(move |i, _, cx| {
+                    v.update(cx, |a, cx| {
+                        a.listview_sel = Some(i);
+                        cx.notify();
+                    });
+                }),
+            Some(format!("Selected: {sel}")),
+        ))
+        .into_any_element()
+}
+
+pub fn render_listbox(
+    app: &GalleryApp,
+    _w: &mut Window,
+    cx: &mut Context<GalleryApp>,
+) -> AnyElement {
+    let items = ["Blue", "Green", "Red", "Yellow", "Purple"];
+    let sel = app
+        .listbox_sel
+        .and_then(|i| items.get(i))
+        .copied()
+        .unwrap_or("None");
+    let v = cx.entity().clone();
+
+    div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap(px(20.0))
+        .child(page_header(
+            "ListBox",
+            "Bordered inline list control styled with the `list_box_bg` token.",
+        ))
+        .child(example_section(
+            "Pick an item from ListBox.",
+            div().w(px(260.0)).child(
+                list_box("lb-main", items)
+                    .selected(app.listbox_sel)
+                    .on_select(move |i, _, cx| {
+                        v.update(cx, |a, cx| {
+                            a.listbox_sel = Some(i);
+                            cx.notify();
+                        });
+                    }),
+            ),
+            Some(format!("Selected: {sel}")),
+        ))
+        .into_any_element()
+}
+
+pub fn render_pull_refresh(
+    app: &GalleryApp,
+    _w: &mut Window,
+    cx: &mut Context<GalleryApp>,
+) -> AnyElement {
+    let v = cx.entity().clone();
+    let colors = &cx.fluent_theme().colors;
+    let body = div()
+        .flex()
+        .flex_col()
+        .gap(px(6.0))
+        .child(
+            div()
+                .text_size(px(13.0))
+                .text_color(colors.text_primary)
+                .child(format!("Feed snapshot #{}", app.refresh_count + 1)),
+        )
+        .child(
+            div()
+                .text_size(px(12.0))
+                .text_color(colors.text_secondary)
+                .child("Trigger refresh above to reload content."),
+        );
+
+    div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap(px(20.0))
+        .child(page_header(
+            "PullToRefresh / RefreshContainer",
+            "Container with refresh trigger header and live status indicator.",
+        ))
+        .child(example_section(
+            "Click Pull / Refresh to increment the snapshot.",
+            refresh_container("rc-main")
+                .status(format!("Refreshed {} times", app.refresh_count))
+                .content(body)
+                .on_refresh(move |_, cx| {
+                    v.update(cx, |a, cx| {
+                        a.refresh_count += 1;
+                        cx.notify();
+                    });
+                }),
+            None,
+        ))
+        .into_any_element()
+}
+
+pub fn render_details(
+    app: &GalleryApp,
+    _w: &mut Window,
+    cx: &mut Context<GalleryApp>,
+) -> AnyElement {
+    let cols = vec![
+        DetailsColumn::new("Name", 220.0),
+        DetailsColumn::new("Type", 140.0),
+        DetailsColumn::new("Size", 100.0),
+    ];
+    let mut rows: Vec<[&str; 3]> = vec![
+        ["theme.rs", "Rust Source", "12 KB"],
+        ["icon.rs", "Rust Source", "6 KB"],
+        ["motion.rs", "Rust Source", "8 KB"],
+        ["navigation.rs", "Rust Source", "16 KB"],
+        ["datetime.rs", "Rust Source", "14 KB"],
+    ];
+    let col = app.details_sort_col.min(2);
+    rows.sort_by(|a, b| match app.details_sort_dir {
+        SortDir::Ascending => a[col].cmp(b[col]),
+        SortDir::Descending => b[col].cmp(a[col]),
+    });
+    let row_strings = rows
+        .into_iter()
+        .map(|r| r.into_iter().map(Into::into).collect())
+        .collect();
+    let v = cx.entity().clone();
+
+    div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap(px(20.0))
+        .child(page_header(
+            "Details header",
+            "Sortable Explorer-style column header bar with ascending/descending indicators.",
+        ))
+        .child(example_section(
+            "Click any column header to sort.",
+            details_header("dh-main", cols, row_strings)
+                .sort(app.details_sort_col, app.details_sort_dir)
+                .on_sort(move |ci, _, cx| {
+                    v.update(cx, |a, cx| {
+                        if a.details_sort_col == ci {
+                            a.details_sort_dir = match a.details_sort_dir {
+                                SortDir::Ascending => SortDir::Descending,
+                                SortDir::Descending => SortDir::Ascending,
+                            };
+                        } else {
+                            a.details_sort_col = ci;
+                            a.details_sort_dir = SortDir::Ascending;
+                        }
+                        cx.notify();
+                    });
+                }),
+            None,
+        ))
+        .into_any_element()
+}
+
+pub fn render_tree_view(
+    app: &GalleryApp,
+    _w: &mut Window,
+    cx: &mut Context<GalleryApp>,
+) -> AnyElement {
+    let v_tog = cx.entity().clone();
+    let v_sel = cx.entity().clone();
+    let sel_str = app
+        .tree_sel
+        .as_ref()
+        .map(|p| format!("{p:?}"))
+        .unwrap_or_else(|| "None".into());
+
+    div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap(px(20.0))
+        .child(page_header(
+            "TreeView",
+            "Hierarchical tree control matching `oxent::TreeNode` with expand/collapse chevrons.",
+        ))
+        .child(example_section(
+            "Workspace folder tree.",
+            tree_view("tv-main", app.tree_nodes.clone())
+                .selected_path(app.tree_sel.clone())
+                .on_toggle(move |path, _, cx| {
+                    v_tog.update(cx, |a, cx| {
+                        TreeNode::toggle_at_path(&mut a.tree_nodes, &path);
+                        cx.notify();
+                    });
+                })
+                .on_select(move |path, _, cx| {
+                    v_sel.update(cx, |a, cx| {
+                        a.tree_sel = Some(path);
+                        cx.notify();
+                    });
+                }),
+            Some(format!("Selected path: {sel_str}")),
+        ))
+        .into_any_element()
+}

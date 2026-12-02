@@ -1,0 +1,97 @@
+pub mod basic;
+pub mod collections;
+pub mod datetime_layout;
+pub mod home_settings;
+pub mod media_menus;
+pub mod nav_status_text_win;
+
+use gpui::{AnyElement, Context, Window};
+
+use crate::gallery_pages::{self, Page};
+use crate::state::GalleryApp;
+
+pub fn render_page(
+    app: &GalleryApp,
+    window: &mut Window,
+    cx: &mut Context<GalleryApp>,
+) -> AnyElement {
+    if gallery_pages::is_category(app.page) {
+        return home_settings::render_category(app, app.page, window, cx);
+    }
+
+    match app.page {
+        Page::Home | Page::Sep => home_settings::render_home(app, window, cx),
+        Page::Settings => home_settings::render_settings(app, window, cx),
+
+        // Basic input
+        Page::Button => basic::render_button(app, window, cx),
+        Page::Split => basic::render_split(app, window, cx),
+        Page::ToggleSplit => basic::render_toggle_split(app, window, cx),
+        Page::Checkbox => basic::render_checkbox(app, window, cx),
+        Page::ColorPicker => basic::render_color_picker(app, window, cx),
+        Page::Combo => basic::render_combo(app, window, cx),
+        Page::Radio => basic::render_radio(app, window, cx),
+        Page::RadioButtons => basic::render_radio_buttons(app, window, cx),
+        Page::Rating => basic::render_rating(app, window, cx),
+        Page::Slider => basic::render_slider(app, window, cx),
+        Page::Toggle => basic::render_toggle(app, window, cx),
+
+        // Collections
+        Page::Flipview => collections::render_flipview(app, window, cx),
+        Page::Gridview => collections::render_gridview(app, window, cx),
+        Page::ItemsView => collections::render_items_view(app, window, cx),
+        Page::Listview => collections::render_listview(app, window, cx),
+        Page::Listbox => collections::render_listbox(app, window, cx),
+        Page::PullRefresh => collections::render_pull_refresh(app, window, cx),
+        Page::Details => collections::render_details(app, window, cx),
+        Page::TreeView => collections::render_tree_view(app, window, cx),
+
+        // Date & time
+        Page::Calendar => datetime_layout::render_calendar(app, window, cx),
+        Page::DatePicker => datetime_layout::render_date_picker(app, window, cx),
+        Page::TimePicker => datetime_layout::render_time_picker(app, window, cx),
+        Page::Looping => datetime_layout::render_looping(app, window, cx),
+
+        // Layout & scrolling
+        Page::Expander => datetime_layout::render_expander(app, window, cx),
+        Page::SplitView => datetime_layout::render_split_view(app, window, cx),
+        Page::Pager => datetime_layout::render_pager(app, window, cx),
+        Page::ScrollBar => datetime_layout::render_scroll_bar(app, window, cx),
+
+        // Media & motion
+        Page::Image => media_menus::render_image(app, window, cx),
+        Page::PersonPicture => media_menus::render_person_picture(app, window, cx),
+        Page::Motion => media_menus::render_motion(app, window, cx),
+
+        // Menus, dialogs & flyouts
+        Page::Commandbar => media_menus::render_commandbar(app, window, cx),
+        Page::Menus => media_menus::render_menus(app, window, cx),
+        Page::Dialog => media_menus::render_dialog(app, window, cx),
+        Page::TeachingTip => media_menus::render_teaching_tip(app, window, cx),
+
+        // Navigation
+        Page::Breadcrumb => nav_status_text_win::render_breadcrumb(app, window, cx),
+        Page::NavigationView => nav_status_text_win::render_nav_view(app, window, cx),
+        Page::SelectorBar => nav_status_text_win::render_selector_bar(app, window, cx),
+        Page::Tabview => nav_status_text_win::render_tabview(app, window, cx),
+
+        // Status & info
+        Page::Badge => nav_status_text_win::render_badge(app, window, cx),
+        Page::Infobar => nav_status_text_win::render_infobar(app, window, cx),
+        Page::Progress => nav_status_text_win::render_progress(app, window, cx),
+        Page::Tooltip => nav_status_text_win::render_tooltip(app, window, cx),
+
+        // Text
+        Page::Autosuggest => nav_status_text_win::render_autosuggest(app, window, cx),
+        Page::Numberbox => nav_status_text_win::render_numberbox(app, window, cx),
+        Page::Typography => nav_status_text_win::render_typography(app, window, cx),
+        Page::Textbox => nav_status_text_win::render_textbox(app, window, cx),
+
+        // Windowing & system
+        Page::TitleBar => nav_status_text_win::render_title_bar(app, window, cx),
+        Page::Materials => nav_status_text_win::render_materials(app, window, cx),
+        Page::DragDrop => nav_status_text_win::render_drag_drop(app, window, cx),
+
+        _ => home_settings::render_home(app, window, cx),
+    }
+}

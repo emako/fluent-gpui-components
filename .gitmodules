@@ -1,0 +1,6 @@
+[submodule "vendor/fluxent"]
+	path = vendor/fluxent
+	url = https://github.com/Project-Xent/fluxent.git
+[submodule "vendor/oxent"]
+	path = vendor/oxent
+	url = https://github.com/Project-Xent/oxent.git

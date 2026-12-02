@@ -1,0 +1,11 @@
+[package]
+name = "fluent-gpui-gallery"
+version = "0.1.0"
+edition = "2024"
+license = "0BSD"
+description = "Interactive Fluent Design (WinUI 3) component gallery for fluent-gpui-components."
+
+[dependencies]
+fluent-gpui-components = { path = "../fluent-gpui-components" }
+gpui = { package = "gpui-pre", version = "=0.3.12" }
+gpui_platform = { package = "gpui-pre-platform", version = "=0.3.12" }

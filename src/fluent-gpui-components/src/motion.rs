@@ -1,0 +1,1998 @@
+use std::collections::HashMap;
+use std::hash::{Hash, Hasher};
+use std::time::Instant;
+
+use gpui::{App, ElementId, Global, Hsla, Rgba, Window};
+
+/// Exact WinUI 3 animation durations (seconds) ported from `vendor/fluxent/src/render/flux_anim.h`.
+pub const ANIM_FAST_SECS: f64 = 0.083;
+pub const ANIM_PRESS_SECS: f64 = 0.110;
+pub const ANIM_NORMAL_SECS: f64 = 0.167;
+pub const ANIM_SLOW_SECS: f64 = 0.250;
+pub const ANIM_EPS: f32 = 0.001;
+
+/// WinUI 3 standard cubic-bezier control points matching `vendor/fluxent`.
+pub mod curves {
+    /// Fluent Decelerate / ControlFastOutSlowIn: `(0.1, 0.9, 0.2, 1.0)`.
+    pub const DECELERATE: (f32, f32, f32, f32) = (0.1, 0.9, 0.2, 1.0);
+    /// Fluent Accelerate: `(0.7, 0.0, 1.0, 0.5)`.
+    pub const ACCELERATE: (f32, f32, f32, f32) = (0.7, 0.0, 1.0, 0.5);
+    /// Fluent Implicit / Standard: `(0.8, 0.0, 0.2, 1.0)`.
+    pub const STANDARD: (f32, f32, f32, f32) = (0.8, 0.0, 0.2, 1.0);
+    /// Linear: `(0.0, 0.0, 1.0, 1.0)`.
+    pub const LINEAR: (f32, f32, f32, f32) = (0.0, 0.0, 1.0, 1.0);
+    /// Sharp decelerate (SelectorBar pill): `(0.0, 0.0, 0.0, 1.0)`.
+    pub const FAST_OUT: (f32, f32, f32, f32) = (0.0, 0.0, 0.0, 1.0);
+    /// CheckBox accept on: `(0.55, 0.0, 0.0, 1.0)`.
+    pub const CHECK_ON: (f32, f32, f32, f32) = (0.55, 0.0, 0.0, 1.0);
+    /// CheckBox accept off / Ring ease: `(0.167, 0.167, 0.833, 0.833)`.
+    pub const RING_EASE: (f32, f32, f32, f32) = (0.167, 0.167, 0.833, 0.833);
+}
+
+/// Bitmask for implicit property transitions, matching `FluxMotionPropMask`.
+pub mod prop_mask {
+    pub const OPACITY: u32 = 1 << 0;
+    pub const TRANSLATE_X: u32 = 1 << 1;
+    pub const TRANSLATE_Y: u32 = 1 << 2;
+    pub const SCALE_X: u32 = 1 << 3;
+    pub const SCALE_Y: u32 = 1 << 4;
+    pub const ROTATION: u32 = 1 << 5;
+    pub const BACKGROUND: u32 = 1 << 6;
+    pub const BORDER_COLOR: u32 = 1 << 7;
+    pub const CORNER_RADIUS: u32 = 1 << 8;
+    pub const TRANSLATE: u32 = TRANSLATE_X | TRANSLATE_Y;
+    pub const SCALE: u32 = SCALE_X | SCALE_Y;
+    pub const ALL: u32 = 0x1FF;
+}
+
+/// Ported from `FluxThemeTransitionKind`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ThemeTransitionKind {
+    #[default]
+    None,
+    Entrance,
+    AddDelete,
+    Content,
+    Reorder,
+    Popup,
+}
+
+/// Ported from `FluxNavTransitionKind`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum NavTransitionKind {
+    #[default]
+    Entrance,
+    SlideRight,
+    SlideLeft,
+    SlideBottom,
+    DrillIn,
+    Suppress,
+}
+
+/// Ported from `FluxConnectedKind`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ConnectedKind {
+    #[default]
+    Gravity,
+    Direct,
+    Basic,
+}
+
+/// Reduced-motion override matching `flux_set_animations_override`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ReducedMotionOverride {
+    #[default]
+    System,
+    ForceOff,
+    ForceOn,
+}
+
+#[inline]
+pub fn clamp01(v: f32) -> f32 {
+    v.clamp(0.0, 1.0)
+}
+
+#[inline]
+pub fn lerpf(a: f32, b: f32, t: f32) -> f32 {
+    a + (b - a) * t
+}
+
+#[inline]
+pub fn ease_out_quad(t: f32) -> f32 {
+    let t = clamp01(t);
+    t * (2.0 - t)
+}
+
+#[inline]
+pub fn ease_out_cubic(t: f32) -> f32 {
+    let u = 1.0 - clamp01(t);
+    1.0 - u * u * u
+}
+
+/// Exact sRGB <-> linear-space premultiplied color interpolation from `flux_anim.h`.
+#[inline]
+fn srgb_to_linear(c: f32) -> f32 {
+    if c <= 0.04045 {
+        c / 12.92
+    } else {
+        ((c + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+#[inline]
+fn linear_to_srgb(c: f32) -> f32 {
+    if c <= 0.0031308 {
+        12.92 * c
+    } else {
+        1.055 * c.powf(1.0 / 2.4) - 0.055
+    }
+}
+
+/// Premultiplied linear-space sRGB interpolation matching `flux_anim_lerp_color`.
+pub fn lerp_color(a: Hsla, b: Hsla, t: f32) -> Hsla {
+    if t <= 0.0 {
+        return a;
+    }
+    if t >= 1.0 {
+        return b;
+    }
+    let c0: Rgba = a.into();
+    let c1: Rgba = b.into();
+    let la = lerpf(c0.a, c1.a, t);
+    let pr = lerpf(srgb_to_linear(c0.r) * c0.a, srgb_to_linear(c1.r) * c1.a, t);
+    let pg = lerpf(srgb_to_linear(c0.g) * c0.a, srgb_to_linear(c1.g) * c1.a, t);
+    let pb = lerpf(srgb_to_linear(c0.b) * c0.a, srgb_to_linear(c1.b) * c1.a, t);
+    let inv = if la > 0.0001 { 1.0 / la } else { 0.0 };
+    Hsla::from(Rgba {
+        r: linear_to_srgb((pr * inv).clamp(0.0, 1.0)).clamp(0.0, 1.0),
+        g: linear_to_srgb((pg * inv).clamp(0.0, 1.0)).clamp(0.0, 1.0),
+        b: linear_to_srgb((pb * inv).clamp(0.0, 1.0)).clamp(0.0, 1.0),
+        a: la.clamp(0.0, 1.0),
+    })
+}
+
+/// Evaluate cubic Bezier curve at `x in [0, 1]`, matching `flux_cubic_bezier`.
+pub fn cubic_bezier(x: f32, x1: f32, y1: f32, x2: f32, y2: f32) -> f32 {
+    if x <= 0.0 {
+        return 0.0;
+    }
+    if x >= 1.0 {
+        return 1.0;
+    }
+    let mut t = x;
+    for _ in 0..8 {
+        let u = 1.0 - t;
+        let fx = 3.0 * u * u * t * x1 + 3.0 * u * t * t * x2 + t * t * t;
+        let err = fx - x;
+        if err.abs() < 1e-5 {
+            break;
+        }
+        let dx = 3.0 * u * u * x1 + 6.0 * u * t * (x2 - x1) + 3.0 * t * t * (1.0 - x2);
+        if dx.abs() < 1e-5 {
+            break;
+        }
+        t = (t - err / dx).clamp(0.0, 1.0);
+    }
+    let u = 1.0 - t;
+    3.0 * u * u * t * y1 + 3.0 * u * t * t * y2 + t * t * t
+}
+
+/// Ported from `flux_motion_exp_in`.
+pub fn exp_in(t: f32, exponent: f32) -> f32 {
+    if t <= 0.0 {
+        return 0.0;
+    }
+    if t >= 1.0 {
+        return 1.0;
+    }
+    if exponent.abs() < 1e-4 {
+        return t;
+    }
+    ((exponent * t).exp() - 1.0) / (exponent.exp() - 1.0)
+}
+
+/// Ported from `flux_motion_exp_out`.
+pub fn exp_out(t: f32, exponent: f32) -> f32 {
+    if t <= 0.0 {
+        return 0.0;
+    }
+    if t >= 1.0 {
+        return 1.0;
+    }
+    1.0 - exp_in(1.0 - t, exponent)
+}
+
+/// Ported from `flux_motion_seg`.
+pub fn motion_seg(elapsed: f64, begin: f64, dur: f64, x1: f32, y1: f32, x2: f32, y2: f32) -> f32 {
+    if elapsed <= begin {
+        return 0.0;
+    }
+    if dur <= 0.0 || elapsed >= begin + dur {
+        return 1.0;
+    }
+    cubic_bezier(((elapsed - begin) / dur) as f32, x1, y1, x2, y2)
+}
+
+/// Easing specification for scalar tweens.
+#[derive(Clone, Copy, Debug)]
+pub enum Easing {
+    OutQuad,
+    OutCubic,
+    Linear,
+    Bezier(f32, f32, f32, f32),
+}
+
+impl Easing {
+    #[inline]
+    pub fn eval(self, t: f32) -> f32 {
+        match self {
+            Easing::OutQuad => ease_out_quad(t),
+            Easing::OutCubic => ease_out_cubic(t),
+            Easing::Linear => clamp01(t),
+            Easing::Bezier(x1, y1, x2, y2) => cubic_bezier(t, x1, y1, x2, y2),
+        }
+    }
+}
+
+/// Scalar tween ported from `FluxTween` / `FluxMotionTween`.
+#[derive(Clone, Debug)]
+pub struct MotionTween {
+    pub initialized: bool,
+    pub active: bool,
+    pub start: f32,
+    pub current: f32,
+    pub target: f32,
+    pub start_time: f64,
+    pub duration: f64,
+    pub easing: Easing,
+}
+
+impl Default for MotionTween {
+    fn default() -> Self {
+        Self {
+            initialized: false,
+            active: false,
+            start: 0.0,
+            current: 0.0,
+            target: 0.0,
+            start_time: 0.0,
+            duration: ANIM_NORMAL_SECS,
+            easing: Easing::OutQuad,
+        }
+    }
+}
+
+impl MotionTween {
+    pub fn set(&mut self, target: f32, now: f64, duration: f64, curve: (f32, f32, f32, f32), animate: bool) {
+        let (x1, y1, x2, y2) = curve;
+        self.update(target, duration, now, Easing::Bezier(x1, y1, x2, y2), animate);
+    }
+
+    pub fn step(&mut self, now: f64) -> bool {
+        if !self.active {
+            return false;
+        }
+        let elapsed = now - self.start_time;
+        if elapsed <= 0.0 {
+            self.current = self.start;
+            return true;
+        }
+        if self.duration <= 0.0 || elapsed >= self.duration {
+            self.current = self.target;
+            self.active = false;
+            return false;
+        }
+        let p = self.easing.eval((elapsed / self.duration) as f32);
+        self.current = lerpf(self.start, self.target, p);
+        true
+    }
+
+    /// Exact port of `flux_tween_update`: updates target on change, advances to `now`, returns `(value, active)`.
+    pub fn update(
+        &mut self,
+        new_target: f32,
+        duration: f64,
+        now: f64,
+        easing: Easing,
+        animate: bool,
+    ) -> (f32, bool) {
+        if !self.initialized || !animate || duration <= 0.0 {
+            self.current = new_target;
+            self.target = new_target;
+            self.start = new_target;
+            self.active = false;
+            self.initialized = true;
+            return (self.current, false);
+        }
+        if (new_target - self.target).abs() > ANIM_EPS {
+            self.start = self.current;
+            self.target = new_target;
+            self.start_time = now;
+            self.duration = duration;
+            self.easing = easing;
+            self.active = (self.start - self.target).abs() > ANIM_EPS;
+            if !self.active {
+                self.current = new_target;
+            }
+        }
+        let active = self.step(now);
+        (self.current, active)
+    }
+}
+
+/// Linear-sRGB color tween ported from `FluxColorTween`.
+#[derive(Clone, Debug)]
+pub struct ColorTween {
+    pub initialized: bool,
+    pub active: bool,
+    pub start: Hsla,
+    pub current: Hsla,
+    pub target: Hsla,
+    pub start_time: f64,
+    pub duration: f64,
+    pub easing: Easing,
+}
+
+impl Default for ColorTween {
+    fn default() -> Self {
+        Self::new(gpui::transparent_black())
+    }
+}
+
+impl ColorTween {
+    pub fn new(initial: Hsla) -> Self {
+        Self {
+            initialized: false,
+            active: false,
+            start: initial,
+            current: initial,
+            target: initial,
+            start_time: 0.0,
+            duration: ANIM_FAST_SECS,
+            easing: Easing::OutQuad,
+        }
+    }
+
+    pub fn update(
+        &mut self,
+        new_target: Hsla,
+        duration: f64,
+        now: f64,
+        easing: Easing,
+        animate: bool,
+    ) -> (Hsla, bool) {
+        if !self.initialized || !animate || duration <= 0.0 {
+            self.start = new_target;
+            self.current = new_target;
+            self.target = new_target;
+            self.active = false;
+            self.initialized = true;
+            return (self.current, false);
+        }
+        if self.target != new_target {
+            self.start = self.current;
+            self.target = new_target;
+            self.start_time = now;
+            self.duration = duration;
+            self.easing = easing;
+            self.active = self.start != self.target;
+            if !self.active {
+                self.current = new_target;
+            }
+        }
+        if self.active {
+            let elapsed = now - self.start_time;
+            if elapsed <= 0.0 {
+                self.current = self.start;
+            } else if elapsed >= self.duration {
+                self.current = self.target;
+                self.active = false;
+            } else {
+                let p = self.easing.eval((elapsed / self.duration) as f32);
+                self.current = lerp_color(self.start, self.target, p);
+            }
+        }
+        (self.current, self.active)
+    }
+}
+
+/// 4-channel state animation matching `FluxRecStateAnim` (`hover`, `press`, `focus`, `check`).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct StateAnimValues {
+    pub hover: f32,
+    pub press: f32,
+    pub focus: f32,
+    pub check: f32,
+    pub active: bool,
+}
+
+/// Exact port of `vendor/fluxent/src/controls/draw/flux_animated_chevron.c`!
+pub mod chevron {
+    use super::{cubic_bezier, lerpf};
+
+    pub const NORMAL_OFF: u8 = 0;
+    pub const NORMAL_ON: u8 = 1;
+    pub const POINTER_OVER_OFF: u8 = 2;
+    pub const POINTER_OVER_ON: u8 = 3;
+    pub const PRESSED_OFF: u8 = 4;
+    pub const PRESSED_ON: u8 = 5;
+
+    pub const DOWN_NORMAL: u8 = 0;
+    pub const DOWN_POINTER_OVER: u8 = 1;
+    pub const DOWN_PRESSED: u8 = 2;
+
+    #[derive(Clone, Copy)]
+    struct Segment {
+        from: u8,
+        to: u8,
+        start: f32,
+        end: f32,
+    }
+
+    const UP_DOWN_SEGMENTS: &[Segment] = &[
+        Segment { from: NORMAL_ON, to: NORMAL_OFF, start: 0.0, end: 29.05 },
+        Segment { from: NORMAL_ON, to: POINTER_OVER_ON, start: 30.05, end: 39.05 },
+        Segment { from: NORMAL_ON, to: PRESSED_ON, start: 40.05, end: 49.05 },
+        Segment { from: NORMAL_OFF, to: NORMAL_ON, start: 50.05, end: 79.05 },
+        Segment { from: NORMAL_OFF, to: POINTER_OVER_OFF, start: 80.05, end: 89.05 },
+        Segment { from: NORMAL_OFF, to: PRESSED_OFF, start: 90.05, end: 99.05 },
+        Segment { from: POINTER_OVER_ON, to: POINTER_OVER_OFF, start: 100.05, end: 109.05 },
+        Segment { from: POINTER_OVER_ON, to: NORMAL_ON, start: 110.05, end: 119.05 },
+        Segment { from: POINTER_OVER_ON, to: PRESSED_ON, start: 120.05, end: 129.05 },
+        Segment { from: POINTER_OVER_OFF, to: POINTER_OVER_ON, start: 130.05, end: 139.05 },
+        Segment { from: POINTER_OVER_OFF, to: NORMAL_OFF, start: 140.05, end: 149.05 },
+        Segment { from: POINTER_OVER_OFF, to: PRESSED_OFF, start: 150.05, end: 159.05 },
+        Segment { from: PRESSED_ON, to: PRESSED_OFF, start: 160.05, end: 169.05 },
+        Segment { from: PRESSED_ON, to: POINTER_OVER_OFF, start: 170.05, end: 189.05 },
+        Segment { from: PRESSED_ON, to: NORMAL_OFF, start: 190.05, end: 209.05 },
+        Segment { from: PRESSED_OFF, to: PRESSED_ON, start: 210.05, end: 219.05 },
+        Segment { from: PRESSED_OFF, to: POINTER_OVER_ON, start: 220.05, end: 239.05 },
+        Segment { from: PRESSED_OFF, to: NORMAL_ON, start: 240.05, end: 259.05 },
+    ];
+
+    const DOWN_SEGMENTS: &[Segment] = &[
+        Segment { from: DOWN_NORMAL, to: DOWN_POINTER_OVER, start: 0.0, end: 0.0 },
+        Segment { from: DOWN_NORMAL, to: DOWN_PRESSED, start: 0.0, end: 9.05 },
+        Segment { from: DOWN_POINTER_OVER, to: DOWN_NORMAL, start: 0.0, end: 0.0 },
+        Segment { from: DOWN_POINTER_OVER, to: DOWN_PRESSED, start: 0.0, end: 9.05 },
+        Segment { from: DOWN_PRESSED, to: DOWN_NORMAL, start: 10.05, end: 28.05 },
+        Segment { from: DOWN_PRESSED, to: DOWN_POINTER_OVER, start: 10.05, end: 28.05 },
+    ];
+
+    #[derive(Clone, Copy)]
+    enum Ease {
+        Hold,
+        Arrive,
+        AnticipateUp,
+        Settle,
+        AnticipateDown,
+    }
+
+    #[derive(Clone, Copy)]
+    struct Key {
+        frame: f32,
+        x: f32,
+        y: f32,
+        ease: Ease,
+    }
+
+    const ROTATION: &[Key] = &[
+        Key { frame: 0.0, x: 180.0, y: 0.0, ease: Ease::Hold },
+        Key { frame: 15.0, x: 180.0, y: 0.0, ease: Ease::Hold },
+        Key { frame: 25.0, x: 0.0, y: 0.0, ease: Ease::Arrive },
+        Key { frame: 30.0, x: 180.0, y: 0.0, ease: Ease::Hold },
+        Key { frame: 40.0, x: 180.0, y: 0.0, ease: Ease::Hold },
+        Key { frame: 50.0, x: 0.0, y: 0.0, ease: Ease::Hold },
+        Key { frame: 65.0, x: 0.0, y: 0.0, ease: Ease::Hold },
+        Key { frame: 75.0, x: 180.0, y: 0.0, ease: Ease::Arrive },
+        Key { frame: 80.0, x: 0.0, y: 0.0, ease: Ease::Hold },
+        Key { frame: 90.0, x: 0.0, y: 0.0, ease: Ease::Hold },
+        Key { frame: 100.0, x: 180.0, y: 0.0, ease: Ease::Hold },
+        Key { frame: 109.0, x: 0.0, y: 0.0, ease: Ease::Arrive },
+        Key { frame: 110.0, x: 180.0, y: 0.0, ease: Ease::Hold },
+        Key { frame: 120.0, x: 180.0, y: 0.0, ease: Ease::Hold },
+        Key { frame: 130.0, x: 0.0, y: 0.0, ease: Ease::Hold },
+        Key { frame: 139.0, x: 180.0, y: 0.0, ease: Ease::Arrive },
+        Key { frame: 140.0, x: 0.0, y: 0.0, ease: Ease::Hold },
+        Key { frame: 150.0, x: 0.0, y: 0.0, ease: Ease::Hold },
+        Key { frame: 160.0, x: 180.0, y: 0.0, ease: Ease::Hold },
+        Key { frame: 169.0, x: 0.0, y: 0.0, ease: Ease::Arrive },
+        Key { frame: 170.0, x: 180.0, y: 0.0, ease: Ease::Hold },
+        Key { frame: 175.0, x: 180.0, y: 0.0, ease: Ease::Hold },
+        Key { frame: 185.0, x: 0.0, y: 0.0, ease: Ease::Arrive },
+        Key { frame: 190.0, x: 180.0, y: 0.0, ease: Ease::Hold },
+        Key { frame: 195.0, x: 180.0, y: 0.0, ease: Ease::Hold },
+        Key { frame: 205.0, x: 0.0, y: 0.0, ease: Ease::Arrive },
+        Key { frame: 210.0, x: 0.0, y: 0.0, ease: Ease::Hold },
+        Key { frame: 219.0, x: 180.0, y: 0.0, ease: Ease::Arrive },
+        Key { frame: 220.0, x: 0.0, y: 0.0, ease: Ease::Hold },
+        Key { frame: 225.0, x: 0.0, y: 0.0, ease: Ease::Hold },
+        Key { frame: 235.0, x: 180.0, y: 0.0, ease: Ease::Arrive },
+        Key { frame: 240.0, x: 0.0, y: 0.0, ease: Ease::Hold },
+        Key { frame: 245.0, x: 0.0, y: 0.0, ease: Ease::Hold },
+        Key { frame: 255.0, x: 180.0, y: 0.0, ease: Ease::Arrive },
+    ];
+
+    const OFFSET: &[Key] = &[
+        Key { frame: 0.0, x: 24.0, y: 24.0, ease: Ease::Hold },
+        Key { frame: 10.0, x: 24.0, y: 26.0, ease: Ease::Arrive },
+        Key { frame: 15.0, x: 24.0, y: 18.0, ease: Ease::AnticipateUp },
+        Key { frame: 29.0, x: 24.171, y: 23.923, ease: Ease::Settle },
+        Key { frame: 30.0, x: 24.0, y: 24.0, ease: Ease::Hold },
+        Key { frame: 40.0, x: 24.0, y: 24.0, ease: Ease::Hold },
+        Key { frame: 49.0, x: 24.0, y: 26.0, ease: Ease::Arrive },
+        Key { frame: 50.0, x: 24.0, y: 24.0, ease: Ease::Hold },
+        Key { frame: 60.0, x: 24.0, y: 22.0, ease: Ease::Arrive },
+        Key { frame: 65.0, x: 24.0, y: 30.0, ease: Ease::AnticipateDown },
+        Key { frame: 79.0, x: 24.0, y: 24.0, ease: Ease::Settle },
+        Key { frame: 90.0, x: 24.0, y: 24.0, ease: Ease::Hold },
+        Key { frame: 99.0, x: 24.0, y: 22.0, ease: Ease::Arrive },
+        Key { frame: 100.0, x: 24.0, y: 24.0, ease: Ease::Hold },
+        Key { frame: 120.0, x: 24.0, y: 24.0, ease: Ease::Hold },
+        Key { frame: 129.0, x: 24.0, y: 26.0, ease: Ease::Arrive },
+        Key { frame: 130.0, x: 24.0, y: 24.0, ease: Ease::Hold },
+        Key { frame: 150.0, x: 24.0, y: 24.0, ease: Ease::Hold },
+        Key { frame: 159.0, x: 24.0, y: 22.0, ease: Ease::Arrive },
+        Key { frame: 160.0, x: 24.0, y: 26.0, ease: Ease::Hold },
+        Key { frame: 169.0, x: 24.0, y: 22.0, ease: Ease::Arrive },
+        Key { frame: 170.0, x: 24.0, y: 26.0, ease: Ease::Hold },
+        Key { frame: 175.0, x: 24.0, y: 18.0, ease: Ease::AnticipateUp },
+        Key { frame: 189.0, x: 24.171, y: 23.923, ease: Ease::Settle },
+        Key { frame: 190.0, x: 24.0, y: 26.0, ease: Ease::Hold },
+        Key { frame: 195.0, x: 24.0, y: 18.0, ease: Ease::AnticipateUp },
+        Key { frame: 209.0, x: 24.171, y: 23.923, ease: Ease::Settle },
+        Key { frame: 210.0, x: 24.0, y: 22.0, ease: Ease::Hold },
+        Key { frame: 219.0, x: 24.0, y: 26.0, ease: Ease::Arrive },
+        Key { frame: 220.0, x: 24.0, y: 22.0, ease: Ease::Hold },
+        Key { frame: 225.0, x: 24.0, y: 30.0, ease: Ease::AnticipateDown },
+        Key { frame: 239.0, x: 24.0, y: 24.0, ease: Ease::Settle },
+        Key { frame: 240.0, x: 24.0, y: 22.0, ease: Ease::Hold },
+        Key { frame: 245.0, x: 24.0, y: 30.0, ease: Ease::AnticipateDown },
+        Key { frame: 259.0, x: 24.0, y: 24.0, ease: Ease::Settle },
+    ];
+
+    fn eval_ease(ease: Ease, t: f32) -> f32 {
+        match ease {
+            Ease::Arrive => cubic_bezier(t, 0.167, 0.167, 0.0, 1.0),
+            Ease::AnticipateUp => cubic_bezier(t, 0.85, 0.0, 0.75, 1.0),
+            Ease::Settle => cubic_bezier(t, 0.35, 0.0, 0.0, 1.0),
+            Ease::AnticipateDown => cubic_bezier(t, 0.85, 0.0, 0.45, 1.0),
+            Ease::Hold => 0.0,
+        }
+    }
+
+    fn sample(keys: &[Key], frame: f32) -> (f32, f32) {
+        let mut i = 1;
+        while i < keys.len() && frame >= keys[i].frame {
+            i += 1;
+        }
+        let a = keys[i - 1];
+        if i == keys.len() {
+            return (a.x, a.y);
+        }
+        let b = keys[i];
+        let denom = (b.frame - a.frame).max(1e-4);
+        let t = eval_ease(b.ease, ((frame - a.frame) / denom).clamp(0.0, 1.0));
+        (lerpf(a.x, b.x, t), lerpf(a.y, b.y, t))
+    }
+
+    #[derive(Clone, Debug, Default)]
+    pub struct IconPlayback {
+        initialized: bool,
+        state: u8,
+        start_frame: f32,
+        end_frame: f32,
+        start_time: f64,
+        playing: bool,
+    }
+
+    impl IconPlayback {
+        fn advance(&mut self, segments: &[Segment], state: u8, now: f64, animate: bool) -> (f32, bool) {
+            if !self.initialized {
+                self.initialized = true;
+                self.state = state;
+                let rest = segments
+                    .iter()
+                    .find(|s| s.to == state)
+                    .map(|s| s.end)
+                    .unwrap_or(0.0);
+                self.start_frame = rest;
+                self.end_frame = rest;
+                self.playing = false;
+                return (rest, false);
+            }
+            if state != self.state {
+                let seg = segments
+                    .iter()
+                    .find(|s| s.from == self.state && s.to == state)
+                    .or_else(|| segments.iter().find(|s| s.to == state));
+                self.state = state;
+                if let Some(s) = seg {
+                    self.start_frame = s.start;
+                    self.end_frame = s.end;
+                    self.start_time = now;
+                    self.playing = animate && (s.end - s.start).abs() > 0.01;
+                } else {
+                    self.playing = false;
+                }
+            }
+            if !animate || !self.playing {
+                self.playing = false;
+                return (self.end_frame, false);
+            }
+            let elapsed_frames = ((now - self.start_time) * 60.0) as f32;
+            let span = (self.end_frame - self.start_frame).abs();
+            if elapsed_frames >= span {
+                self.playing = false;
+                return (self.end_frame, false);
+            }
+            let dir = if self.end_frame >= self.start_frame {
+                1.0
+            } else {
+                -1.0
+            };
+            (self.start_frame + dir * elapsed_frames, true)
+        }
+
+        pub fn up_down_frame(&mut self, state: u8, now: f64, animate: bool) -> (f32, bool) {
+            self.advance(UP_DOWN_SEGMENTS, state, now, animate)
+        }
+
+        pub fn down_frame(&mut self, state: u8, now: f64, animate: bool) -> (f32, bool) {
+            self.advance(DOWN_SEGMENTS, state, now, animate)
+        }
+    }
+
+    /// Compute the 3 rotated/offset vertices of the WinUI 3 animated chevron at `frame`.
+    pub fn up_down_points(frame: f32, cx: f32, cy: f32, scale: f32) -> [(f32, f32); 3] {
+        const BASE: [(f32, f32); 3] = [(-3.543, -1.793), (0.02, 1.707), (3.489, -1.715)];
+        let (px, py) = sample(OFFSET, frame);
+        let angle = sample(ROTATION, frame).0 * (std::f32::consts::PI / 180.0);
+        let (sn, cs) = angle.sin_cos();
+        let ox = (px - 24.0) * 0.25 * scale;
+        let oy = (py - 24.0) * 0.25 * scale;
+        [
+            (
+                cx + (BASE[0].0 * cs - BASE[0].1 * sn) * scale + ox,
+                cy + (BASE[0].0 * sn + BASE[0].1 * cs) * scale + oy,
+            ),
+            (
+                cx + (BASE[1].0 * cs - BASE[1].1 * sn) * scale + ox,
+                cy + (BASE[1].0 * sn + BASE[1].1 * cs) * scale + oy,
+            ),
+            (
+                cx + (BASE[2].0 * cs - BASE[2].1 * sn) * scale + ox,
+                cy + (BASE[2].0 * sn + BASE[2].1 * cs) * scale + oy,
+            ),
+        ]
+    }
+
+    /// Exact ComboBox chevron vertical bounce offset from `flux_animated_chevron.c`.
+    pub fn down_bounce_offset(frame: f32) -> f32 {
+        let raw = if frame < 10.0 {
+            let t = (frame / 9.0).min(1.0);
+            7.5 * cubic_bezier(t, 0.167, 0.167, 0.65, 1.0)
+        } else if frame < 15.0 {
+            let t = (frame - 10.0) / 5.0;
+            7.5 - 10.5 * cubic_bezier(t, 0.55, 0.0, 0.75, 1.0)
+        } else {
+            -3.0 + 3.0 * cubic_bezier(((frame - 15.0) / 14.0).clamp(0.0, 1.0), 0.35, 0.0, 0.0, 1.0)
+        };
+        raw * 0.25
+    }
+}
+
+/// Per-control cached animation state matching `FluxCacheEntry`.
+#[derive(Clone, Debug, Default)]
+pub struct ControlAnimCache {
+    pub hovered: bool,
+    pub pressed: bool,
+    pub hover: MotionTween,
+    pub press: MotionTween,
+    pub focus: MotionTween,
+    pub check: MotionTween,
+    pub color: ColorTween,
+    pub check_trim: MotionTween,
+    pub slider_scale: MotionTween,
+    pub progress: MotionTween,
+    pub scalar: MotionTween,
+    pub visual_state: u32,
+    pub prev_visual_state: u32,
+    pub visual_state_since: f64,
+    pub visual_state_init: bool,
+    pub chevron: chevron::IconPlayback,
+}
+
+/// Exact port of `flux_nav_view.c` elastic stretch-and-snap indicator pill (`NAV_IND_MS = 600ms`).
+/// Tracks exact pixel `y` coordinates + `selected_id` so separators, headers, and group expand/collapse
+/// never drift the pill away from the selected row.
+#[derive(Clone, Debug, Default)]
+pub struct NavIndicatorAnim {
+    pub initialized: bool,
+    pub current_id: usize,
+    pub current_y: f32,
+    pub prev_y: f32,
+    pub start_time: f64,
+    pub active: bool,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct NavIndicatorVisual {
+    /// Exact top offset in pixels inside the nav items container.
+    pub top_px: f32,
+    /// Stretched length of the 3px accent pill in pixels.
+    pub length_px: f32,
+    pub active: bool,
+}
+
+impl NavIndicatorAnim {
+    pub const DURATION: f64 = 0.600;
+
+    pub fn reset(&mut self) {
+        self.initialized = false;
+        self.active = false;
+    }
+
+    pub fn update(
+        &mut self,
+        selected_id: usize,
+        target_pill_top: f32,
+        pill_len: f32,
+        now: f64,
+        animate: bool,
+    ) -> NavIndicatorVisual {
+        if !self.initialized || !animate {
+            self.initialized = true;
+            self.current_id = selected_id;
+            self.current_y = target_pill_top;
+            self.prev_y = target_pill_top;
+            self.active = false;
+            return NavIndicatorVisual {
+                top_px: target_pill_top,
+                length_px: pill_len,
+                active: false,
+            };
+        }
+
+        if selected_id != self.current_id {
+            // Capture current visual top if interrupted mid-flight
+            let start_y = if self.active {
+                self.sample_bounds(pill_len, now).0
+            } else {
+                self.current_y
+            };
+            self.prev_y = start_y;
+            self.current_id = selected_id;
+            self.current_y = target_pill_top;
+            self.start_time = now;
+            self.active = (self.current_y - self.prev_y).abs() > 0.5;
+        } else if (target_pill_top - self.current_y).abs() > 0.5 {
+            // Same item shifted because an ancestor group expanded/collapsed: snap cleanly without bogus stretch.
+            self.current_y = target_pill_top;
+            self.prev_y = target_pill_top;
+            self.active = false;
+        }
+
+        if !self.active {
+            return NavIndicatorVisual {
+                top_px: self.current_y,
+                length_px: pill_len,
+                active: false,
+            };
+        }
+
+        let elapsed = now - self.start_time;
+        if elapsed >= Self::DURATION {
+            self.active = false;
+            return NavIndicatorVisual {
+                top_px: self.current_y,
+                length_px: pill_len,
+                active: false,
+            };
+        }
+
+        let (top_px, bottom_px) = self.sample_bounds(pill_len, now);
+        NavIndicatorVisual {
+            top_px,
+            length_px: (bottom_px - top_px).max(pill_len),
+            active: true,
+        }
+    }
+
+    fn sample_bounds(&self, pill_len: f32, now: f64) -> (f32, f32) {
+        // Exact WinUI 3 elastic stretch-and-snap formula from `flux_nav_view.c::nav_same_level_frame`:
+        let t = ((now - self.start_time) / Self::DURATION).clamp(0.0, 1.0) as f32;
+        let stretch = 1.0 / 3.0;
+        let forward = self.current_y >= self.prev_y;
+
+        let first = cubic_bezier((t / stretch).min(1.0), 0.9, 0.1, 1.0, 0.2);
+        let second = cubic_bezier(((t - stretch) / (1.0 - stretch)).max(0.0), 0.1, 0.9, 0.2, 1.0);
+
+        if forward {
+            let lead = lerpf(self.prev_y + pill_len, self.current_y + pill_len, first);
+            let trail = lerpf(self.prev_y, self.current_y, second);
+            (trail, lead)
+        } else {
+            let lead = lerpf(self.prev_y, self.current_y, first);
+            let trail = lerpf(self.prev_y + pill_len, self.current_y + pill_len, second);
+            (lead, trail)
+        }
+    }
+}
+
+/// Exact port of `flux_motion_implicit.c` (mid-flight retargetable implicit property transitions).
+#[derive(Clone, Debug)]
+pub struct ImplicitTarget {
+    pub opacity: f32,
+    pub tx: f32,
+    pub ty: f32,
+    pub sx: f32,
+    pub sy: f32,
+    pub rotation: f32,
+    pub background: Hsla,
+    pub border_color: Hsla,
+    pub corner_radius: f32,
+}
+
+#[derive(Clone, Debug)]
+pub struct ImplicitValues {
+    pub opacity: f32,
+    pub tx: f32,
+    pub ty: f32,
+    pub sx: f32,
+    pub sy: f32,
+    pub rotation: f32,
+    pub background: Hsla,
+    pub border_color: Hsla,
+    pub corner_radius: f32,
+    pub active: bool,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct ImplicitMotionState {
+    pub opacity: MotionTween,
+    pub tx: MotionTween,
+    pub ty: MotionTween,
+    pub sx: MotionTween,
+    pub sy: MotionTween,
+    pub rotation: MotionTween,
+    pub corner_radius: MotionTween,
+    pub background: ColorTween,
+    pub border_color: ColorTween,
+}
+
+impl ImplicitMotionState {
+    pub const SCALAR_DUR: f64 = 0.30;
+    pub const TRANSFORM_DUR: f64 = 0.30;
+    pub const BRUSH_DUR: f64 = 0.15;
+
+    pub fn update(
+        &mut self,
+        target: &ImplicitTarget,
+        mask: u32,
+        now: f64,
+        animate: bool,
+    ) -> ImplicitValues {
+        let ease = Easing::Bezier(0.8, 0.0, 0.2, 1.0);
+        let (op, a0) = self.opacity.update(
+            target.opacity,
+            Self::SCALAR_DUR,
+            now,
+            ease,
+            animate && (mask & prop_mask::OPACITY) != 0,
+        );
+        let (tx, a1) = self.tx.update(
+            target.tx,
+            Self::TRANSFORM_DUR,
+            now,
+            ease,
+            animate && (mask & prop_mask::TRANSLATE_X) != 0,
+        );
+        let (ty, a2) = self.ty.update(
+            target.ty,
+            Self::TRANSFORM_DUR,
+            now,
+            ease,
+            animate && (mask & prop_mask::TRANSLATE_Y) != 0,
+        );
+        let (sx, a3) = self.sx.update(
+            target.sx,
+            Self::TRANSFORM_DUR,
+            now,
+            ease,
+            animate && (mask & prop_mask::SCALE_X) != 0,
+        );
+        let (sy, a4) = self.sy.update(
+            target.sy,
+            Self::TRANSFORM_DUR,
+            now,
+            ease,
+            animate && (mask & prop_mask::SCALE_Y) != 0,
+        );
+        let (rot, a5) = self.rotation.update(
+            target.rotation,
+            Self::SCALAR_DUR,
+            now,
+            ease,
+            animate && (mask & prop_mask::ROTATION) != 0,
+        );
+        let (rad, a6) = self.corner_radius.update(
+            target.corner_radius,
+            Self::BRUSH_DUR,
+            now,
+            ease,
+            animate && (mask & prop_mask::CORNER_RADIUS) != 0,
+        );
+        let (bg, a7) = self.background.update(
+            target.background,
+            Self::BRUSH_DUR,
+            now,
+            Easing::Linear,
+            animate && (mask & prop_mask::BACKGROUND) != 0,
+        );
+        let (bc, a8) = self.border_color.update(
+            target.border_color,
+            Self::BRUSH_DUR,
+            now,
+            Easing::Linear,
+            animate && (mask & prop_mask::BORDER_COLOR) != 0,
+        );
+        ImplicitValues {
+            opacity: op,
+            tx,
+            ty,
+            sx,
+            sy,
+            rotation: rot,
+            background: bg,
+            border_color: bc,
+            corner_radius: rad,
+            active: a0 || a1 || a2 || a3 || a4 || a5 || a6 || a7 || a8,
+        }
+    }
+}
+
+/// Exact port of `flux_motion_frame.c` (all 6 WinUI 3 Frame NavigationTransitionInfo kinds & Back direction).
+#[derive(Clone, Copy, Debug)]
+pub struct FramePose {
+    pub opacity: f32,
+    pub tx: f32,
+    pub ty: f32,
+    pub scale: f32,
+}
+
+impl Default for FramePose {
+    fn default() -> Self {
+        Self {
+            opacity: 1.0,
+            tx: 0.0,
+            ty: 0.0,
+            scale: 1.0,
+        }
+    }
+}
+
+pub fn frame_duration_for(kind: NavTransitionKind, outgoing: bool, is_back: bool) -> f64 {
+    match kind {
+        NavTransitionKind::Suppress => 0.0,
+        NavTransitionKind::DrillIn => {
+            if outgoing {
+                0.10
+            } else if is_back {
+                0.333
+            } else {
+                0.783
+            }
+        }
+        NavTransitionKind::SlideBottom => {
+            if outgoing || is_back {
+                0.25
+            } else {
+                0.60
+            }
+        }
+        NavTransitionKind::Entrance
+        | NavTransitionKind::SlideRight
+        | NavTransitionKind::SlideLeft => {
+            if outgoing {
+                0.15
+            } else {
+                0.45
+            }
+        }
+    }
+}
+
+pub fn eval_frame_pose(kind: NavTransitionKind, outgoing: bool, is_back: bool, el: f64) -> FramePose {
+    let mut pose = FramePose::default();
+    match kind {
+        NavTransitionKind::Suppress => {}
+        NavTransitionKind::Entrance => {
+            if outgoing && !is_back {
+                pose.opacity = 1.0 - motion_seg(el, 0.0, 0.15, 0.7, 0.0, 1.0, 0.5);
+            } else if !outgoing && !is_back {
+                pose.opacity = if el >= 0.15 { 1.0 } else { 0.0 };
+                pose.ty = 140.0 * (1.0 - motion_seg(el, 0.15, 0.30, 0.1, 0.9, 0.2, 1.0));
+            } else if outgoing && is_back {
+                pose.opacity = if el >= 0.15 { 0.0 } else { 1.0 };
+                pose.ty = 140.0 * motion_seg(el, 0.0, 0.15, 0.7, 0.0, 1.0, 0.5);
+            } else {
+                pose.opacity = if el < 0.15 {
+                    0.0
+                } else {
+                    motion_seg(el, 0.15, 0.30, 0.1, 0.9, 0.2, 1.0)
+                };
+            }
+        }
+        NavTransitionKind::SlideRight | NavTransitionKind::SlideLeft => {
+            let dir = if kind == NavTransitionKind::SlideLeft {
+                -1.0
+            } else {
+                1.0
+            };
+            pose.opacity = if outgoing {
+                if el < 0.15 { 1.0 } else { 0.0 }
+            } else if el >= 0.15 {
+                1.0
+            } else {
+                0.0
+            };
+            if outgoing && !is_back {
+                pose.tx = -dir * 150.0 * motion_seg(el, 0.0, 0.15, 0.7, 0.0, 1.0, 0.5);
+            } else if !outgoing && !is_back {
+                pose.tx = dir * 200.0 * (1.0 - motion_seg(el, 0.15, 0.30, 0.1, 0.9, 0.2, 1.0));
+            } else if outgoing && is_back {
+                pose.tx = dir * 200.0 * motion_seg(el, 0.0, 0.15, 0.7, 0.0, 1.0, 0.5);
+            } else {
+                pose.tx = -dir * 150.0 * (1.0 - motion_seg(el, 0.15, 0.30, 0.1, 0.9, 0.2, 1.0));
+            }
+        }
+        NavTransitionKind::SlideBottom => {
+            pose.opacity = if outgoing {
+                if el < 0.25 { 1.0 } else { 0.0 }
+            } else if el >= 0.25 {
+                1.0
+            } else {
+                0.0
+            };
+            if !outgoing && !is_back {
+                let t = clamp01(((el - 0.25) / 0.35) as f32);
+                pose.ty = 200.0 * (1.0 - exp_out(t, 6.0));
+            } else if outgoing && is_back {
+                let t = clamp01((el / 0.60) as f32);
+                pose.ty = 200.0 * exp_in(t, 6.0);
+            }
+        }
+        NavTransitionKind::DrillIn => {
+            if outgoing && !is_back {
+                pose.opacity = 1.0 - motion_seg(el, 0.0, 0.10, 0.17, 0.17, 0.0, 1.0);
+                pose.scale = lerpf(1.0, 1.04, motion_seg(el, 0.0, 0.10, 0.1, 0.9, 0.2, 1.0));
+            } else if !outgoing && !is_back {
+                pose.opacity = motion_seg(el, 0.0, 0.333, 0.17, 0.17, 0.0, 1.0);
+                pose.scale = lerpf(0.94, 1.0, motion_seg(el, 0.0, 0.783, 0.1, 0.9, 0.2, 1.0));
+            } else if outgoing && is_back {
+                pose.opacity = 1.0 - motion_seg(el, 0.0, 0.10, 0.17, 0.17, 0.0, 1.0);
+                pose.scale = lerpf(1.0, 0.96, motion_seg(el, 0.0, 0.10, 0.1, 0.9, 0.2, 1.0));
+            } else {
+                pose.opacity = motion_seg(el, 0.0, 0.333, 0.17, 0.17, 0.0, 1.0);
+                pose.scale = lerpf(1.06, 1.0, motion_seg(el, 0.0, 0.333, 0.12, 0.0, 0.0, 1.0));
+            }
+        }
+    }
+    pose
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct FrameTransitionState {
+    pub initialized: bool,
+    pub current_key: u64,
+    pub outgoing_key: Option<u64>,
+    pub kind: NavTransitionKind,
+    pub is_back: bool,
+    pub start_time: f64,
+    pub in_dur: f64,
+    pub out_dur: f64,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct FrameTransitionSample {
+    pub incoming: FramePose,
+    pub outgoing: Option<(u64, FramePose)>,
+    pub active: bool,
+}
+
+impl FrameTransitionState {
+    pub fn update(
+        &mut self,
+        page_key: u64,
+        kind: NavTransitionKind,
+        is_back: bool,
+        now: f64,
+        animate: bool,
+    ) -> FrameTransitionSample {
+        if !self.initialized {
+            self.initialized = true;
+            self.current_key = page_key;
+            self.outgoing_key = None;
+            return FrameTransitionSample {
+                incoming: FramePose::default(),
+                outgoing: None,
+                active: false,
+            };
+        }
+
+        if page_key != self.current_key {
+            let prev = self.current_key;
+            self.current_key = page_key;
+            if animate && kind != NavTransitionKind::Suppress {
+                self.outgoing_key = Some(prev);
+                self.kind = kind;
+                self.is_back = is_back;
+                self.start_time = now;
+                self.in_dur = frame_duration_for(kind, false, is_back);
+                self.out_dur = frame_duration_for(kind, true, is_back);
+            } else {
+                self.outgoing_key = None;
+                self.in_dur = 0.0;
+                self.out_dur = 0.0;
+            }
+        }
+
+        if !animate {
+            self.outgoing_key = None;
+            self.in_dur = 0.0;
+            self.out_dur = 0.0;
+            return FrameTransitionSample {
+                incoming: FramePose::default(),
+                outgoing: None,
+                active: false,
+            };
+        }
+
+        let el = (now - self.start_time).max(0.0);
+        let in_active = self.in_dur > 0.0 && el < self.in_dur;
+        let out_active = self.outgoing_key.is_some() && self.out_dur > 0.0 && el < self.out_dur;
+
+        let incoming = if in_active {
+            eval_frame_pose(self.kind, false, self.is_back, el)
+        } else {
+            self.in_dur = 0.0;
+            FramePose::default()
+        };
+
+        let outgoing = if out_active {
+            self.outgoing_key
+                .map(|k| (k, eval_frame_pose(self.kind, true, self.is_back, el)))
+        } else {
+            self.outgoing_key = None;
+            self.out_dur = 0.0;
+            None
+        };
+
+        FrameTransitionSample {
+            incoming,
+            outgoing,
+            active: in_active || out_active,
+        }
+    }
+}
+
+/// Exact port of `flux_motion_connected.c` (Gravity parabolic dip + dynamic elevation shadow, Direct, Basic).
+#[derive(Clone, Copy, Debug)]
+pub struct ConnectedRect {
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct ConnectedFlightSample {
+    pub rect: ConnectedRect,
+    pub shadow_z: f32,
+    pub progress: f32,
+    pub active: bool,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct ConnectedFlightState {
+    pub initialized: bool,
+    pub expanded: bool,
+    pub kind: ConnectedKind,
+    pub src: Option<ConnectedRect>,
+    pub dst: Option<ConnectedRect>,
+    pub start_time: f64,
+    pub duration: f64,
+    pub active: bool,
+}
+
+impl ConnectedFlightState {
+    pub fn update(
+        &mut self,
+        expanded: bool,
+        kind: ConnectedKind,
+        thumb_rect: ConnectedRect,
+        detail_rect: ConnectedRect,
+        now: f64,
+        animate: bool,
+    ) -> ConnectedFlightSample {
+        let target = if expanded { detail_rect } else { thumb_rect };
+        if !self.initialized || !animate {
+            self.initialized = true;
+            self.expanded = expanded;
+            self.active = false;
+            return ConnectedFlightSample {
+                rect: target,
+                shadow_z: 0.0,
+                progress: 1.0,
+                active: false,
+            };
+        }
+
+        if expanded != self.expanded {
+            let cur_rect = if self.active {
+                self.sample_rect(now).rect
+            } else if self.expanded {
+                detail_rect
+            } else {
+                thumb_rect
+            };
+            self.expanded = expanded;
+            self.kind = kind;
+            self.src = Some(cur_rect);
+            self.dst = Some(target);
+            self.start_time = now;
+            self.duration = if kind == ConnectedKind::Direct {
+                0.20
+            } else {
+                0.30
+            };
+            self.active = true;
+        }
+
+        if !self.active {
+            return ConnectedFlightSample {
+                rect: target,
+                shadow_z: 0.0,
+                progress: 1.0,
+                active: false,
+            };
+        }
+
+        self.sample_rect(now)
+    }
+
+    fn sample_rect(&mut self, now: f64) -> ConnectedFlightSample {
+        let src = self.src.unwrap_or(ConnectedRect {
+            x: 0.0,
+            y: 0.0,
+            w: 96.0,
+            h: 64.0,
+        });
+        let dst = self.dst.unwrap_or(src);
+        let el = now - self.start_time;
+        if el >= self.duration || self.duration <= 0.0 {
+            self.active = false;
+            return ConnectedFlightSample {
+                rect: dst,
+                shadow_z: 0.0,
+                progress: 1.0,
+                active: false,
+            };
+        }
+        let lin = clamp01((el / self.duration) as f32);
+        let p = if self.kind == ConnectedKind::Direct {
+            cubic_bezier(lin, 0.1, 0.9, 0.2, 1.0)
+        } else {
+            cubic_bezier(lin, 0.8, 0.0, 0.2, 1.0)
+        };
+
+        let (dip_y, dip_z, dip_s) = if self.kind == ConnectedKind::Gravity {
+            let t_peak = 0.66;
+            let arc = if lin <= t_peak {
+                cubic_bezier(lin / t_peak, 0.35, 0.0, 0.55, 1.0)
+            } else {
+                1.0 - cubic_bezier((lin - t_peak) / (1.0 - t_peak), 0.45, 0.0, 0.55, 1.0)
+            };
+            (80.0 * arc, 32.0 * arc, 1.0 + 0.08 * arc)
+        } else {
+            (0.0, 0.0, 1.0)
+        };
+
+        let cur_w = lerpf(src.w, dst.w, p) * dip_s;
+        let cur_h = lerpf(src.h, dst.h, p) * dip_s;
+        let cur_x = lerpf(src.x, dst.x, p);
+        let cur_y = lerpf(src.y, dst.y, p) + dip_y;
+
+        ConnectedFlightSample {
+            rect: ConnectedRect {
+                x: cur_x,
+                y: cur_y,
+                w: cur_w,
+                h: cur_h,
+            },
+            shadow_z: dip_z,
+            progress: p,
+            active: true,
+        }
+    }
+}
+
+/// Exact port of `flux_motion_lifecycle.c` (Enter/Exit PVL stagger, Retiring ghosts, Reorder delta glide).
+#[derive(Clone, Debug)]
+pub struct ThemeItemVisual {
+    pub id: i32,
+    pub opacity: f32,
+    pub tx: f32,
+    pub ty: f32,
+    pub retiring: bool,
+}
+
+#[derive(Clone, Debug)]
+struct ThemeItemAnim {
+    start_time: f64,
+    delay: f64,
+    duration: f64,
+    from_x: f32,
+    from_y: f32,
+    reorder: bool,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct ThemeTransitionListState {
+    known_slots: HashMap<i32, usize>,
+    anims: HashMap<i32, ThemeItemAnim>,
+    retiring: Vec<(i32, ThemeItemAnim)>,
+}
+
+impl ThemeTransitionListState {
+    fn stagger_delay(idx: usize) -> f64 {
+        // PVL stagger: 40ms base, 0.85 reduction factor, 240ms cap
+        let mut total = 0.0;
+        let mut step = 0.040;
+        for _ in 0..idx {
+            total += step;
+            step *= 0.85;
+            if total >= 0.240 {
+                return 0.240;
+            }
+        }
+        total
+    }
+
+    pub fn update(
+        &mut self,
+        ids: &[i32],
+        kind: ThemeTransitionKind,
+        slot_pitch_x: f32,
+        now: f64,
+        animate: bool,
+    ) -> (Vec<ThemeItemVisual>, bool) {
+        let mut new_enter_idx = 0usize;
+
+        // Detect newly added or reordered live items
+        for (slot, &id) in ids.iter().enumerate() {
+            match self.known_slots.get(&id).copied() {
+                None => {
+                    if animate && !matches!(kind, ThemeTransitionKind::None | ThemeTransitionKind::Reorder) {
+                        let from_y = match kind {
+                            ThemeTransitionKind::Popup => 40.0,
+                            _ => 28.0,
+                        };
+                        self.anims.insert(
+                            id,
+                            ThemeItemAnim {
+                                start_time: now,
+                                delay: Self::stagger_delay(new_enter_idx),
+                                duration: 0.30,
+                                from_x: 0.0,
+                                from_y,
+                                reorder: false,
+                            },
+                        );
+                        new_enter_idx += 1;
+                    }
+                }
+                Some(prev_slot) if prev_slot != slot => {
+                    if animate && kind == ThemeTransitionKind::Reorder {
+                        let dx = (prev_slot as f32 - slot as f32) * slot_pitch_x;
+                        self.anims.insert(
+                            id,
+                            ThemeItemAnim {
+                                start_time: now,
+                                delay: 0.0,
+                                duration: 0.25,
+                                from_x: dx,
+                                from_y: 0.0,
+                                reorder: true,
+                            },
+                        );
+                    }
+                }
+                _ => {}
+            }
+        }
+
+        // Detect removed items -> move to unloading ghost storage (`retiring`)
+        let old_ids: Vec<i32> = self.known_slots.keys().copied().collect();
+        for old_id in old_ids {
+            if !ids.contains(&old_id) {
+                self.known_slots.remove(&old_id);
+                self.anims.remove(&old_id);
+                if animate && !matches!(kind, ThemeTransitionKind::None | ThemeTransitionKind::Reorder) {
+                    self.retiring.push((
+                        old_id,
+                        ThemeItemAnim {
+                            start_time: now,
+                            delay: 0.0,
+                            duration: 0.167,
+                            from_x: 0.0,
+                            from_y: 0.0,
+                            reorder: false,
+                        },
+                    ));
+                }
+            }
+        }
+
+        for (slot, &id) in ids.iter().enumerate() {
+            self.known_slots.insert(id, slot);
+        }
+
+        let mut visuals = Vec::with_capacity(ids.len() + self.retiring.len());
+        let mut any_active = false;
+
+        for &id in ids {
+            let mut op = 1.0f32;
+            let mut tx = 0.0f32;
+            let mut ty = 0.0f32;
+            if let Some(a) = self.anims.get(&id).cloned() {
+                let el = now - a.start_time - a.delay;
+                if !animate || el >= a.duration {
+                    self.anims.remove(&id);
+                } else if el <= 0.0 {
+                    if !a.reorder {
+                        op = 0.0;
+                    }
+                    tx = a.from_x;
+                    ty = a.from_y;
+                    any_active = true;
+                } else {
+                    let p = cubic_bezier((el / a.duration) as f32, 0.1, 0.9, 0.2, 1.0);
+                    if !a.reorder {
+                        op = p;
+                    }
+                    tx = a.from_x * (1.0 - p);
+                    ty = a.from_y * (1.0 - p);
+                    any_active = true;
+                }
+            }
+            visuals.push(ThemeItemVisual {
+                id,
+                opacity: op,
+                tx,
+                ty,
+                retiring: false,
+            });
+        }
+
+        self.retiring.retain(|(id, a)| {
+            let el = now - a.start_time - a.delay;
+            if !animate || el >= a.duration {
+                false
+            } else {
+                let p = cubic_bezier((el / a.duration).max(0.0) as f32, 0.1, 0.9, 0.2, 1.0);
+                visuals.push(ThemeItemVisual {
+                    id: *id,
+                    opacity: (1.0 - p).max(0.0),
+                    tx: 0.0,
+                    ty: 12.0 * p,
+                    retiring: true,
+                });
+                any_active = true;
+                true
+            }
+        });
+
+        (visuals, any_active)
+    }
+}
+
+/// Hash an `ElementId` into a stable `u64` key for the global animation cache.
+pub fn anim_key(id: &ElementId) -> u64 {
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    id.hash(&mut h);
+    h.finish()
+}
+
+/// Global pure-Rust Fluent animation engine stored in GPUI `App`.
+pub struct FluentAnimator {
+    epoch: Instant,
+    frame_scheduled: bool,
+    pub override_mode: ReducedMotionOverride,
+    pub system_animations_enabled: bool,
+    pub controls: HashMap<u64, ControlAnimCache>,
+    pub nav_indicators: HashMap<u64, NavIndicatorAnim>,
+    pub implicits: HashMap<u64, ImplicitMotionState>,
+    pub frames: HashMap<u64, FrameTransitionState>,
+    pub connected: HashMap<u64, ConnectedFlightState>,
+    pub theme_lists: HashMap<u64, ThemeTransitionListState>,
+}
+
+impl Global for FluentAnimator {}
+
+impl Default for FluentAnimator {
+    fn default() -> Self {
+        Self {
+            epoch: Instant::now(),
+            frame_scheduled: false,
+            override_mode: ReducedMotionOverride::System,
+            system_animations_enabled: true,
+            controls: HashMap::new(),
+            nav_indicators: HashMap::new(),
+            implicits: HashMap::new(),
+            frames: HashMap::new(),
+            connected: HashMap::new(),
+            theme_lists: HashMap::new(),
+        }
+    }
+}
+
+impl FluentAnimator {
+    pub fn init(cx: &mut App) {
+        if !cx.has_global::<Self>() {
+            cx.set_global(Self::default());
+        }
+    }
+
+    pub fn global(cx: &App) -> &Self {
+        cx.global::<Self>()
+    }
+
+    pub fn global_mut(cx: &mut App) -> &mut Self {
+        cx.global_mut::<Self>()
+    }
+
+    pub fn now(&self) -> f64 {
+        self.epoch.elapsed().as_secs_f64()
+    }
+
+    pub fn animations_enabled(&self) -> bool {
+        match self.override_mode {
+            ReducedMotionOverride::ForceOff => false,
+            ReducedMotionOverride::ForceOn => true,
+            ReducedMotionOverride::System => self.system_animations_enabled,
+        }
+    }
+
+    pub fn set_override(mode: ReducedMotionOverride, cx: &mut App) {
+        Self::global_mut(cx).override_mode = mode;
+    }
+
+    /// Schedule a single vsync-aligned redraw on the next frame.
+    /// Safe to call from ANY GPUI phase (event handlers, render, prepaint, or paint).
+    pub fn schedule_frame(window: &Window, cx: &mut App) {
+        let anim = Self::global_mut(cx);
+        if anim.frame_scheduled {
+            return;
+        }
+        anim.frame_scheduled = true;
+        window.on_next_frame(|window, cx| {
+            if cx.has_global::<Self>() {
+                Self::global_mut(cx).frame_scheduled = false;
+            }
+            window.refresh();
+        });
+    }
+
+    pub fn set_hovered(key: u64, hovered: bool, window: &mut Window, cx: &mut App) {
+        let anim = Self::global_mut(cx);
+        let entry = anim.controls.entry(key).or_default();
+        if entry.hovered != hovered {
+            entry.hovered = hovered;
+            window.refresh();
+        }
+    }
+
+    pub fn set_pressed(key: u64, pressed: bool, window: &mut Window, cx: &mut App) {
+        let anim = Self::global_mut(cx);
+        let entry = anim.controls.entry(key).or_default();
+        if entry.pressed != pressed {
+            entry.pressed = pressed;
+            window.refresh();
+        }
+    }
+
+    /// Update 4-channel state animation (`flux_rec_animstate`) and schedule next frame if animating.
+    pub fn step_control_states(
+        key: u64,
+        enabled: bool,
+        focused: bool,
+        checked: bool,
+        window: &Window,
+        cx: &mut App,
+    ) -> StateAnimValues {
+        let anim = Self::global_mut(cx);
+        let now = anim.now();
+        let animate = anim.animations_enabled();
+        let ce = anim.controls.entry(key).or_default();
+        let hov_t = if enabled && ce.hovered { 1.0 } else { 0.0 };
+        let prs_t = if enabled && ce.pressed { 1.0 } else { 0.0 };
+        let foc_t = if enabled && focused { 1.0 } else { 0.0 };
+        let chk_t = if checked { 1.0 } else { 0.0 };
+
+        let (hover, a0) = ce.hover.update(hov_t, ANIM_NORMAL_SECS, now, Easing::OutQuad, animate);
+        let (press, a1) = ce.press.update(prs_t, ANIM_PRESS_SECS, now, Easing::OutQuad, animate);
+        let (focus, a2) = ce.focus.update(foc_t, ANIM_NORMAL_SECS, now, Easing::OutQuad, animate);
+        let (check, a3) = ce.check.update(chk_t, ANIM_FAST_SECS, now, Easing::OutQuad, animate);
+        let active = a0 || a1 || a2 || a3;
+        if active {
+            Self::schedule_frame(window, cx);
+        }
+        StateAnimValues {
+            hover,
+            press,
+            focus,
+            check,
+            active,
+        }
+    }
+
+    /// Smooth fill color tween (`flux_rec_tweenfill`, 83ms linear sRGB).
+    pub fn step_color(
+        key: u64,
+        target: Hsla,
+        duration: f64,
+        easing: Easing,
+        window: &Window,
+        cx: &mut App,
+    ) -> Hsla {
+        let anim = Self::global_mut(cx);
+        let now = anim.now();
+        let animate = anim.animations_enabled();
+        let ce = anim.controls.entry(key).or_default();
+        let (color, active) = ce.color.update(target, duration, now, easing, animate);
+        if active {
+            Self::schedule_frame(window, cx);
+        }
+        color
+    }
+
+    /// Smooth scalar tween on a control's `scalar` channel (Expander, SplitView, SelectorBar, Popup).
+    pub fn step_scalar(
+        key: u64,
+        target: f32,
+        duration: f64,
+        easing: Easing,
+        window: &Window,
+        cx: &mut App,
+    ) -> f32 {
+        let anim = Self::global_mut(cx);
+        let now = anim.now();
+        let animate = anim.animations_enabled();
+        let ce = anim.controls.entry(key).or_default();
+        let (val, active) = ce.scalar.update(target, duration, now, easing, animate);
+        if active {
+            Self::schedule_frame(window, cx);
+        }
+        val
+    }
+
+    /// Exact CheckBox checkmark trim animation from `flux_toggle_record.c::check_trim`.
+    pub fn step_check_trim(key: u64, checked: bool, window: &Window, cx: &mut App) -> (f32, f32) {
+        let anim = Self::global_mut(cx);
+        let now = anim.now();
+        let animate = anim.animations_enabled();
+        let ce = anim.controls.entry(key).or_default();
+        let (dur, ease) = if checked {
+            (19.0 / 60.0, Easing::Bezier(0.55, 0.0, 0.0, 1.0))
+        } else {
+            (4.0 / 60.0, Easing::Bezier(0.167, 0.167, 0.833, 0.833))
+        };
+        let (v, active) = ce
+            .check_trim
+            .update(if checked { 1.0 } else { 0.0 }, dur, now, ease, animate);
+        if active {
+            Self::schedule_frame(window, cx);
+        }
+        if checked {
+            (0.0, v)
+        } else {
+            (1.0 - v, 1.0)
+        }
+    }
+
+    /// Exact Slider inner thumb scale animation from `flux_value_record.c::slider_thumb_scale`.
+    pub fn step_slider_scale(key: u64, enabled: bool, window: &Window, cx: &mut App) -> f32 {
+        let anim = Self::global_mut(cx);
+        let now = anim.now();
+        let animate = anim.animations_enabled();
+        let ce = anim.controls.entry(key).or_default();
+        let (target, dur) = if !enabled {
+            (1.167, ANIM_NORMAL_SECS)
+        } else if ce.pressed {
+            (0.71, ANIM_PRESS_SECS)
+        } else if ce.hovered {
+            (1.167, ANIM_NORMAL_SECS)
+        } else {
+            (0.86, ANIM_NORMAL_SECS)
+        };
+        let (scale, active) = ce
+            .slider_scale
+            .update(target, dur, now, Easing::OutQuad, animate);
+        if active {
+            Self::schedule_frame(window, cx);
+        }
+        scale
+    }
+
+    /// Exact 260-frame Up/Down Chevron playback from `flux_animated_chevron.c`.
+    pub fn step_up_down_chevron(
+        key: u64,
+        enabled: bool,
+        expanded: bool,
+        window: &Window,
+        cx: &mut App,
+    ) -> f32 {
+        let anim = Self::global_mut(cx);
+        let now = anim.now();
+        let animate = anim.animations_enabled();
+        let ce = anim.controls.entry(key).or_default();
+        let state = if enabled && ce.pressed {
+            if expanded {
+                chevron::PRESSED_ON
+            } else {
+                chevron::PRESSED_OFF
+            }
+        } else if enabled && ce.hovered {
+            if expanded {
+                chevron::POINTER_OVER_ON
+            } else {
+                chevron::POINTER_OVER_OFF
+            }
+        } else if expanded {
+            chevron::NORMAL_ON
+        } else {
+            chevron::NORMAL_OFF
+        };
+        let (frame, playing) = ce.chevron.up_down_frame(state, now, animate);
+        if playing {
+            Self::schedule_frame(window, cx);
+        }
+        frame
+    }
+
+    /// Exact ComboBox 28-frame Down-Chevron bounce from `flux_animated_chevron.c`.
+    pub fn step_down_chevron(key: u64, enabled: bool, window: &Window, cx: &mut App) -> f32 {
+        let anim = Self::global_mut(cx);
+        let now = anim.now();
+        let animate = anim.animations_enabled();
+        let ce = anim.controls.entry(key).or_default();
+        let state = if !enabled {
+            chevron::DOWN_NORMAL
+        } else if ce.pressed {
+            chevron::DOWN_PRESSED
+        } else if ce.hovered {
+            chevron::DOWN_POINTER_OVER
+        } else {
+            chevron::DOWN_NORMAL
+        };
+        let (frame, playing) = ce.chevron.down_frame(state, now, animate);
+        if playing {
+            Self::schedule_frame(window, cx);
+        }
+        chevron::down_bounce_offset(frame)
+    }
+
+    /// Track discrete visual state transitions (`flux_rec_vstate`) and return `(prev_state, age_secs)`.
+    pub fn step_visual_state(key: u64, state: u32, cx: &mut App) -> (u32, f64) {
+        let anim = Self::global_mut(cx);
+        let now = anim.now();
+        let ce = anim.controls.entry(key).or_default();
+        if !ce.visual_state_init {
+            ce.visual_state_init = true;
+            ce.visual_state = state;
+            ce.prev_visual_state = state;
+            ce.visual_state_since = now;
+        } else if ce.visual_state != state {
+            ce.prev_visual_state = ce.visual_state;
+            ce.visual_state = state;
+            ce.visual_state_since = now;
+        }
+        (ce.prev_visual_state, (now - ce.visual_state_since).max(0.0))
+    }
+
+    /// Step WinUI 3 ProgressBar determinate reposition / ProgressRing determinate trim.
+    pub fn step_progress_value(
+        key: u64,
+        target: f32,
+        duration: f64,
+        easing: Easing,
+        window: &Window,
+        cx: &mut App,
+    ) -> f32 {
+        let anim = Self::global_mut(cx);
+        let now = anim.now();
+        let animate = anim.animations_enabled();
+        let ce = anim.controls.entry(key).or_default();
+        let (v, active) = ce.progress.update(target, duration, now, easing, animate);
+        if active {
+            Self::schedule_frame(window, cx);
+        }
+        v
+    }
+
+    pub fn step_nav_indicator(
+        key: u64,
+        selected_id: usize,
+        target_pill_top: f32,
+        pill_len: f32,
+        window: &Window,
+        cx: &mut App,
+    ) -> NavIndicatorVisual {
+        let anim = Self::global_mut(cx);
+        let now = anim.now();
+        let animate = anim.animations_enabled();
+        let entry = anim.nav_indicators.entry(key).or_default();
+        let vis = entry.update(selected_id, target_pill_top, pill_len, now, animate);
+        if vis.active {
+            Self::schedule_frame(window, cx);
+        }
+        vis
+    }
+
+    pub fn reset_nav_indicator(key: u64, cx: &mut App) {
+        if let Some(entry) = Self::global_mut(cx).nav_indicators.get_mut(&key) {
+            entry.reset();
+        }
+    }
+
+    pub fn step_implicit(
+        key: u64,
+        target: &ImplicitTarget,
+        mask: u32,
+        window: &Window,
+        cx: &mut App,
+    ) -> ImplicitValues {
+        let anim = Self::global_mut(cx);
+        let now = anim.now();
+        let animate = anim.animations_enabled();
+        let entry = anim.implicits.entry(key).or_default();
+        let val = entry.update(target, mask, now, animate);
+        if val.active {
+            Self::schedule_frame(window, cx);
+        }
+        val
+    }
+
+    pub fn step_frame(
+        key: u64,
+        page_key: u64,
+        kind: NavTransitionKind,
+        is_back: bool,
+        window: &Window,
+        cx: &mut App,
+    ) -> FrameTransitionSample {
+        let anim = Self::global_mut(cx);
+        let now = anim.now();
+        let animate = anim.animations_enabled();
+        let entry = anim.frames.entry(key).or_default();
+        let sample = entry.update(page_key, kind, is_back, now, animate);
+        if sample.active {
+            Self::schedule_frame(window, cx);
+        }
+        sample
+    }
+
+    pub fn step_connected(
+        key: u64,
+        expanded: bool,
+        kind: ConnectedKind,
+        thumb_rect: ConnectedRect,
+        detail_rect: ConnectedRect,
+        window: &Window,
+        cx: &mut App,
+    ) -> ConnectedFlightSample {
+        let anim = Self::global_mut(cx);
+        let now = anim.now();
+        let animate = anim.animations_enabled();
+        let entry = anim.connected.entry(key).or_default();
+        let sample = entry.update(expanded, kind, thumb_rect, detail_rect, now, animate);
+        if sample.active {
+            Self::schedule_frame(window, cx);
+        }
+        sample
+    }
+
+    pub fn step_theme_list(
+        key: u64,
+        ids: &[i32],
+        kind: ThemeTransitionKind,
+        slot_pitch_x: f32,
+        window: &Window,
+        cx: &mut App,
+    ) -> Vec<ThemeItemVisual> {
+        let anim = Self::global_mut(cx);
+        let now = anim.now();
+        let animate = anim.animations_enabled();
+        let entry = anim.theme_lists.entry(key).or_default();
+        let (visuals, active) = entry.update(ids, kind, slot_pitch_x, now, animate);
+        if active {
+            Self::schedule_frame(window, cx);
+        }
+        visuals
+    }
+}
+
+/// Compute navigation transition direction between page indices, matching `oxent::nav_transition`.
+pub fn nav_transition(prev_idx: i32, next_idx: i32, is_top_nav: bool) -> NavTransitionKind {
+    if prev_idx == next_idx {
+        return NavTransitionKind::Suppress;
+    }
+    if is_top_nav {
+        if next_idx > prev_idx {
+            NavTransitionKind::SlideRight
+        } else {
+            NavTransitionKind::SlideLeft
+        }
+    } else {
+        NavTransitionKind::Entrance
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bezier_endpoints_and_monotonicity() {
+        let (x1, y1, x2, y2) = curves::DECELERATE;
+        assert_eq!(cubic_bezier(0.0, x1, y1, x2, y2), 0.0);
+        assert_eq!(cubic_bezier(1.0, x1, y1, x2, y2), 1.0);
+        let mid = cubic_bezier(0.5, x1, y1, x2, y2);
+        assert!(mid > 0.5 && mid < 1.0);
+    }
+
+    #[test]
+    fn tween_interpolates_smoothly() {
+        let mut tw = MotionTween::default();
+        tw.set(0.0, 0.0, ANIM_NORMAL_SECS, curves::DECELERATE, true);
+        tw.set(100.0, 0.0, 1.0, curves::LINEAR, true);
+        assert!(tw.step(0.5));
+        assert!((tw.current - 50.0).abs() < 1.0);
+        assert!(!tw.step(1.0));
+        assert_eq!(tw.current, 100.0);
+    }
+
+    #[test]
+    fn frame_transitions_match_c_timelines() {
+        let p_in = eval_frame_pose(NavTransitionKind::Entrance, false, false, 0.15);
+        assert_eq!(p_in.opacity, 1.0);
+        assert!((p_in.ty - 140.0).abs() < 0.5);
+
+        let p_done = eval_frame_pose(NavTransitionKind::Entrance, false, false, 0.45);
+        assert_eq!(p_done.ty, 0.0);
+
+        let drill = eval_frame_pose(NavTransitionKind::DrillIn, false, false, 0.0);
+        assert!((drill.scale - 0.94).abs() < 1e-3);
+    }
+
+    #[test]
+    fn nav_indicator_stretches_mid_flight() {
+        let mut ind = NavIndicatorAnim::default();
+        let _ = ind.update(0, 14.0, 16.0, 0.0, true);
+        let start = ind.update(3, 128.0, 16.0, 0.0, true);
+        assert!(start.active);
+        let mid = ind.update(3, 128.0, 16.0, 0.20, true);
+        assert!(mid.active);
+        assert!(
+            mid.length_px > 40.0,
+            "expected elastic stretch > 40px, got {}",
+            mid.length_px
+        );
+        let done = ind.update(3, 128.0, 16.0, 0.70, true);
+        assert!(!done.active);
+        assert!((done.top_px - 128.0).abs() < 0.1);
+        assert!((done.length_px - 16.0).abs() < 0.1);
+    }
+}

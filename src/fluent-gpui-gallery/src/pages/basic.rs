@@ -1,0 +1,586 @@
+use fluent_gpui_components::{
+    ButtonStyle, CheckState, MenuFlyoutEntry, button, checkbox, color_picker, combo_box,
+    dropdown_button, hyperlink_button, icon_button, menu_flyout, radio_button, radio_buttons,
+    rating_control, repeat_button, rgb_bytes, slider, split_button, toggle_button,
+    toggle_split_button, toggle_switch,
+};
+use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, Window, div, px};
+
+use crate::pages::home_settings::{example_section, page_header};
+use crate::state::GalleryApp;
+
+pub fn render_button(app: &GalleryApp, _w: &mut Window, cx: &mut Context<GalleryApp>) -> AnyElement {
+    let v1 = cx.entity().clone();
+    let v2 = cx.entity().clone();
+    let v3 = cx.entity().clone();
+    let v4 = cx.entity().clone();
+    let v5 = cx.entity().clone();
+    let v6 = cx.entity().clone();
+    let v7 = cx.entity().clone();
+
+    let mut dd_col = div().flex().flex_col().gap(px(4.0)).child(
+        dropdown_button("dd-btn", format!("Email: {}", app.dropdown_choice))
+            .icon("Mail")
+            .on_click(move |_, cx| {
+                v6.update(cx, |a, cx| {
+                    a.dropdown_open = !a.dropdown_open;
+                    cx.notify();
+                });
+            }),
+    );
+    if app.dropdown_open {
+        let choices = ["Send", "Reply", "Reply all", "Forward"];
+        let entries = choices
+            .iter()
+            .map(|c| MenuFlyoutEntry::item(*c))
+            .collect();
+        dd_col = dd_col.child(menu_flyout("dd-flyout", entries).on_select(move |idx, _, cx| {
+            let picked = choices[idx].to_string();
+            v7.update(cx, |a, cx| {
+                a.dropdown_choice = picked;
+                a.dropdown_open = false;
+                cx.notify();
+            });
+        }));
+    }
+
+    div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap(px(20.0))
+        .child(page_header(
+            "Button",
+            "Standard, Accent, Subtle, Icon, Toggle, Repeat, Hyperlink, and DropDown buttons.",
+        ))
+        .child(example_section(
+            "Standard, Accent, Subtle, Icon, and Disabled buttons.",
+            div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap(px(10.0))
+                .child(button("btn-std", "Standard").on_click(move |_, cx| {
+                    v1.update(cx, |a, cx| {
+                        a.btn_clicks += 1;
+                        cx.notify();
+                    });
+                }))
+                .child(button("btn-acc", "Accent").accent().on_click(move |_, cx| {
+                    v2.update(cx, |a, cx| {
+                        a.btn_clicks += 1;
+                        cx.notify();
+                    });
+                }))
+                .child(button("btn-sub", "Subtle").subtle().on_click(move |_, cx| {
+                    v3.update(cx, |a, cx| {
+                        a.btn_clicks += 1;
+                        cx.notify();
+                    });
+                }))
+                .child(icon_button("btn-ico", "Heart").style(ButtonStyle::Default))
+                .child(button("btn-dis", "Disabled").enabled(false)),
+            Some(format!("Clicks: {}", app.btn_clicks)),
+        ))
+        .child(example_section(
+            "ToggleButton, RepeatButton, and HyperlinkButton.",
+            div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap(px(12.0))
+                .child(
+                    toggle_button("btn-tog", "Bold")
+                        .icon("Font")
+                        .checked(app.toggle_btn_checked)
+                        .on_change(move |v, _, cx| {
+                            v4.update(cx, |a, cx| {
+                                a.toggle_btn_checked = v;
+                                cx.notify();
+                            });
+                        }),
+                )
+                .child(
+                    repeat_button("btn-rep", "Repeat +1")
+                        .icon("Add")
+                        .on_click(move |_, cx| {
+                            v5.update(cx, |a, cx| {
+                                a.repeat_clicks += 1;
+                                cx.notify();
+                            });
+                        }),
+                )
+                .child(hyperlink_button("btn-link", "Learn Fluent Design")),
+            Some(format!(
+                "Toggle: {} | Repeat: {}",
+                if app.toggle_btn_checked { "On" } else { "Off" },
+                app.repeat_clicks
+            )),
+        ))
+        .child(example_section(
+            "DropDownButton with anchored MenuFlyout.",
+            dd_col,
+            Some(format!("Selected action: {}", app.dropdown_choice)),
+        ))
+        .into_any_element()
+}
+
+pub fn render_split(app: &GalleryApp, _w: &mut Window, cx: &mut Context<GalleryApp>) -> AnyElement {
+    let swatches = [
+        ("Fluent Blue", rgb_bytes(0, 95, 184)),
+        ("Emerald", rgb_bytes(0x10, 0x7C, 0x10)),
+        ("Crimson", rgb_bytes(0xC4, 0x2B, 0x1C)),
+        ("Purple", rgb_bytes(0x88, 0x17, 0x98)),
+    ];
+    let (name, swatch) = swatches[app.split_swatch_idx % swatches.len()];
+    let v1 = cx.entity().clone();
+    let v2 = cx.entity().clone();
+    let v3 = cx.entity().clone();
+
+    let mut col = div().flex().flex_col().gap(px(6.0)).child(
+        split_button("split-btn", name)
+            .swatch(swatch)
+            .on_primary(move |_, cx| {
+                v1.update(cx, |a, cx| {
+                    a.split_clicks += 1;
+                    cx.notify();
+                });
+            })
+            .on_secondary(move |_, cx| {
+                v2.update(cx, |a, cx| {
+                    a.split_flyout_open = !a.split_flyout_open;
+                    cx.notify();
+                });
+            }),
+    );
+
+    if app.split_flyout_open {
+        let entries = swatches.iter().map(|(n, _)| MenuFlyoutEntry::item(*n)).collect();
+        col = col.child(menu_flyout("split-fly", entries).on_select(move |idx, _, cx| {
+            v3.update(cx, |a, cx| {
+                a.split_swatch_idx = idx;
+                a.split_flyout_open = false;
+                cx.notify();
+            });
+        }));
+    }
+
+    div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap(px(20.0))
+        .child(page_header(
+            "SplitButton",
+            "Combines a primary invoke action with a secondary dropdown flyout.",
+        ))
+        .child(example_section(
+            "Color swatch SplitButton.",
+            col,
+            Some(format!("Color: {name} | Applied {}x", app.split_clicks)),
+        ))
+        .into_any_element()
+}
+
+pub fn render_toggle_split(
+    app: &GalleryApp,
+    _w: &mut Window,
+    cx: &mut Context<GalleryApp>,
+) -> AnyElement {
+    let modes = ["Bullets", "Numbered", "Check list"];
+    let cur = modes[app.toggle_split_mode % modes.len()];
+    let v1 = cx.entity().clone();
+    let v2 = cx.entity().clone();
+    let v3 = cx.entity().clone();
+
+    let mut col = div().flex().flex_col().gap(px(6.0)).child(
+        toggle_split_button("tsplit-btn", cur)
+            .icon("List")
+            .checked(app.toggle_split_on)
+            .on_primary(move |_, cx| {
+                v1.update(cx, |a, cx| {
+                    a.toggle_split_on = !a.toggle_split_on;
+                    cx.notify();
+                });
+            })
+            .on_secondary(move |_, cx| {
+                v2.update(cx, |a, cx| {
+                    a.toggle_split_open = !a.toggle_split_open;
+                    cx.notify();
+                });
+            }),
+    );
+
+    if app.toggle_split_open {
+        let entries = modes.iter().map(|m| MenuFlyoutEntry::item(*m)).collect();
+        col = col.child(menu_flyout("tsplit-fly", entries).on_select(move |idx, _, cx| {
+            v3.update(cx, |a, cx| {
+                a.toggle_split_mode = idx;
+                a.toggle_split_on = true;
+                a.toggle_split_open = false;
+                cx.notify();
+            });
+        }));
+    }
+
+    div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap(px(20.0))
+        .child(page_header(
+            "ToggleSplitButton",
+            "A SplitButton whose primary half toggles on and off.",
+        ))
+        .child(example_section(
+            "List formatting ToggleSplitButton.",
+            col,
+            Some(format!(
+                "Active: {} ({cur})",
+                if app.toggle_split_on { "Yes" } else { "No" }
+            )),
+        ))
+        .into_any_element()
+}
+
+pub fn render_checkbox(
+    app: &GalleryApp,
+    _w: &mut Window,
+    cx: &mut Context<GalleryApp>,
+) -> AnyElement {
+    let v1 = cx.entity().clone();
+    let v2 = cx.entity().clone();
+    let tri_label = match app.checkbox_tri {
+        CheckState::Unchecked => "Unchecked",
+        CheckState::Checked => "Checked",
+        CheckState::Indeterminate => "Indeterminate",
+    };
+
+    div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap(px(20.0))
+        .child(page_header(
+            "CheckBox",
+            "Two-state and three-state Fluent checkboxes with disabled states.",
+        ))
+        .child(example_section(
+            "Two-state CheckBox.",
+            div()
+                .flex()
+                .items_center()
+                .gap(px(20.0))
+                .child(
+                    checkbox("cb-basic", "Enable preview animations")
+                        .checked(app.checkbox_basic)
+                        .on_change(move |v, _, cx| {
+                            v1.update(cx, |a, cx| {
+                                a.checkbox_basic = v;
+                                cx.notify();
+                            });
+                        }),
+                )
+                .child(checkbox("cb-dis", "Disabled checked").checked(true).enabled(false)),
+            Some(format!("Checked: {}", app.checkbox_basic)),
+        ))
+        .child(example_section(
+            "Three-state CheckBox.",
+            checkbox("cb-tri", "Select all plugins")
+                .three_state(true)
+                .state(app.checkbox_tri)
+                .on_state_change(move |st, _, cx| {
+                    v2.update(cx, |a, cx| {
+                        a.checkbox_tri = st;
+                        cx.notify();
+                    });
+                }),
+            Some(format!("State: {tri_label}")),
+        ))
+        .into_any_element()
+}
+
+pub fn render_color_picker(
+    app: &GalleryApp,
+    _w: &mut Window,
+    cx: &mut Context<GalleryApp>,
+) -> AnyElement {
+    let v = cx.entity().clone();
+    let rgba: gpui::Rgba = app.picker_color.into();
+    let out = format!(
+        "#{:02X}{:02X}{:02X} ({:.0}%)",
+        (rgba.r * 255.0).round() as u8,
+        (rgba.g * 255.0).round() as u8,
+        (rgba.b * 255.0).round() as u8,
+        rgba.a * 100.0
+    );
+
+    div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap(px(20.0))
+        .child(page_header(
+            "ColorPicker",
+            "Interactive spectrum grid, hue strip, alpha opacity slider, and Fluent presets.",
+        ))
+        .child(example_section(
+            "Pick a color from the spectrum, hue strip, or swatches.",
+            color_picker("cp-main", app.picker_color).on_change(move |c, _, cx| {
+                v.update(cx, |a, cx| {
+                    a.picker_color = c;
+                    cx.notify();
+                });
+            }),
+            Some(out),
+        ))
+        .into_any_element()
+}
+
+pub fn render_combo(app: &GalleryApp, _w: &mut Window, cx: &mut Context<GalleryApp>) -> AnyElement {
+    let items = ["Segoe UI Variable", "Cascadia Code", "Consolas", "Georgia", "Arial"];
+    let v1 = cx.entity().clone();
+    let v2 = cx.entity().clone();
+    let picked = app
+        .combo_selected
+        .and_then(|i| items.get(i))
+        .copied()
+        .unwrap_or("None");
+
+    div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap(px(20.0))
+        .child(page_header(
+            "ComboBox",
+            "Dropdown selection control with WinUI 3 Fluent popup surface.",
+        ))
+        .child(example_section(
+            "Font family ComboBox.",
+            combo_box("combo-font", items)
+                .header("Font family")
+                .selected(app.combo_selected)
+                .open(app.combo_open)
+                .on_toggle(move |open, _, cx| {
+                    v1.update(cx, |a, cx| {
+                        a.combo_open = open;
+                        cx.notify();
+                    });
+                })
+                .on_select(move |idx, _, cx| {
+                    v2.update(cx, |a, cx| {
+                        a.combo_selected = Some(idx);
+                        a.combo_open = false;
+                        cx.notify();
+                    });
+                }),
+            Some(format!("Selected: {picked}")),
+        ))
+        .into_any_element()
+}
+
+pub fn render_radio(app: &GalleryApp, _w: &mut Window, cx: &mut Context<GalleryApp>) -> AnyElement {
+    let opts = ["Option A", "Option B", "Option C"];
+    let mut col = div().flex().flex_col().gap(px(4.0));
+    for (i, label) in opts.iter().enumerate() {
+        let v = cx.entity().clone();
+        col = col.child(
+            radio_button(format!("rb-s-{i}"), *label)
+                .checked(app.radio_single == i)
+                .on_select(move |_, cx| {
+                    v.update(cx, |a, cx| {
+                        a.radio_single = i;
+                        cx.notify();
+                    });
+                }),
+        );
+    }
+
+    div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap(px(20.0))
+        .child(page_header(
+            "RadioButton",
+            "Mutually exclusive circular selection controls.",
+        ))
+        .child(example_section(
+            "Individual RadioButtons.",
+            col,
+            Some(format!("Selected: {}", opts[app.radio_single])),
+        ))
+        .into_any_element()
+}
+
+pub fn render_radio_buttons(
+    app: &GalleryApp,
+    _w: &mut Window,
+    cx: &mut Context<GalleryApp>,
+) -> AnyElement {
+    let opts = ["Green", "Blue", "Red", "Orange"];
+    let v = cx.entity().clone();
+    div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap(px(20.0))
+        .child(page_header(
+            "RadioButtons",
+            "Grouped RadioButtons container with header and horizontal/vertical layout.",
+        ))
+        .child(example_section(
+            "Horizontal RadioButtons group.",
+            radio_buttons("rbg-color", opts)
+                .header("Background accent")
+                .horizontal(true)
+                .selected(app.radio_group)
+                .on_select(move |i, _, cx| {
+                    v.update(cx, |a, cx| {
+                        a.radio_group = i;
+                        cx.notify();
+                    });
+                }),
+            Some(format!("Selected: {}", opts[app.radio_group])),
+        ))
+        .into_any_element()
+}
+
+pub fn render_rating(app: &GalleryApp, _w: &mut Window, cx: &mut Context<GalleryApp>) -> AnyElement {
+    let v = cx.entity().clone();
+    div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap(px(20.0))
+        .child(page_header(
+            "RatingControl",
+            "Interactive star rating control with clearable selection and read-only display.",
+        ))
+        .child(example_section(
+            "Interactive clearable RatingControl.",
+            rating_control("rt-main")
+                .value(app.rating_val)
+                .caption(format!("{} / 5 stars", app.rating_val))
+                .on_change(move |val, _, cx| {
+                    v.update(cx, |a, cx| {
+                        a.rating_val = val;
+                        cx.notify();
+                    });
+                }),
+            Some(format!("Rating: {}", app.rating_val)),
+        ))
+        .child(example_section(
+            "Read-only RatingControl.",
+            rating_control("rt-ro")
+                .value(4)
+                .read_only(true)
+                .caption("Average: 4.0"),
+            None,
+        ))
+        .into_any_element()
+}
+
+pub fn render_slider(app: &GalleryApp, _w: &mut Window, cx: &mut Context<GalleryApp>) -> AnyElement {
+    let v1 = cx.entity().clone();
+    let v2 = cx.entity().clone();
+    div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap(px(20.0))
+        .child(page_header(
+            "Slider",
+            "WinUI 3 range slider with accent active track and dual-ring thumb.",
+        ))
+        .child(example_section(
+            "Standard 0..100 Slider (click anywhere along the track).",
+            slider("sl-vol")
+                .header("Volume")
+                .range(0.0, 100.0)
+                .step(1.0)
+                .value(app.slider_val)
+                .width(280.0)
+                .on_change(move |val, _, cx| {
+                    v1.update(cx, |a, cx| {
+                        a.slider_val = val;
+                        cx.notify();
+                    });
+                }),
+            Some(format!("Volume: {:.0}%", app.slider_val)),
+        ))
+        .child(example_section(
+            "Stepped decimal Slider (0.0..5.0, step 0.25).",
+            slider("sl-step")
+                .header("Zoom factor")
+                .range(0.0, 5.0)
+                .step(0.25)
+                .value(app.slider_step_val)
+                .width(280.0)
+                .on_change(move |val, _, cx| {
+                    v2.update(cx, |a, cx| {
+                        a.slider_step_val = val;
+                        cx.notify();
+                    });
+                }),
+            Some(format!("Zoom: {:.2}x", app.slider_step_val)),
+        ))
+        .into_any_element()
+}
+
+pub fn render_toggle(app: &GalleryApp, _w: &mut Window, cx: &mut Context<GalleryApp>) -> AnyElement {
+    let v1 = cx.entity().clone();
+    let v2 = cx.entity().clone();
+    div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap(px(20.0))
+        .child(page_header(
+            "ToggleSwitch",
+            "Physical switch control for immediate boolean settings.",
+        ))
+        .child(example_section(
+            "Interactive ToggleSwitches.",
+            div()
+                .flex()
+                .flex_wrap()
+                .gap(px(28.0))
+                .child(
+                    toggle_switch("ts-wifi")
+                        .header("Wi-Fi")
+                        .on(app.switch_wifi)
+                        .on_change(move |v, _, cx| {
+                            v1.update(cx, |a, cx| {
+                                a.switch_wifi = v;
+                                cx.notify();
+                            });
+                        }),
+                )
+                .child(
+                    toggle_switch("ts-bt")
+                        .header("Bluetooth")
+                        .labels("Disconnected", "Connected")
+                        .on(app.switch_bt)
+                        .on_change(move |v, _, cx| {
+                            v2.update(cx, |a, cx| {
+                                a.switch_bt = v;
+                                cx.notify();
+                            });
+                        }),
+                )
+                .child(
+                    toggle_switch("ts-dis")
+                        .header("Disabled")
+                        .on(true)
+                        .enabled(false),
+                ),
+            Some(format!(
+                "Wi-Fi: {} | Bluetooth: {}",
+                if app.switch_wifi { "On" } else { "Off" },
+                if app.switch_bt { "Connected" } else { "Disconnected" }
+            )),
+        ))
+        .into_any_element()
+}

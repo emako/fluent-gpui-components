@@ -1,0 +1,358 @@
+use std::collections::HashSet;
+
+use fluent_gpui_components::{
+    CalendarDate, CheckState, ClockTime, ConnectedKind, ImageStretch, NavPaneMode,
+    NavTransitionKind, PagerDisplayMode, ProgressState, ReducedMotionOverride, SortDir,
+    SplitViewDisplayMode, SplitViewPlacement, TabItem, TextInputEvent, TextInputState,
+    ThemeTransitionKind, TreeNode, prop_mask, rgb_bytes,
+};
+use gpui::{AppContext, Context, Entity, Hsla, Subscription};
+
+use crate::gallery_pages::Page;
+
+/// Single source of truth for the entire interactive gallery application.
+pub struct GalleryApp {
+    pub page: Page,
+    pub prev_page: Page,
+    pub nav_is_back: bool,
+    pub history: Vec<Page>,
+    pub nav_mode: NavPaneMode,
+    pub expanded_groups: HashSet<Page>,
+    pub search_input: Entity<TextInputState>,
+    pub _subscriptions: Vec<Subscription>,
+
+    // Basic input
+    pub btn_clicks: i32,
+    pub toggle_btn_checked: bool,
+    pub repeat_clicks: i32,
+    pub dropdown_open: bool,
+    pub dropdown_choice: String,
+    pub split_swatch_idx: usize,
+    pub split_flyout_open: bool,
+    pub split_clicks: i32,
+    pub toggle_split_on: bool,
+    pub toggle_split_mode: usize,
+    pub toggle_split_open: bool,
+    pub checkbox_basic: bool,
+    pub checkbox_tri: CheckState,
+    pub picker_color: Hsla,
+    pub combo_open: bool,
+    pub combo_selected: Option<usize>,
+    pub radio_single: usize,
+    pub radio_group: usize,
+    pub rating_val: i32,
+    pub slider_val: f32,
+    pub slider_step_val: f32,
+    pub switch_wifi: bool,
+    pub switch_bt: bool,
+
+    // Collections
+    pub flip_idx: usize,
+    pub grid_sel: Option<usize>,
+    pub items_layout_grid: bool,
+    pub items_sel: Option<usize>,
+    pub listview_sel: Option<usize>,
+    pub listbox_sel: Option<usize>,
+    pub refresh_count: usize,
+    pub details_sort_col: usize,
+    pub details_sort_dir: SortDir,
+    pub tree_nodes: Vec<TreeNode>,
+    pub tree_sel: Option<Vec<usize>>,
+
+    // Date & time
+    pub calendar_date: CalendarDate,
+    pub date_picker_date: CalendarDate,
+    pub date_picker_open: bool,
+    pub time_picker_time: ClockTime,
+    pub time_picker_open: bool,
+    pub time_picker_24h: bool,
+    pub looping_idx: usize,
+
+    // Layout & scrolling
+    pub exp_down_open: bool,
+    pub exp_up_open: bool,
+    pub split_view_open: bool,
+    pub split_view_mode: SplitViewDisplayMode,
+    pub split_view_placement: SplitViewPlacement,
+    pub pager_page: usize,
+    pub pager_mode: PagerDisplayMode,
+    pub scroll_h: f32,
+    pub scroll_v: f32,
+
+    // Media & motion (1:1 port of vendor/oxent/oxent/examples/gallery/pages/motion.rs)
+    pub image_stretch: ImageStretch,
+    pub imp_mask: u32,
+    pub imp_step: usize,
+    pub theme_kind: ThemeTransitionKind,
+    pub motion_items: Vec<i32>,
+    pub motion_item_next: i32,
+    pub frame_kind: NavTransitionKind,
+    pub frame_page: usize,
+    pub frame_back: bool,
+    pub conn_kind: ConnectedKind,
+    pub conn_detail: bool,
+    pub reduced_override: ReducedMotionOverride,
+
+    // Menus, dialogs & flyouts
+    pub cmd_bold: bool,
+    pub cmd_italic: bool,
+    pub cmd_overflow: bool,
+    pub cmd_last: String,
+    pub menubar_open: Option<usize>,
+    pub menu_last: String,
+    pub menu_word_wrap: bool,
+    pub dialog_open: bool,
+    pub dialog_result: String,
+    pub tip_open: bool,
+    pub tip_last: String,
+
+    // Navigation
+    pub crumbs: Vec<String>,
+    pub mini_nav_sel: usize,
+    pub mini_nav_compact: bool,
+    pub selector_idx: usize,
+    pub tabs: Vec<TabItem>,
+    pub tab_sel: usize,
+    pub tab_counter: usize,
+
+    // Status & info
+    pub badge_value: i32,
+    pub infobar_open: [bool; 4],
+    pub progress_val: f32,
+    pub progress_indet: bool,
+    pub progress_state: ProgressState,
+    pub tooltip_preview: bool,
+
+    // Text
+    pub suggest_input: Entity<TextInputState>,
+    pub suggest_picked: String,
+    pub number_val: f64,
+    pub number_step_val: f64,
+    pub textbox_input: Entity<TextInputState>,
+    pub password_input: Entity<TextInputState>,
+
+    // Windowing & system
+    pub titlebar_tall: bool,
+    pub titlebar_subtitle: bool,
+    pub drag_items: Vec<String>,
+    pub drag_selected: Option<usize>,
+}
+
+impl GalleryApp {
+    pub fn new(cx: &mut Context<Self>) -> Self {
+        let mut expanded_groups = HashSet::new();
+        expanded_groups.insert(Page::CatBasic);
+        expanded_groups.insert(Page::CatStatus);
+
+        let search_input = cx.new(|cx| TextInputState::new("", cx));
+        let suggest_input = cx.new(|cx| TextInputState::new("", cx));
+        let textbox_input = cx.new(|cx| TextInputState::new("Hello Fluent GPUI!", cx));
+        let password_input = cx.new(|cx| TextInputState::new("QuickLookV5!", cx));
+
+        let subscriptions = vec![
+            cx.subscribe(&search_input, |this, input, event: &TextInputEvent, cx| {
+                match event {
+                    TextInputEvent::Changed(_) => cx.notify(),
+                    TextInputEvent::Submit(query) => {
+                        if let Some(target) = crate::gallery_pages::find(query) {
+                            input.update(cx, |s, cx| s.clear(cx));
+                            this.navigate(target, cx);
+                        }
+                    }
+                }
+            }),
+            cx.subscribe(&suggest_input, |this, _, event: &TextInputEvent, cx| {
+                if let TextInputEvent::Submit(text) = event {
+                    this.suggest_picked = text.clone();
+                }
+                cx.notify();
+            }),
+            cx.subscribe(&textbox_input, |_, _, _: &TextInputEvent, cx| cx.notify()),
+            cx.subscribe(&password_input, |_, _, _: &TextInputEvent, cx| cx.notify()),
+        ];
+
+        let tree_nodes = vec![
+            TreeNode::new("QuickLook v5")
+                .icon("Folder")
+                .expanded(true)
+                .children(vec![
+                    TreeNode::new("src")
+                        .icon("Folder")
+                        .expanded(true)
+                        .children(vec![
+                            TreeNode::new("fluent-gpui-components").icon("Edit"),
+                            TreeNode::new("fluent-gpui-gallery").icon("SlideShow"),
+                        ]),
+                    TreeNode::new("AGENTS.md").icon("OpenFile"),
+                ]),
+            TreeNode::new("Plugins")
+                .icon("Folder")
+                .expanded(false)
+                .children(vec![
+                    TreeNode::new("ImageViewer").icon("SlideShow"),
+                    TreeNode::new("MarkdownViewer").icon("Font"),
+                ]),
+        ];
+
+        Self {
+            page: Page::Home,
+            prev_page: Page::Home,
+            nav_is_back: false,
+            history: Vec::new(),
+            nav_mode: NavPaneMode::Left,
+            expanded_groups,
+            search_input,
+            _subscriptions: subscriptions,
+
+            btn_clicks: 0,
+            toggle_btn_checked: false,
+            repeat_clicks: 0,
+            dropdown_open: false,
+            dropdown_choice: "Send".into(),
+            split_swatch_idx: 0,
+            split_flyout_open: false,
+            split_clicks: 0,
+            toggle_split_on: true,
+            toggle_split_mode: 0,
+            toggle_split_open: false,
+            checkbox_basic: true,
+            checkbox_tri: CheckState::Indeterminate,
+            picker_color: rgb_bytes(0, 95, 184),
+            combo_open: false,
+            combo_selected: Some(0),
+            radio_single: 0,
+            radio_group: 1,
+            rating_val: 4,
+            slider_val: 60.0,
+            slider_step_val: 2.5,
+            switch_wifi: true,
+            switch_bt: false,
+
+            flip_idx: 0,
+            grid_sel: Some(0),
+            items_layout_grid: true,
+            items_sel: Some(0),
+            listview_sel: Some(1),
+            listbox_sel: Some(0),
+            refresh_count: 0,
+            details_sort_col: 0,
+            details_sort_dir: SortDir::Ascending,
+            tree_nodes,
+            tree_sel: Some(vec![0, 0]),
+
+            calendar_date: CalendarDate::default(),
+            date_picker_date: CalendarDate::default(),
+            date_picker_open: false,
+            time_picker_time: ClockTime::default(),
+            time_picker_open: false,
+            time_picker_24h: false,
+            looping_idx: 3,
+
+            exp_down_open: true,
+            exp_up_open: false,
+            split_view_open: true,
+            split_view_mode: SplitViewDisplayMode::Inline,
+            split_view_placement: SplitViewPlacement::Left,
+            pager_page: 0,
+            pager_mode: PagerDisplayMode::Auto,
+            scroll_h: 0.25,
+            scroll_v: 0.4,
+
+            image_stretch: ImageStretch::Uniform,
+            imp_mask: prop_mask::ALL,
+            imp_step: 0,
+            theme_kind: ThemeTransitionKind::Entrance,
+            motion_items: vec![1, 2, 3],
+            motion_item_next: 4,
+            frame_kind: NavTransitionKind::SlideRight,
+            frame_page: 0,
+            frame_back: false,
+            conn_kind: ConnectedKind::Gravity,
+            conn_detail: false,
+            reduced_override: ReducedMotionOverride::System,
+
+            cmd_bold: true,
+            cmd_italic: false,
+            cmd_overflow: false,
+            cmd_last: "None yet".into(),
+            menubar_open: None,
+            menu_last: "None yet".into(),
+            menu_word_wrap: true,
+            dialog_open: false,
+            dialog_result: "No decision yet".into(),
+            tip_open: true,
+            tip_last: "Visible".into(),
+
+            crumbs: vec![
+                "Home".into(),
+                "QuickLook".into(),
+                "src".into(),
+                "ui".into(),
+                "fluent-gpui-components".into(),
+            ],
+            mini_nav_sel: 0,
+            mini_nav_compact: false,
+            selector_idx: 0,
+            tabs: vec![
+                TabItem::new("Overview").icon("Home"),
+                TabItem::new("Controls").icon("CheckboxComposite"),
+                TabItem::new("Theme").icon("Edit"),
+            ],
+            tab_sel: 0,
+            tab_counter: 4,
+
+            badge_value: 5,
+            infobar_open: [true; 4],
+            progress_val: 0.65,
+            progress_indet: false,
+            progress_state: ProgressState::Normal,
+            tooltip_preview: false,
+
+            suggest_input,
+            suggest_picked: "Nothing selected".into(),
+            number_val: 42.0,
+            number_step_val: 1.5,
+            textbox_input,
+            password_input,
+
+            titlebar_tall: true,
+            titlebar_subtitle: true,
+            drag_items: vec![
+                "1. Mica Backdrop Layer".into(),
+                "2. Fluent Theme Tokens".into(),
+                "3. WinUI 3 Control Kit".into(),
+                "4. GPUI Canvas Renderer".into(),
+            ],
+            drag_selected: Some(0),
+        }
+    }
+
+    pub fn navigate(&mut self, next: Page, cx: &mut Context<Self>) {
+        if next != self.page {
+            self.prev_page = self.page;
+            self.nav_is_back = false;
+            self.history.push(self.page);
+            self.page = next;
+            if let Some(cat) = crate::gallery_pages::ENTRIES[next as usize].category {
+                self.expanded_groups.insert(cat);
+            }
+            cx.notify();
+        }
+    }
+
+    pub fn go_back(&mut self, cx: &mut Context<Self>) {
+        if let Some(prev) = self.history.pop() {
+            self.prev_page = self.page;
+            self.nav_is_back = true;
+            self.page = prev;
+            cx.notify();
+        }
+    }
+
+    pub fn toggle_group(&mut self, group: Page, cx: &mut Context<Self>) {
+        if !self.expanded_groups.remove(&group) {
+            self.expanded_groups.insert(group);
+        }
+        self.navigate(group, cx);
+    }
+}

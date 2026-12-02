@@ -1,0 +1,198 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod gallery_pages;
+mod pages;
+mod state;
+
+use fluent_gpui_components::{
+    ActiveFluentTheme, Backdrop, Button, ButtonStyle, FluentAnimator, FluentTheme, NavItem,
+    NavKind, NavPaneMode, ThemeMode, UI_FONT_FAMILY, anim_key, auto_suggest_box, nav_transition,
+    navigation_view, title_bar,
+};
+use gpui::{
+    App, AppContext, Bounds, Context, ElementId, InteractiveElement, IntoElement, ParentElement,
+    Render, StatefulInteractiveElement, Styled, TitlebarOptions, Window, WindowBounds,
+    WindowOptions, div, px, size,
+};
+
+use crate::gallery_pages::ENTRIES;
+use crate::state::GalleryApp;
+
+impl Render for GalleryApp {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        FluentTheme::sync_window_appearance(window, cx);
+        let theme = cx.fluent_theme().clone();
+        let bg = theme.window_bg();
+
+        // Build NavigationView item list respecting expanded categories
+        let nav_items: Vec<NavItem> = ENTRIES
+            .iter()
+            .enumerate()
+            .map(|(idx, entry)| {
+                let is_cat = gallery_pages::is_category(entry.page);
+                let visible = match entry.category {
+                    Some(cat) => self.expanded_groups.contains(&cat),
+                    None => true,
+                };
+                NavItem {
+                    id: idx,
+                    kind: entry.kind,
+                    icon: entry.icon.map(Into::into),
+                    label: entry.label.unwrap_or("").into(),
+                    expanded: is_cat && self.expanded_groups.contains(&entry.page),
+                    has_children: is_cat,
+                    visible,
+                }
+            })
+            .collect();
+
+        // Live control search suggestions
+        let query = self.search_input.read(cx).text().to_string();
+        let suggestions = gallery_pages::search(&query);
+        let view_pick = cx.entity().clone();
+        let search = auto_suggest_box("gallery-search", self.search_input.clone())
+            .placeholder("Search controls")
+            .suggestions(suggestions)
+            .on_pick(move |picked, _, cx| {
+                if let Some(target) = gallery_pages::find(picked.as_ref()) {
+                    view_pick.update(cx, |a, cx| {
+                        a.search_input.update(cx, |s, cx| s.clear(cx));
+                        a.navigate(target, cx);
+                    });
+                }
+            });
+
+        let view_back = cx.entity().clone();
+        let view_pane = cx.entity().clone();
+        let view_theme = cx.entity().clone();
+        let view_nav = cx.entity().clone();
+        let view_grp = cx.entity().clone();
+
+        let next_mode = if theme.is_dark() {
+            ThemeMode::Light
+        } else {
+            ThemeMode::Dark
+        };
+        let theme_toggle_btn = Button::new(
+            "tb-theme-toggle",
+            if theme.is_dark() { "Light" } else { "Dark" },
+        )
+        .style(ButtonStyle::Subtle)
+        .on_click(move |_, cx| {
+            FluentTheme::set_mode(next_mode, cx);
+            view_theme.update(cx, |_, cx| cx.notify());
+        });
+
+        let tb = title_bar("gallery-titlebar", "Fluent GPUI Gallery")
+            .subtitle("WinUI 3 Pure Rust")
+            .icon("CheckboxComposite")
+            .tall(true)
+            .show_back(!self.history.is_empty())
+            .show_pane_toggle(true)
+            .trailing(theme_toggle_btn)
+            .on_back(move |_, cx| {
+                view_back.update(cx, |a, cx| a.go_back(cx));
+            })
+            .on_pane_toggle(move |_, cx| {
+                view_pane.update(cx, |a, cx| {
+                    a.nav_mode = match a.nav_mode {
+                        NavPaneMode::Left | NavPaneMode::Auto => NavPaneMode::Compact,
+                        NavPaneMode::Compact => NavPaneMode::Left,
+                        NavPaneMode::Top => NavPaneMode::Left,
+                    };
+                    cx.notify();
+                });
+            });
+
+        let transition_kind = nav_transition(
+            self.prev_page as i32,
+            self.page as i32,
+            self.nav_mode == NavPaneMode::Top,
+        );
+        let page_frame_key = anim_key(&ElementId::Name("gallery-page-frame".into()));
+        let frame_sample = FluentAnimator::step_frame(
+            page_frame_key,
+            self.page as u64 + 1,
+            transition_kind,
+            self.nav_is_back,
+            window,
+            cx,
+        );
+
+        let page_content = div()
+            .id(("page-scroll", self.page as usize))
+            .size_full()
+            .overflow_y_scroll()
+            .px(px(36.0))
+            .py(px(28.0))
+            .child(
+                div()
+                    .relative()
+                    .left(px(frame_sample.incoming.tx))
+                    .top(px(frame_sample.incoming.ty))
+                    .opacity(frame_sample.incoming.opacity)
+                    .child(pages::render_page(self, window, cx)),
+            );
+
+        let shell = navigation_view("gallery-nav", nav_items, self.page as usize)
+            .mode(self.nav_mode)
+            .pane_width(276.0)
+            .search(search)
+            .content(page_content)
+            .on_select(move |idx, _, cx| {
+                if let Some(entry) = ENTRIES.get(idx) {
+                    if entry.kind != NavKind::Separator {
+                        view_nav.update(cx, |a, cx| a.navigate(entry.page, cx));
+                    }
+                }
+            })
+            .on_toggle_group(move |idx, _, cx| {
+                if let Some(entry) = ENTRIES.get(idx) {
+                    view_grp.update(cx, |a, cx| a.toggle_group(entry.page, cx));
+                }
+            });
+
+        div()
+            .size_full()
+            .bg(bg)
+            .font_family(UI_FONT_FAMILY)
+            .text_color(theme.colors.text_primary)
+            .flex()
+            .flex_col()
+            .child(tb)
+            .child(div().flex_1().w_full().overflow_hidden().child(shell))
+    }
+}
+
+fn main() {
+    gpui_platform::application().run(|cx: &mut App| {
+        fluent_gpui_components::init(cx);
+        let bounds = Bounds::centered(None, size(px(1160.0), px(780.0)), cx);
+        let options = WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(bounds)),
+            window_background: Backdrop::Mica.to_gpui(),
+            titlebar: Some(TitlebarOptions {
+                title: Some("Fluent GPUI Gallery".into()),
+                appears_transparent: true,
+                traffic_light_position: None,
+            }),
+            window_min_size: Some(size(px(820.0), px(540.0))),
+            ..Default::default()
+        };
+
+        let _ = cx.open_window(options, |window, cx| {
+            FluentTheme::sync_window_appearance(window, cx);
+            Backdrop::Mica.apply(window);
+            let app = cx.new(GalleryApp::new);
+            let app_for_obs = app.clone();
+            window
+                .observe_window_appearance(move |window, cx| {
+                    FluentTheme::sync_window_appearance(window, cx);
+                    app_for_obs.update(cx, |_, cx| cx.notify());
+                })
+                .detach();
+            app
+        });
+        cx.activate(true);
+    });
+}
