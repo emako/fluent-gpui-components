@@ -13,3 +13,6 @@ path = "main.rs"
 fluent-gpui-components = { path = "../fluent-gpui-components" }
 gpui = { package = "gpui-pre", version = "=0.3.12" }
 gpui_platform = { package = "gpui-pre-platform", version = "=0.3.12" }
+
+[build-dependencies]
+winresource = "0.1"
