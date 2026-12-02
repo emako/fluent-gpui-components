@@ -1,9 +1,10 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, ElementId, FontWeight, InteractiveElement, IntoElement, MouseButton,
-    MouseDownEvent, MouseUpEvent, ParentElement, PathBuilder, RenderOnce, SharedString,
-    StatefulInteractiveElement, Styled, Window, canvas, div, point, px,
+    AnyElement, App, BorderStyle, Bounds, Corners, Edges, ElementId, FontWeight,
+    InteractiveElement, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
+    ParentElement, PathBuilder, RenderOnce, ScrollHandle, SharedString, StatefulInteractiveElement,
+    Styled, Window, canvas, div, point, px, quad,
 };
 
 use crate::icon::font_icon;
@@ -489,7 +490,12 @@ impl RenderOnce for PagerControl {
             .items_center()
             .gap(px(4.0))
             .child(nav_btn("first", "Previous", cur > 0, 0))
-            .child(nav_btn("prev", "ChevronLeft", cur > 0, cur.saturating_sub(1)));
+            .child(nav_btn(
+                "prev",
+                "ChevronLeft",
+                cur > 0,
+                cur.saturating_sub(1),
+            ));
 
         match self.display_mode {
             PagerDisplayMode::Auto | PagerDisplayMode::ButtonPanel => {
@@ -561,14 +567,19 @@ pub fn pager_control(
     PagerControl::new(id, number_of_pages, selected_page)
 }
 
-/// WinUI 3 `ScrollBar` with smooth animated thumb expansion on hover & value slide.
+/// WinUI 3 `ScrollBar` with smooth animated thumb expansion on hover, controlled value slide,
+/// and optional `ScrollHandle`-bound overlay mode for scrollable containers and popups.
 #[derive(IntoElement)]
 pub struct ScrollBar {
     id: ElementId,
     horizontal: bool,
+    overlay: bool,
     value: f32,
     viewport_ratio: f32,
     length: f32,
+    scroll_handle: Option<ScrollHandle>,
+    content_len: f32,
+    viewport_len: f32,
     on_change: Option<Rc<dyn Fn(f32, &mut Window, &mut App)>>,
 }
 
@@ -577,15 +588,38 @@ impl ScrollBar {
         Self {
             id: id.into(),
             horizontal: true,
+            overlay: false,
             value: 0.0,
             viewport_ratio: 0.3,
             length: 260.0,
+            scroll_handle: None,
+            content_len: 0.0,
+            viewport_len: 0.0,
             on_change: None,
         }
     }
 
     pub fn horizontal(mut self, horizontal: bool) -> Self {
         self.horizontal = horizontal;
+        self
+    }
+
+    pub fn overlay(mut self, overlay: bool) -> Self {
+        self.overlay = overlay;
+        self
+    }
+
+    /// Bind this `ScrollBar` directly to a GPUI `ScrollHandle` for real-time wheel sync,
+    /// track click jump, and pointer drag scrolling.
+    pub fn scroll_handle(
+        mut self,
+        handle: ScrollHandle,
+        content_len: f32,
+        viewport_len: f32,
+    ) -> Self {
+        self.scroll_handle = Some(handle);
+        self.content_len = content_len;
+        self.viewport_len = viewport_len;
         self
     }
 
@@ -612,146 +646,418 @@ impl ScrollBar {
 
 impl RenderOnce for ScrollBar {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        const BAR_SIZE: f32 = 12.0;
+        const MINI_SIZE: f32 = 2.0;
+        const THUMB_EXPANDED: f32 = 6.0;
+        const BTN_SIZE: f32 = 12.0;
+        const MIN_THUMB: f32 = 30.0;
+        const SMALL_CHANGE_PX: f32 = 48.0;
+
         let colors = cx.fluent_theme().colors.clone();
         let id_str = self.id.to_string();
         let key = anim_key(&self.id);
         let st = FluentAnimator::step_control_states(key, true, false, false, window, cx);
-        let smooth_val = FluentAnimator::step_scalar(
-            key,
-            self.value,
-            0.167,
-            Easing::OutQuad,
-            window,
-            cx,
-        );
-        let track_len = (self.length - 40.0).max(40.0);
-        let thumb_len = (track_len * self.viewport_ratio).max(24.0);
+        let expanded = st.hover.max(st.press);
+        let horizontal = self.horizontal;
+
+        // Track fill fades in on hover/drag (`flux_scroll.c:351`)
+        let track_bg = if expanded > 0.005 {
+            colors.subtle_fill_secondary.opacity(expanded)
+        } else {
+            gpui::transparent_black()
+        };
+        let arrow_color = colors.ctrl_strong_fill_default.opacity(expanded);
+        let arrow_hover_bg = colors.subtle_fill_secondary.opacity(expanded);
+        let thumb_w = lerpf(MINI_SIZE, THUMB_EXPANDED, expanded);
+        let thumb_color = if st.press > 0.5 {
+            colors.text_tertiary
+        } else if st.hover > 0.5 {
+            colors.text_secondary
+        } else {
+            colors.ctrl_strong_fill_default.opacity(0.45 + 0.55 * expanded)
+        };
+
+        let (dec_glyph, inc_glyph) = if horizontal {
+            ("\u{EDD9}", "\u{EDDA}")
+        } else {
+            ("\u{EDDB}", "\u{EDDC}")
+        };
+
+        if let Some(scroll_handle) = self.scroll_handle {
+            let viewport_len = self.viewport_len.max(1.0);
+            let content_len = self.content_len.max(viewport_len);
+            let sh_dec = scroll_handle.clone();
+            let sh_inc = scroll_handle.clone();
+            let sh_paint = scroll_handle.clone();
+            let sh_down = scroll_handle.clone();
+            let sh_move = scroll_handle;
+
+            let max_scroll = move |sh: &ScrollHandle| -> f32 {
+                let raw = if horizontal {
+                    f32::from(sh.max_offset().x)
+                } else {
+                    f32::from(sh.max_offset().y)
+                };
+                raw.max((content_len - viewport_len).max(1.0))
+            };
+
+            let step_by = move |delta: f32, sh: &ScrollHandle| {
+                let max_off = max_scroll(sh);
+                let cur = if horizontal {
+                    -f32::from(sh.offset().x)
+                } else {
+                    -f32::from(sh.offset().y)
+                };
+                let next = (cur + delta).clamp(0.0, max_off);
+                if horizontal {
+                    sh.set_offset(point(px(-next), sh.offset().y));
+                } else {
+                    sh.set_offset(point(sh.offset().x, px(-next)));
+                }
+            };
+
+            let scroll_to_pos = move |local: f32, track_len: f32, sh: &ScrollHandle| {
+                let max_off = max_scroll(sh);
+                let thumb_len = (track_len * (viewport_len / content_len)).clamp(MIN_THUMB, track_len);
+                let travel = (track_len - thumb_len).max(1.0);
+                let ratio = ((local - thumb_len * 0.5) / travel).clamp(0.0, 1.0);
+                let next = ratio * max_off;
+                if horizontal {
+                    sh.set_offset(point(px(-next), sh.offset().y));
+                } else {
+                    sh.set_offset(point(sh.offset().x, px(-next)));
+                }
+            };
+
+            let dec = div()
+                .id(ElementId::Name(format!("{id_str}-dec").into()))
+                .size(px(BTN_SIZE))
+                .rounded(px(3.0))
+                .flex()
+                .items_center()
+                .justify_center()
+                .flex_shrink_0()
+                .cursor_pointer()
+                .hover(move |s| s.bg(arrow_hover_bg))
+                .on_mouse_down(MouseButton::Left, move |_, w, cx| {
+                    cx.stop_propagation();
+                    step_by(-SMALL_CHANGE_PX, &sh_dec);
+                    w.refresh();
+                })
+                .child(font_icon(dec_glyph).size(8.0).color(arrow_color));
+
+            let inc = div()
+                .id(ElementId::Name(format!("{id_str}-inc").into()))
+                .size(px(BTN_SIZE))
+                .rounded(px(3.0))
+                .flex()
+                .items_center()
+                .justify_center()
+                .flex_shrink_0()
+                .cursor_pointer()
+                .hover(move |s| s.bg(arrow_hover_bg))
+                .on_mouse_down(MouseButton::Left, move |_, w, cx| {
+                    cx.stop_propagation();
+                    step_by(SMALL_CHANGE_PX, &sh_inc);
+                    w.refresh();
+                })
+                .child(font_icon(inc_glyph).size(8.0).color(arrow_color));
+
+            let track_key = anim_key(&ElementId::Name(format!("{id_str}-track").into()));
+            let track = div()
+                .id(ElementId::Name(format!("{id_str}-track").into()))
+                .relative()
+                .flex_1()
+                .size_full()
+                .cursor_pointer()
+                .on_mouse_down(MouseButton::Left, move |ev: &MouseDownEvent, w, cx| {
+                    cx.stop_propagation();
+                    FluentAnimator::set_pressed(key, true, w, cx);
+                    if let Some(b) = FluentAnimator::anchor_bounds(track_key, cx) {
+                        let (local, len) = if horizontal {
+                            (f32::from(ev.position.x - b.origin.x), f32::from(b.size.width))
+                        } else {
+                            (f32::from(ev.position.y - b.origin.y), f32::from(b.size.height))
+                        };
+                        scroll_to_pos(local, len.max(1.0), &sh_down);
+                        w.refresh();
+                    }
+                })
+                .on_mouse_move(move |ev: &MouseMoveEvent, w, cx| {
+                    let pressed = FluentAnimator::global(cx)
+                        .controls
+                        .get(&key)
+                        .map(|c| c.pressed)
+                        .unwrap_or(false);
+                    if pressed && ev.pressed_button == Some(MouseButton::Left) {
+                        if let Some(b) = FluentAnimator::anchor_bounds(track_key, cx) {
+                            let (local, len) = if horizontal {
+                                (f32::from(ev.position.x - b.origin.x), f32::from(b.size.width))
+                            } else {
+                                (f32::from(ev.position.y - b.origin.y), f32::from(b.size.height))
+                            };
+                            scroll_to_pos(local, len.max(1.0), &sh_move);
+                            w.refresh();
+                        }
+                    }
+                })
+                .on_mouse_up(MouseButton::Left, move |_: &MouseUpEvent, w, cx| {
+                    FluentAnimator::set_pressed(key, false, w, cx);
+                })
+                .on_mouse_up_out(MouseButton::Left, move |_: &MouseUpEvent, w, cx| {
+                    FluentAnimator::set_pressed(key, false, w, cx);
+                })
+                .child(
+                    canvas(
+                        move |bounds, _, cx| {
+                            FluentAnimator::set_anchor_bounds(track_key, bounds, cx);
+                        },
+                        move |bounds, _, window, _| {
+                            if content_len <= viewport_len + 0.5 {
+                                return;
+                            }
+                            let max_off = max_scroll(&sh_paint);
+                            let cur = if horizontal {
+                                (-f32::from(sh_paint.offset().x)).clamp(0.0, max_off)
+                            } else {
+                                (-f32::from(sh_paint.offset().y)).clamp(0.0, max_off)
+                            };
+                            let ratio = (cur / max_off).clamp(0.0, 1.0);
+                            let mut transparent_border = thumb_color;
+                            transparent_border.a = 0.0;
+
+                            let thumb_bounds = if horizontal {
+                                let track_w = f32::from(bounds.size.width);
+                                if track_w <= 1.0 {
+                                    return;
+                                }
+                                let thumb_len = (track_w * (viewport_len / content_len))
+                                    .clamp(MIN_THUMB, track_w);
+                                let x0 =
+                                    f32::from(bounds.origin.x) + ratio * (track_w - thumb_len);
+                                let bottom_y = f32::from(bounds.origin.y + bounds.size.height)
+                                    - thumb_w
+                                    - 1.0;
+                                let center_y = f32::from(bounds.origin.y)
+                                    + (f32::from(bounds.size.height) - thumb_w) * 0.5;
+                                let y0 = lerpf(bottom_y, center_y, expanded);
+                                Bounds::from_corners(
+                                    point(px(x0), px(y0)),
+                                    point(px(x0 + thumb_len), px(y0 + thumb_w)),
+                                )
+                            } else {
+                                let track_h = f32::from(bounds.size.height);
+                                if track_h <= 1.0 {
+                                    return;
+                                }
+                                let thumb_len = (track_h * (viewport_len / content_len))
+                                    .clamp(MIN_THUMB, track_h);
+                                let y0 =
+                                    f32::from(bounds.origin.y) + ratio * (track_h - thumb_len);
+                                let right_x = f32::from(bounds.origin.x + bounds.size.width)
+                                    - thumb_w
+                                    - 1.0;
+                                let center_x = f32::from(bounds.origin.x)
+                                    + (f32::from(bounds.size.width) - thumb_w) * 0.5;
+                                let x0 = lerpf(right_x, center_x, expanded);
+                                Bounds::from_corners(
+                                    point(px(x0), px(y0)),
+                                    point(px(x0 + thumb_w), px(y0 + thumb_len)),
+                                )
+                            };
+
+                            window.paint_quad(quad(
+                                thumb_bounds,
+                                Corners::all(px(thumb_w * 0.5)),
+                                thumb_color,
+                                Edges::default(),
+                                transparent_border,
+                                BorderStyle::Solid,
+                            ));
+                        },
+                    )
+                    .size_full(),
+                );
+
+            let mut bar = div()
+                .id(self.id)
+                .rounded(px(6.0))
+                .bg(track_bg)
+                .flex()
+                .items_center()
+                .on_hover(move |h, w, cx| FluentAnimator::set_hovered(key, *h, w, cx));
+
+            if horizontal {
+                bar = bar.h(px(BAR_SIZE));
+                if self.overlay {
+                    bar = bar.absolute().left_0().right_0().bottom_0();
+                } else {
+                    bar = bar.w(px(self.length));
+                }
+            } else {
+                bar = bar.w(px(BAR_SIZE)).flex_col();
+                if self.overlay {
+                    bar = bar.absolute().top_0().bottom_0().right_0();
+                } else {
+                    bar = bar.h(px(self.length));
+                }
+            }
+
+            return bar.child(dec).child(track).child(inc);
+        }
+
+        // Controlled value mode (same 12px WinUI 3 Fluent visual + hover expansion + drag/click)
+        let smooth_val =
+            FluentAnimator::step_scalar(key, self.value, 0.167, Easing::OutQuad, window, cx);
+        let track_len = (self.length - 2.0 * BTN_SIZE).max(40.0);
+        let thumb_len = (track_len * self.viewport_ratio).clamp(MIN_THUMB, track_len);
         let travel = (track_len - thumb_len).max(0.0);
         let offset = smooth_val * travel;
-        let thick = lerpf(3.0, 6.0, st.hover);
         let step_dec = (self.value - 0.1).clamp(0.0, 1.0);
         let step_inc = (self.value + 0.1).clamp(0.0, 1.0);
         let cb_dec = self.on_change.clone();
-        let cb_inc = self.on_change;
-        let hover_bg = colors.subtle_fill_secondary;
-        let thumb_color = colors.ctrl_strong_fill_default;
+        let cb_inc = self.on_change.clone();
+        let cb_down = self.on_change.clone();
+        let cb_move = self.on_change;
+        let track_key = anim_key(&ElementId::Name(format!("{id_str}-ctrack").into()));
 
-        if self.horizontal {
-            let mut dec = div()
-                .id(ElementId::Name(format!("{id_str}-l").into()))
-                .size(px(18.0))
-                .rounded(px(3.0))
-                .flex()
-                .items_center()
-                .justify_center()
-                .cursor_pointer()
-                .hover(move |s| s.bg(hover_bg))
-                .child(font_icon("ChevronLeft").size(9.0).color(colors.text_secondary));
-            if let Some(cb) = cb_dec {
-                dec = dec.on_click(move |_, w, cx| cb(step_dec, w, cx));
-            }
-            let mut inc = div()
-                .id(ElementId::Name(format!("{id_str}-r").into()))
-                .size(px(18.0))
-                .rounded(px(3.0))
-                .flex()
-                .items_center()
-                .justify_center()
-                .cursor_pointer()
-                .hover(move |s| s.bg(hover_bg))
-                .child(font_icon("ChevronRight").size(9.0).color(colors.text_secondary));
-            if let Some(cb) = cb_inc {
-                inc = inc.on_click(move |_, w, cx| cb(step_inc, w, cx));
-            }
-            div()
-                .id(self.id)
-                .w(px(self.length))
-                .h(px(20.0))
-                .px(px(2.0))
-                .rounded_full()
-                .bg(colors.ctrl_alt_fill_secondary.opacity(0.4 + 0.6 * st.hover))
-                .flex()
-                .items_center()
-                .gap(px(2.0))
-                .on_hover(move |h, w, cx| FluentAnimator::set_hovered(key, *h, w, cx))
-                .child(dec)
-                .child(
-                    div()
-                        .relative()
-                        .flex_1()
-                        .h(px(6.0))
-                        .flex()
-                        .items_center()
-                        .child(
-                            div()
-                                .absolute()
-                                .left(px(offset))
-                                .w(px(thumb_len))
-                                .h(px(thick))
-                                .rounded_full()
-                                .bg(thumb_color),
-                        ),
+        let mut dec = div()
+            .id(ElementId::Name(format!("{id_str}-dec").into()))
+            .size(px(BTN_SIZE))
+            .rounded(px(3.0))
+            .flex()
+            .items_center()
+            .justify_center()
+            .flex_shrink_0()
+            .cursor_pointer()
+            .hover(move |s| s.bg(arrow_hover_bg))
+            .child(font_icon(dec_glyph).size(8.0).color(arrow_color));
+        if let Some(cb) = cb_dec {
+            dec = dec.on_click(move |_, w, cx| cb(step_dec, w, cx));
+        }
+
+        let mut inc = div()
+            .id(ElementId::Name(format!("{id_str}-inc").into()))
+            .size(px(BTN_SIZE))
+            .rounded(px(3.0))
+            .flex()
+            .items_center()
+            .justify_center()
+            .flex_shrink_0()
+            .cursor_pointer()
+            .hover(move |s| s.bg(arrow_hover_bg))
+            .child(font_icon(inc_glyph).size(8.0).color(arrow_color));
+        if let Some(cb) = cb_inc {
+            inc = inc.on_click(move |_, w, cx| cb(step_inc, w, cx));
+        }
+
+        let mut track = div()
+            .id(ElementId::Name(format!("{id_str}-ctrack").into()))
+            .relative()
+            .flex_1()
+            .size_full()
+            .cursor_pointer()
+            .child(
+                canvas(
+                    move |bounds, _, cx| {
+                        FluentAnimator::set_anchor_bounds(track_key, bounds, cx);
+                    },
+                    move |bounds, _, window, _| {
+                        let mut transparent_border = thumb_color;
+                        transparent_border.a = 0.0;
+                        let thumb_bounds = if horizontal {
+                            let x0 = f32::from(bounds.origin.x) + offset;
+                            let bottom_y =
+                                f32::from(bounds.origin.y + bounds.size.height) - thumb_w - 1.0;
+                            let center_y = f32::from(bounds.origin.y)
+                                + (f32::from(bounds.size.height) - thumb_w) * 0.5;
+                            let y0 = lerpf(bottom_y, center_y, expanded);
+                            Bounds::from_corners(
+                                point(px(x0), px(y0)),
+                                point(px(x0 + thumb_len), px(y0 + thumb_w)),
+                            )
+                        } else {
+                            let y0 = f32::from(bounds.origin.y) + offset;
+                            let right_x =
+                                f32::from(bounds.origin.x + bounds.size.width) - thumb_w - 1.0;
+                            let center_x = f32::from(bounds.origin.x)
+                                + (f32::from(bounds.size.width) - thumb_w) * 0.5;
+                            let x0 = lerpf(right_x, center_x, expanded);
+                            Bounds::from_corners(
+                                point(px(x0), px(y0)),
+                                point(px(x0 + thumb_w), px(y0 + thumb_len)),
+                            )
+                        };
+                        window.paint_quad(quad(
+                            thumb_bounds,
+                            Corners::all(px(thumb_w * 0.5)),
+                            thumb_color,
+                            Edges::default(),
+                            transparent_border,
+                            BorderStyle::Solid,
+                        ));
+                    },
                 )
-                .child(inc)
+                .size_full(),
+            );
+
+        if let Some(cb) = cb_down {
+            let ratio_for = move |ev_pos: gpui::Point<gpui::Pixels>, b: Bounds<gpui::Pixels>| {
+                let (local, len) = if horizontal {
+                    (f32::from(ev_pos.x - b.origin.x), f32::from(b.size.width))
+                } else {
+                    (f32::from(ev_pos.y - b.origin.y), f32::from(b.size.height))
+                };
+                let tr = (len - thumb_len).max(1.0);
+                ((local - thumb_len * 0.5) / tr).clamp(0.0, 1.0)
+            };
+            track = track
+                .on_mouse_down(MouseButton::Left, move |ev: &MouseDownEvent, w, cx| {
+                    FluentAnimator::set_pressed(key, true, w, cx);
+                    if let Some(b) = FluentAnimator::anchor_bounds(track_key, cx) {
+                        cb(ratio_for(ev.position, b), w, cx);
+                    }
+                })
+                .on_mouse_up(MouseButton::Left, move |_: &MouseUpEvent, w, cx| {
+                    FluentAnimator::set_pressed(key, false, w, cx);
+                })
+                .on_mouse_up_out(MouseButton::Left, move |_: &MouseUpEvent, w, cx| {
+                    FluentAnimator::set_pressed(key, false, w, cx);
+                });
+            if let Some(cb_m) = cb_move {
+                track = track.on_mouse_move(move |ev: &MouseMoveEvent, w, cx| {
+                    let pressed = FluentAnimator::global(cx)
+                        .controls
+                        .get(&key)
+                        .map(|c| c.pressed)
+                        .unwrap_or(false);
+                    if pressed && ev.pressed_button == Some(MouseButton::Left) {
+                        if let Some(b) = FluentAnimator::anchor_bounds(track_key, cx) {
+                            cb_m(ratio_for(ev.position, b), w, cx);
+                        }
+                    }
+                });
+            }
+        }
+
+        let bar = if horizontal {
+            div().id(self.id).w(px(self.length)).h(px(BAR_SIZE)).flex().items_center()
         } else {
-            let mut dec = div()
-                .id(ElementId::Name(format!("{id_str}-u").into()))
-                .size(px(18.0))
-                .rounded(px(3.0))
-                .flex()
-                .items_center()
-                .justify_center()
-                .cursor_pointer()
-                .hover(move |s| s.bg(hover_bg))
-                .child(font_icon("ChevronUp").size(9.0).color(colors.text_secondary));
-            if let Some(cb) = cb_dec {
-                dec = dec.on_click(move |_, w, cx| cb(step_dec, w, cx));
-            }
-            let mut inc = div()
-                .id(ElementId::Name(format!("{id_str}-d").into()))
-                .size(px(18.0))
-                .rounded(px(3.0))
-                .flex()
-                .items_center()
-                .justify_center()
-                .cursor_pointer()
-                .hover(move |s| s.bg(hover_bg))
-                .child(font_icon("ChevronDown").size(9.0).color(colors.text_secondary));
-            if let Some(cb) = cb_inc {
-                inc = inc.on_click(move |_, w, cx| cb(step_inc, w, cx));
-            }
             div()
                 .id(self.id)
-                .w(px(20.0))
+                .w(px(BAR_SIZE))
                 .h(px(self.length))
-                .py(px(2.0))
-                .rounded_full()
-                .bg(colors.ctrl_alt_fill_secondary.opacity(0.4 + 0.6 * st.hover))
                 .flex()
                 .flex_col()
                 .items_center()
-                .gap(px(2.0))
-                .on_hover(move |h, w, cx| FluentAnimator::set_hovered(key, *h, w, cx))
-                .child(dec)
-                .child(
-                    div()
-                        .relative()
-                        .flex_1()
-                        .w(px(6.0))
-                        .flex()
-                        .justify_center()
-                        .child(
-                            div()
-                                .absolute()
-                                .top(px(offset))
-                                .w(px(thick))
-                                .h(px(thumb_len))
-                                .rounded_full()
-                                .bg(thumb_color),
-                        ),
-                )
-                .child(inc)
-        }
+        };
+
+        bar.rounded(px(6.0))
+            .bg(track_bg)
+            .on_hover(move |h, w, cx| FluentAnimator::set_hovered(key, *h, w, cx))
+            .child(dec)
+            .child(track)
+            .child(inc)
     }
 }
 
