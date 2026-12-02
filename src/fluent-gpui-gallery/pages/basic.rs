@@ -1,18 +1,19 @@
 use fluent_gpui_components::{
-    ButtonStyle, CheckState, MenuFlyoutEntry, button, checkbox, color_picker, combo_box,
-    dropdown_button, hyperlink_button, icon_button, menu_flyout, radio_button, radio_buttons,
-    rating_control, repeat_button, rgb_bytes, slider, split_button, toggle_button,
-    toggle_split_button, toggle_switch,
+    ButtonStyle, CheckState, FluentAnimator, MenuFlyoutEntry, PopupPlacement,
+    anchor_bounds_tracker, anim_key, button, checkbox, color_picker, combo_box,
+    compute_popup_position, dropdown_button, hyperlink_button, icon_button, menu_flyout,
+    radio_button, radio_buttons, rating_control, repeat_button, rgb_bytes, slider, split_button,
+    toggle_button, toggle_split_button, toggle_switch,
 };
 use gpui::{
-    AnyElement, Context, InteractiveElement, IntoElement, ParentElement, Styled, Window, anchored,
-    deferred, div, px,
+    AnyElement, Context, ElementId, InteractiveElement, IntoElement, ParentElement, Styled, Window,
+    anchored, deferred, div, point, px,
 };
 
 use crate::pages::home_settings::{example_section, page_header};
 use crate::state::GalleryApp;
 
-pub fn render_button(app: &GalleryApp, _w: &mut Window, cx: &mut Context<GalleryApp>) -> AnyElement {
+pub fn render_button(app: &GalleryApp, w: &mut Window, cx: &mut Context<GalleryApp>) -> AnyElement {
     let v1 = cx.entity().clone();
     let v2 = cx.entity().clone();
     let v3 = cx.entity().clone();
@@ -21,48 +22,61 @@ pub fn render_button(app: &GalleryApp, _w: &mut Window, cx: &mut Context<Gallery
     let v6 = cx.entity().clone();
     let v7 = cx.entity().clone();
 
+    let dd_key = anim_key(&ElementId::Name("dd-btn-anchor".into()));
     let mut dd_col = div().relative().flex().flex_col().gap(px(4.0)).child(
-        dropdown_button("dd-btn", format!("Email: {}", app.dropdown_choice))
-            .icon("Mail")
-            .on_click(move |_, cx| {
-                v6.update(cx, |a, cx| {
-                    a.dropdown_open = !a.dropdown_open;
-                    cx.notify();
-                });
-            }),
+        div()
+            .relative()
+            .child(
+                dropdown_button("dd-btn", format!("Email: {}", app.dropdown_choice))
+                    .icon("Mail")
+                    .on_click(move |_, cx| {
+                        v6.update(cx, |a, cx| {
+                            a.dropdown_open = !a.dropdown_open;
+                            cx.notify();
+                        });
+                    }),
+            )
+            .child(anchor_bounds_tracker(dd_key)),
     );
     if app.dropdown_open {
-        let choices = ["Send", "Reply", "Reply all", "Forward"];
-        let entries = choices
-            .iter()
-            .map(|c| MenuFlyoutEntry::item(*c))
-            .collect();
-        let v_dismiss = cx.entity().clone();
-        dd_col = dd_col.child(
-            deferred(
-                anchored().snap_to_window_with_margin(px(8.0)).child(
-                    div()
-                        .mt(px(4.0))
-                        .on_mouse_down_out(move |_, _, cx| {
-                            v_dismiss.update(cx, |a, cx| {
-                                a.dropdown_open = false;
-                                cx.notify();
-                            });
-                        })
-                        .child(menu_flyout("dd-flyout", entries).on_select(
-                            move |idx, _, cx| {
-                                let picked = choices[idx].to_string();
-                                v7.update(cx, |a, cx| {
-                                    a.dropdown_choice = picked;
+        if let Some(anchor) = FluentAnimator::anchor_bounds(dd_key, cx) {
+            let choices = ["Send", "Reply", "Reply all", "Forward"];
+            let entries = choices.iter().map(|c| MenuFlyoutEntry::item(*c)).collect();
+            let pos = compute_popup_position(
+                anchor,
+                200.0,
+                10.0 + choices.len() as f32 * 34.0,
+                PopupPlacement::BottomEdgeLeft,
+                w.viewport_size(),
+            );
+            let v_dismiss = cx.entity().clone();
+            dd_col = dd_col.child(
+                deferred(
+                    anchored().position(point(px(pos.x), px(pos.y))).child(
+                        div()
+                            .on_mouse_down_out(move |_, _, cx| {
+                                v_dismiss.update(cx, |a, cx| {
                                     a.dropdown_open = false;
                                     cx.notify();
                                 });
-                            },
-                        )),
-                ),
-            )
-            .with_priority(10),
-        );
+                            })
+                            .child(menu_flyout("dd-flyout", entries).on_select(
+                                move |idx, _, cx| {
+                                    let picked = choices[idx].to_string();
+                                    v7.update(cx, |a, cx| {
+                                        a.dropdown_choice = picked;
+                                        a.dropdown_open = false;
+                                        cx.notify();
+                                    });
+                                },
+                            )),
+                    ),
+                )
+                .with_priority(10),
+            );
+        } else {
+            FluentAnimator::schedule_frame(w, cx);
+        }
     }
 
     div()
@@ -146,7 +160,7 @@ pub fn render_button(app: &GalleryApp, _w: &mut Window, cx: &mut Context<Gallery
         .into_any_element()
 }
 
-pub fn render_split(app: &GalleryApp, _w: &mut Window, cx: &mut Context<GalleryApp>) -> AnyElement {
+pub fn render_split(app: &GalleryApp, w: &mut Window, cx: &mut Context<GalleryApp>) -> AnyElement {
     let swatches = [
         ("Fluent Blue", rgb_bytes(0, 95, 184)),
         ("Emerald", rgb_bytes(0x10, 0x7C, 0x10)),
@@ -158,50 +172,69 @@ pub fn render_split(app: &GalleryApp, _w: &mut Window, cx: &mut Context<GalleryA
     let v2 = cx.entity().clone();
     let v3 = cx.entity().clone();
 
-    let mut col = div().flex().flex_col().gap(px(6.0)).child(
-        split_button("split-btn", name)
-            .swatch(swatch)
-            .on_primary(move |_, cx| {
-                v1.update(cx, |a, cx| {
-                    a.split_clicks += 1;
-                    cx.notify();
-                });
-            })
-            .on_secondary(move |_, cx| {
-                v2.update(cx, |a, cx| {
-                    a.split_flyout_open = !a.split_flyout_open;
-                    cx.notify();
-                });
-            }),
+    let sp_key = anim_key(&ElementId::Name("split-btn-anchor".into()));
+    let mut col = div().relative().flex().flex_col().gap(px(6.0)).child(
+        div()
+            .relative()
+            .child(
+                split_button("split-btn", name)
+                    .swatch(swatch)
+                    .on_primary(move |_, cx| {
+                        v1.update(cx, |a, cx| {
+                            a.split_clicks += 1;
+                            cx.notify();
+                        });
+                    })
+                    .on_secondary(move |_, cx| {
+                        v2.update(cx, |a, cx| {
+                            a.split_flyout_open = !a.split_flyout_open;
+                            cx.notify();
+                        });
+                    }),
+            )
+            .child(anchor_bounds_tracker(sp_key)),
     );
 
     if app.split_flyout_open {
-        let entries = swatches.iter().map(|(n, _)| MenuFlyoutEntry::item(*n)).collect();
-        let v_dismiss = cx.entity().clone();
-        col = col.child(
-            deferred(
-                anchored().snap_to_window_with_margin(px(8.0)).child(
-                    div()
-                        .mt(px(4.0))
-                        .on_mouse_down_out(move |_, _, cx| {
-                            v_dismiss.update(cx, |a, cx| {
-                                a.split_flyout_open = false;
-                                cx.notify();
-                            });
-                        })
-                        .child(menu_flyout("split-fly", entries).on_select(
-                            move |idx, _, cx| {
-                                v3.update(cx, |a, cx| {
-                                    a.split_swatch_idx = idx;
+        if let Some(anchor) = FluentAnimator::anchor_bounds(sp_key, cx) {
+            let entries = swatches
+                .iter()
+                .map(|(n, _)| MenuFlyoutEntry::item(*n))
+                .collect();
+            let pos = compute_popup_position(
+                anchor,
+                200.0,
+                10.0 + swatches.len() as f32 * 34.0,
+                PopupPlacement::BottomEdgeLeft,
+                w.viewport_size(),
+            );
+            let v_dismiss = cx.entity().clone();
+            col = col.child(
+                deferred(
+                    anchored().position(point(px(pos.x), px(pos.y))).child(
+                        div()
+                            .on_mouse_down_out(move |_, _, cx| {
+                                v_dismiss.update(cx, |a, cx| {
                                     a.split_flyout_open = false;
                                     cx.notify();
                                 });
-                            },
-                        )),
-                ),
-            )
-            .with_priority(10),
-        );
+                            })
+                            .child(menu_flyout("split-fly", entries).on_select(
+                                move |idx, _, cx| {
+                                    v3.update(cx, |a, cx| {
+                                        a.split_swatch_idx = idx;
+                                        a.split_flyout_open = false;
+                                        cx.notify();
+                                    });
+                                },
+                            )),
+                    ),
+                )
+                .with_priority(10),
+            );
+        } else {
+            FluentAnimator::schedule_frame(w, cx);
+        }
     }
 
     div()
@@ -223,7 +256,7 @@ pub fn render_split(app: &GalleryApp, _w: &mut Window, cx: &mut Context<GalleryA
 
 pub fn render_toggle_split(
     app: &GalleryApp,
-    _w: &mut Window,
+    w: &mut Window,
     cx: &mut Context<GalleryApp>,
 ) -> AnyElement {
     let modes = ["Bullets", "Numbered", "Check list"];
@@ -232,52 +265,68 @@ pub fn render_toggle_split(
     let v2 = cx.entity().clone();
     let v3 = cx.entity().clone();
 
-    let mut col = div().flex().flex_col().gap(px(6.0)).child(
-        toggle_split_button("tsplit-btn", cur)
-            .icon("List")
-            .checked(app.toggle_split_on)
-            .on_primary(move |_, cx| {
-                v1.update(cx, |a, cx| {
-                    a.toggle_split_on = !a.toggle_split_on;
-                    cx.notify();
-                });
-            })
-            .on_secondary(move |_, cx| {
-                v2.update(cx, |a, cx| {
-                    a.toggle_split_open = !a.toggle_split_open;
-                    cx.notify();
-                });
-            }),
+    let tsp_key = anim_key(&ElementId::Name("tsplit-btn-anchor".into()));
+    let mut col = div().relative().flex().flex_col().gap(px(6.0)).child(
+        div()
+            .relative()
+            .child(
+                toggle_split_button("tsplit-btn", cur)
+                    .icon("List")
+                    .checked(app.toggle_split_on)
+                    .on_primary(move |_, cx| {
+                        v1.update(cx, |a, cx| {
+                            a.toggle_split_on = !a.toggle_split_on;
+                            cx.notify();
+                        });
+                    })
+                    .on_secondary(move |_, cx| {
+                        v2.update(cx, |a, cx| {
+                            a.toggle_split_open = !a.toggle_split_open;
+                            cx.notify();
+                        });
+                    }),
+            )
+            .child(anchor_bounds_tracker(tsp_key)),
     );
 
     if app.toggle_split_open {
-        let entries = modes.iter().map(|m| MenuFlyoutEntry::item(*m)).collect();
-        let v_dismiss = cx.entity().clone();
-        col = col.child(
-            deferred(
-                anchored().snap_to_window_with_margin(px(8.0)).child(
-                    div()
-                        .mt(px(4.0))
-                        .on_mouse_down_out(move |_, _, cx| {
-                            v_dismiss.update(cx, |a, cx| {
-                                a.toggle_split_open = false;
-                                cx.notify();
-                            });
-                        })
-                        .child(menu_flyout("tsplit-fly", entries).on_select(
-                            move |idx, _, cx| {
-                                v3.update(cx, |a, cx| {
-                                    a.toggle_split_mode = idx;
-                                    a.toggle_split_on = true;
+        if let Some(anchor) = FluentAnimator::anchor_bounds(tsp_key, cx) {
+            let entries = modes.iter().map(|m| MenuFlyoutEntry::item(*m)).collect();
+            let pos = compute_popup_position(
+                anchor,
+                200.0,
+                10.0 + modes.len() as f32 * 34.0,
+                PopupPlacement::BottomEdgeLeft,
+                w.viewport_size(),
+            );
+            let v_dismiss = cx.entity().clone();
+            col = col.child(
+                deferred(
+                    anchored().position(point(px(pos.x), px(pos.y))).child(
+                        div()
+                            .on_mouse_down_out(move |_, _, cx| {
+                                v_dismiss.update(cx, |a, cx| {
                                     a.toggle_split_open = false;
                                     cx.notify();
                                 });
-                            },
-                        )),
-                ),
-            )
-            .with_priority(10),
-        );
+                            })
+                            .child(menu_flyout("tsplit-fly", entries).on_select(
+                                move |idx, _, cx| {
+                                    v3.update(cx, |a, cx| {
+                                        a.toggle_split_mode = idx;
+                                        a.toggle_split_on = true;
+                                        a.toggle_split_open = false;
+                                        cx.notify();
+                                    });
+                                },
+                            )),
+                    ),
+                )
+                .with_priority(10),
+            );
+        } else {
+            FluentAnimator::schedule_frame(w, cx);
+        }
     }
 
     div()
@@ -338,7 +387,11 @@ pub fn render_checkbox(
                             });
                         }),
                 )
-                .child(checkbox("cb-dis", "Disabled checked").checked(true).enabled(false)),
+                .child(
+                    checkbox("cb-dis", "Disabled checked")
+                        .checked(true)
+                        .enabled(false),
+                ),
             Some(format!("Checked: {}", app.checkbox_basic)),
         ))
         .child(example_section(
@@ -619,7 +672,11 @@ pub fn render_radio_buttons(
         .into_any_element()
 }
 
-pub fn render_rating(app: &GalleryApp, _w: &mut Window, cx: &mut Context<GalleryApp>) -> AnyElement {
+pub fn render_rating(
+    app: &GalleryApp,
+    _w: &mut Window,
+    cx: &mut Context<GalleryApp>,
+) -> AnyElement {
     let v = cx.entity().clone();
     div()
         .w_full()
@@ -654,7 +711,11 @@ pub fn render_rating(app: &GalleryApp, _w: &mut Window, cx: &mut Context<Gallery
         .into_any_element()
 }
 
-pub fn render_slider(app: &GalleryApp, _w: &mut Window, cx: &mut Context<GalleryApp>) -> AnyElement {
+pub fn render_slider(
+    app: &GalleryApp,
+    _w: &mut Window,
+    cx: &mut Context<GalleryApp>,
+) -> AnyElement {
     let v1 = cx.entity().clone();
     let v2 = cx.entity().clone();
     div()
@@ -667,7 +728,7 @@ pub fn render_slider(app: &GalleryApp, _w: &mut Window, cx: &mut Context<Gallery
             "WinUI 3 range slider with accent active track and dual-ring thumb.",
         ))
         .child(example_section(
-            "Standard 0..100 Slider (click anywhere along the track).",
+            "Standard 0..100 Slider (drag the thumb, or click anywhere along the track).",
             slider("sl-vol")
                 .header("Volume")
                 .range(0.0, 100.0)
@@ -701,7 +762,11 @@ pub fn render_slider(app: &GalleryApp, _w: &mut Window, cx: &mut Context<Gallery
         .into_any_element()
 }
 
-pub fn render_toggle(app: &GalleryApp, _w: &mut Window, cx: &mut Context<GalleryApp>) -> AnyElement {
+pub fn render_toggle(
+    app: &GalleryApp,
+    _w: &mut Window,
+    cx: &mut Context<GalleryApp>,
+) -> AnyElement {
     let v1 = cx.entity().clone();
     let v2 = cx.entity().clone();
     div()
@@ -751,7 +816,11 @@ pub fn render_toggle(app: &GalleryApp, _w: &mut Window, cx: &mut Context<Gallery
             Some(format!(
                 "Wi-Fi: {} | Bluetooth: {}",
                 if app.switch_wifi { "On" } else { "Off" },
-                if app.switch_bt { "Connected" } else { "Disconnected" }
+                if app.switch_bt {
+                    "Connected"
+                } else {
+                    "Disconnected"
+                }
             )),
         ))
         .into_any_element()

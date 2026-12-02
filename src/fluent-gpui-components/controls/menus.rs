@@ -3,12 +3,13 @@ use std::rc::Rc;
 use gpui::{
     AnyElement, App, ElementId, FontWeight, InteractiveElement, IntoElement, ParentElement,
     RenderOnce, SharedString, StatefulInteractiveElement, Styled, Window, anchored, deferred, div,
-    px,
+    point, px,
 };
 
 use crate::controls::basic_input::{Button, ButtonStyle};
 use crate::controls::primitives::{
-    POPUP_FLYOUT_OFFSET_DIP, PopupAnimStyle, eval_popup_menu_frame, step_popup_open_progress,
+    POPUP_FLYOUT_OFFSET_DIP, PopupAnimStyle, PopupPlacement, anchor_bounds_tracker,
+    compute_popup_position, eval_popup_menu_frame, step_popup_open_progress,
 };
 use crate::icon::font_icon;
 use crate::motion::{Easing, FluentAnimator, anim_key};
@@ -157,7 +158,11 @@ impl RenderOnce for MenuFlyout {
                     checked,
                     disabled,
                 } => {
-                    let fg = if disabled { text_disabled } else { text_primary };
+                    let fg = if disabled {
+                        text_disabled
+                    } else {
+                        text_primary
+                    };
                     let cb = on_select.clone();
                     let mut row = div()
                         .id(ElementId::Name(format!("{id_str}-mi-{i}").into()))
@@ -179,9 +184,14 @@ impl RenderOnce for MenuFlyout {
                     let mut left = div().flex().items_center().gap(px(10.0));
                     if let Some(is_checked) = checked {
                         left = left.child(
-                            div().w(px(16.0)).flex().items_center().justify_center().children(
-                                is_checked.then(|| font_icon("CheckMark").size(12.0).color(fg)),
-                            ),
+                            div()
+                                .w(px(16.0))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .children(
+                                    is_checked.then(|| font_icon("CheckMark").size(12.0).color(fg)),
+                                ),
                         );
                     } else if let Some(icon) = icon {
                         left = left.child(
@@ -272,18 +282,15 @@ impl MenuBar {
         self
     }
 
-    pub fn on_select(
-        mut self,
-        f: impl Fn(usize, usize, &mut Window, &mut App) + 'static,
-    ) -> Self {
+    pub fn on_select(mut self, f: impl Fn(usize, usize, &mut Window, &mut App) + 'static) -> Self {
         self.on_select = Some(Rc::new(f));
         self
     }
 }
 
 impl RenderOnce for MenuBar {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let colors = &cx.fluent_theme().colors;
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let colors = cx.fluent_theme().colors.clone();
         let id_str = self.id.to_string();
         let hover_bg = colors.subtle_fill_secondary;
         let text_primary = colors.text_primary;
@@ -292,14 +299,17 @@ impl RenderOnce for MenuBar {
         let on_select = self.on_select;
 
         let mut bar = div().flex().items_center().gap(px(4.0));
-        let mut open_flyout: Option<MenuFlyout> = None;
+        let mut open_flyout: Option<(u64, f32, MenuFlyout)> = None;
 
         for (gi, group) in self.groups.into_iter().enumerate() {
             let is_open = open_group == Some(gi);
             let next = if is_open { None } else { Some(gi) };
             let cb_tog = on_toggle.clone();
+            let btn_id = ElementId::Name(format!("{id_str}-mb-{gi}").into());
+            let btn_key = anim_key(&btn_id);
             let mut btn = div()
-                .id(ElementId::Name(format!("{id_str}-mb-{gi}").into()))
+                .id(btn_id)
+                .relative()
                 .h(px(32.0))
                 .px(px(10.0))
                 .rounded(px(4.0))
@@ -314,6 +324,7 @@ impl RenderOnce for MenuBar {
                 .hover(move |s| s.bg(hover_bg))
                 .text_size(px(14.0))
                 .text_color(text_primary)
+                .child(anchor_bounds_tracker(btn_key))
                 .child(group.title);
             if let Some(cb) = cb_tog {
                 btn = btn.on_click(move |_, w, cx| cb(next, w, cx));
@@ -321,6 +332,15 @@ impl RenderOnce for MenuBar {
             bar = bar.child(btn);
 
             if is_open {
+                let est_h: f32 = 10.0
+                    + group
+                        .items
+                        .iter()
+                        .map(|e| match e {
+                            MenuFlyoutEntry::Separator => 7.0,
+                            MenuFlyoutEntry::Item { .. } => 34.0,
+                        })
+                        .sum::<f32>();
                 let cb_sel = on_select.clone();
                 let mut mf = MenuFlyout::new(
                     ElementId::Name(format!("{id_str}-mf-{gi}").into()),
@@ -329,25 +349,42 @@ impl RenderOnce for MenuBar {
                 if let Some(cb) = cb_sel {
                     mf = mf.on_select(move |ii, w, cx| cb(gi, ii, w, cx));
                 }
-                open_flyout = Some(mf);
+                open_flyout = Some((btn_key, est_h.max(36.0), mf));
             }
         }
 
-        let mut root = div().id(self.id).relative().flex().flex_col().gap(px(4.0)).child(bar);
-        if let Some(flyout) = open_flyout {
-            let dismiss_cb = on_toggle;
-            let mut popup_wrap = div().mt(px(2.0)).child(flyout);
-            if let Some(cb) = dismiss_cb {
-                popup_wrap = popup_wrap.on_mouse_down_out(move |_, w, cx| cb(None, w, cx));
+        let mut root = div()
+            .id(self.id)
+            .relative()
+            .flex()
+            .flex_col()
+            .gap(px(4.0))
+            .child(bar);
+        if let Some((btn_key, est_h, flyout)) = open_flyout {
+            if let Some(anchor) = FluentAnimator::anchor_bounds(btn_key, cx) {
+                let pos = compute_popup_position(
+                    anchor,
+                    200.0,
+                    est_h,
+                    PopupPlacement::BottomEdgeLeft,
+                    window.viewport_size(),
+                );
+                let dismiss_cb = on_toggle;
+                let mut popup_wrap = div().child(flyout);
+                if let Some(cb) = dismiss_cb {
+                    popup_wrap = popup_wrap.on_mouse_down_out(move |_, w, cx| cb(None, w, cx));
+                }
+                root = root.child(
+                    deferred(
+                        anchored()
+                            .position(point(px(pos.x), px(pos.y)))
+                            .child(popup_wrap),
+                    )
+                    .with_priority(10),
+                );
+            } else {
+                FluentAnimator::schedule_frame(window, cx);
             }
-            root = root.child(
-                deferred(
-                    anchored()
-                        .snap_to_window_with_margin(px(8.0))
-                        .child(popup_wrap),
-                )
-                .with_priority(10),
-            );
         }
         root
     }
@@ -478,7 +515,12 @@ impl RenderOnce for CommandBar {
                         .hover(move |s| s.bg(hover_bg))
                         .child(font_icon(icon).size(14.0).color(text_primary));
                     if self.show_labels {
-                        btn = btn.child(div().text_size(px(13.0)).text_color(text_primary).child(label));
+                        btn = btn.child(
+                            div()
+                                .text_size(px(13.0))
+                                .text_color(text_primary)
+                                .child(label),
+                        );
                     }
                     if let Some(cb) = cb {
                         btn = btn.on_click(move |_, w, cx| cb(i, w, cx));
@@ -539,14 +581,21 @@ impl RenderOnce for CommandBar {
             bar = bar.child(more);
         }
 
-        let mut root = div().id(self.id).w_full().flex().flex_col().gap(px(4.0)).child(bar);
+        let mut root = div()
+            .id(self.id)
+            .w_full()
+            .flex()
+            .flex_col()
+            .gap(px(4.0))
+            .child(bar);
         if self.overflow_open && !self.secondary.is_empty() {
             let entries: Vec<MenuFlyoutEntry> = self
                 .secondary
                 .into_iter()
                 .map(MenuFlyoutEntry::item)
                 .collect();
-            let mut flyout = MenuFlyout::new(ElementId::Name(format!("{id_str}-ovf").into()), entries);
+            let mut flyout =
+                MenuFlyout::new(ElementId::Name(format!("{id_str}-ovf").into()), entries);
             if let Some(cb) = self.on_secondary {
                 flyout = flyout.on_select(move |i, w, cx| cb(i, w, cx));
             }
@@ -666,7 +715,10 @@ impl RenderOnce for ContentDialog {
             }
             footer = footer.child(btn);
         }
-        let mut close_btn = Button::new(ElementId::Name(format!("{id_str}-cls").into()), self.close_text);
+        let mut close_btn = Button::new(
+            ElementId::Name(format!("{id_str}-cls").into()),
+            self.close_text,
+        );
         if let Some(cb) = self.on_close {
             close_btn = close_btn.on_click(move |w, cx| cb(w, cx));
         }

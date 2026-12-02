@@ -1,7 +1,7 @@
 use gpui::{
     AnyElement, App, BorderStyle, Bounds, ContentMask, Corners, Div, Edges, Hsla, IntoElement,
-    ParentElement, Pixels, Refineable, RenderOnce, StyleRefinement, Styled, Window, canvas, div,
-    point, px, quad,
+    ParentElement, Pixels, Refineable, RenderOnce, Size, StyleRefinement, Styled, Window, canvas,
+    div, point, px, quad,
 };
 use smallvec::SmallVec;
 
@@ -74,7 +74,11 @@ pub fn step_popup_open_progress(
             _ => cubic_bezier(raw, 0.0, 0.0, 0.0, 1.0),
         };
         Some((eased, false))
-    } else if style == PopupAnimStyle::Picker && prev == 1 && animate && age < POPUP_PICKER_CLOSE_SECS {
+    } else if style == PopupAnimStyle::Picker
+        && prev == 1
+        && animate
+        && age < POPUP_PICKER_CLOSE_SECS
+    {
         FluentAnimator::schedule_frame(window, cx);
         let raw = (age / POPUP_PICKER_CLOSE_SECS).clamp(0.0, 1.0) as f32;
         let eased = cubic_bezier(raw, 0.0, 0.0, 0.0, 1.0);
@@ -129,13 +133,320 @@ pub fn eval_popup_split_frame(
 
 /// Exact port of `flux_popup_menutransition` (`vendor/fluxent/src/popup/flux_popup.c:871-893`).
 pub fn eval_popup_menu_frame(full_h: f32, eased: f32) -> PopupMenuFrame {
+    eval_popup_menu_frame_directed(full_h, eased, false)
+}
+
+/// Directed menu reveal transition (`flux_popup_menutransition`):
+/// - `upward = false` (placed below anchor): unfolds downward from top edge.
+/// - `upward = true` (flipped above anchor): unfolds upward from bottom edge.
+pub fn eval_popup_menu_frame_directed(full_h: f32, eased: f32, upward: bool) -> PopupMenuFrame {
     let e = eased.clamp(0.0, 1.0);
     let remaining = full_h * POPUP_MENU_CLOSED_SCALE * (1.0 - e);
     PopupMenuFrame {
         visible_h: (full_h - remaining).max(0.0),
-        content_offset_y: -remaining,
+        content_offset_y: if upward { remaining } else { -remaining },
         opacity: (0.2 + 0.8 * (e * 2.2).clamp(0.0, 1.0)).clamp(0.0, 1.0),
     }
+}
+
+/// WinUI 3 popup placement modes ported 1-to-1 from `FluxPlacement` (`flux_popup.c:404-488`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PopupPlacement {
+    Bottom,
+    Top,
+    Left,
+    Right,
+    BottomEdgeLeft,
+    BottomEdgeRight,
+    TopEdgeLeft,
+    TopEdgeRight,
+    RightEdgeTop,
+    LeftEdgeTop,
+}
+
+impl PopupPlacement {
+    /// Primary side used for viewport overflow flip checks (`popup_side`).
+    pub fn side(self) -> PopupPlacement {
+        match self {
+            PopupPlacement::Bottom
+            | PopupPlacement::BottomEdgeLeft
+            | PopupPlacement::BottomEdgeRight => PopupPlacement::Bottom,
+            PopupPlacement::Top | PopupPlacement::TopEdgeLeft | PopupPlacement::TopEdgeRight => {
+                PopupPlacement::Top
+            }
+            PopupPlacement::Right | PopupPlacement::RightEdgeTop => PopupPlacement::Right,
+            PopupPlacement::Left | PopupPlacement::LeftEdgeTop => PopupPlacement::Left,
+        }
+    }
+
+    /// Flip placement to the opposite side when overflowing the viewport (`popup_flip_placement`).
+    pub fn flip(self) -> PopupPlacement {
+        match self {
+            PopupPlacement::Bottom => PopupPlacement::Top,
+            PopupPlacement::Top => PopupPlacement::Bottom,
+            PopupPlacement::Right => PopupPlacement::Left,
+            PopupPlacement::Left => PopupPlacement::Right,
+            PopupPlacement::BottomEdgeLeft => PopupPlacement::TopEdgeLeft,
+            PopupPlacement::TopEdgeLeft => PopupPlacement::BottomEdgeLeft,
+            PopupPlacement::BottomEdgeRight => PopupPlacement::TopEdgeRight,
+            PopupPlacement::TopEdgeRight => PopupPlacement::BottomEdgeRight,
+            PopupPlacement::RightEdgeTop => PopupPlacement::LeftEdgeTop,
+            PopupPlacement::LeftEdgeTop => PopupPlacement::RightEdgeTop,
+        }
+    }
+
+    pub fn is_top(self) -> bool {
+        self.side() == PopupPlacement::Top
+    }
+}
+
+/// Resolved window-space popup position & final (possibly flipped) placement (`flux_popup.c:628-660`).
+#[derive(Clone, Copy, Debug)]
+pub struct PopupPositionResult {
+    pub x: f32,
+    pub y: f32,
+    pub final_placement: PopupPlacement,
+}
+
+/// Exact port of `popup_compute_position` + `popup_needs_flip` + `popup_flip_placement` +
+/// `popup_clamp_window_rect` (`vendor/fluxent/src/popup/flux_popup.c:404-488`).
+pub fn compute_popup_position(
+    anchor: Bounds<Pixels>,
+    popup_w: f32,
+    popup_h: f32,
+    placement: PopupPlacement,
+    viewport: Size<Pixels>,
+) -> PopupPositionResult {
+    const GAP: f32 = 4.0;
+    const MARGIN: f32 = 8.0;
+
+    let ax = f32::from(anchor.origin.x);
+    let ay = f32::from(anchor.origin.y);
+    let aw = f32::from(anchor.size.width);
+    let ah = f32::from(anchor.size.height);
+    let win_w = f32::from(viewport.width).max(popup_w + 2.0 * MARGIN);
+    let win_h = f32::from(viewport.height).max(popup_h + 2.0 * MARGIN);
+    let work_left = MARGIN;
+    let work_top = MARGIN;
+    let work_right = win_w - MARGIN;
+    let work_bottom = win_h - MARGIN;
+
+    let raw_pos = |pl: PopupPlacement| -> (f32, f32) {
+        let anchored = aw > 0.0 && ah > 0.0;
+        let g = if anchored { GAP } else { 0.0 };
+        match pl {
+            PopupPlacement::Bottom => (
+                if anchored {
+                    ax + (aw - popup_w) * 0.5
+                } else {
+                    ax
+                },
+                ay + ah + g,
+            ),
+            PopupPlacement::Top => (
+                if anchored {
+                    ax + (aw - popup_w) * 0.5
+                } else {
+                    ax
+                },
+                ay - popup_h - g,
+            ),
+            PopupPlacement::Right => (ax + aw + g, ay + (ah - popup_h) * 0.5),
+            PopupPlacement::Left => (ax - popup_w - g, ay + (ah - popup_h) * 0.5),
+            PopupPlacement::BottomEdgeLeft => (ax, ay + ah + GAP),
+            PopupPlacement::BottomEdgeRight => (ax + aw - popup_w, ay + ah + GAP),
+            PopupPlacement::TopEdgeLeft => (ax, ay - popup_h - GAP),
+            PopupPlacement::TopEdgeRight => (ax + aw - popup_w, ay - popup_h - GAP),
+            PopupPlacement::RightEdgeTop => (ax + aw + GAP, ay),
+            PopupPlacement::LeftEdgeTop => (ax - popup_w - GAP, ay),
+        }
+    };
+
+    let needs_flip = |pl: PopupPlacement, x: f32, y: f32| -> bool {
+        match pl.side() {
+            PopupPlacement::Bottom => y + popup_h > work_bottom,
+            PopupPlacement::Top => y < work_top,
+            PopupPlacement::Right => x + popup_w > work_right,
+            PopupPlacement::Left => x < work_left,
+            _ => false,
+        }
+    };
+
+    let mut final_pl = placement;
+    let (mut x, mut y) = raw_pos(final_pl);
+    if needs_flip(final_pl, x, y) {
+        let flipped = final_pl.flip();
+        let (fx, fy) = raw_pos(flipped);
+        if !needs_flip(flipped, fx, fy) {
+            final_pl = flipped;
+            x = fx;
+            y = fy;
+        } else {
+            // Pick whichever side has less overflow
+            let overflow = |px_x: f32, px_y: f32| -> f32 {
+                (work_left - px_x).max(0.0)
+                    + (px_x + popup_w - work_right).max(0.0)
+                    + (work_top - px_y).max(0.0)
+                    + (px_y + popup_h - work_bottom).max(0.0)
+            };
+            if overflow(fx, fy) < overflow(x, y) {
+                final_pl = flipped;
+                x = fx;
+                y = fy;
+            }
+        }
+    }
+
+    // Clamp to window work rect (`popup_clamp_window_rect`)
+    if x + popup_w > work_right {
+        x = work_right - popup_w;
+    }
+    if x < work_left {
+        x = work_left;
+    }
+    if y + popup_h > work_bottom {
+        y = work_bottom - popup_h;
+    }
+    if y < work_top {
+        y = work_top;
+    }
+
+    PopupPositionResult {
+        x: x.round(),
+        y: y.round(),
+        final_placement: final_pl,
+    }
+}
+
+/// Resolved centered ComboBox popup geometry ported 1-to-1 from `combo_layout_centered`
+/// and `combo_show_centered` (`vendor/fluxent/src/controls/behavior/flux_combo_box.c:320-401`).
+#[derive(Clone, Copy, Debug)]
+pub struct ComboCenteredLayout {
+    pub x: f32,
+    pub y: f32,
+    pub height: f32,
+    pub scroll_y: f32,
+    pub offset_from_center: f32,
+}
+
+/// Exact port of `combo_layout_centered` + `combo_show_centered` (`flux_combo_box.c:320-401`).
+pub fn compute_combo_centered_layout(
+    selected: Option<usize>,
+    item_count: usize,
+    row_h: f32,
+    anchor: Bounds<Pixels>,
+    popup_w: f32,
+    viewport: Size<Pixels>,
+) -> ComboCenteredLayout {
+    const MARGIN: f32 = 4.0;
+    const BORDER: f32 = 1.0;
+    const MAX_H: f32 = 504.0;
+    const EDGE_PAD: f32 = 8.0;
+
+    let n = item_count as i32;
+    let win_w = f32::from(viewport.width).max(popup_w + 2.0 * EDGE_PAD);
+    let win_h = f32::from(viewport.height).max(row_h + 2.0 * (MARGIN + BORDER + EDGE_PAD));
+    let work_top = EDGE_PAD;
+    let work_h = (win_h - 2.0 * EDGE_PAD).max(row_h + 2.0 * (MARGIN + BORDER));
+
+    let ax = f32::from(anchor.origin.x);
+    let cb_y_raw = f32::from(anchor.origin.y) - work_top;
+    let cb_h = f32::from(anchor.size.height).max(32.0);
+    let cb_y = cb_y_raw.clamp(0.0, (work_h - cb_h).max(0.0));
+
+    let max_side = n.min(7);
+    let max_all = n.min(15);
+    let center = match selected {
+        Some(i) if (i as i32) < n => i as i32,
+        _ => n / 2,
+    };
+
+    let calc_above = cb_y + cb_h * 0.5 - row_h * 0.5 - MARGIN;
+    let mut above = calc_above.max(0.0);
+    let upper = (cb_y + cb_h * 0.5 - MAX_H * 0.5).max(0.0);
+    let calc_below = above + row_h + 2.0 * MARGIN;
+    let mut below = calc_below.min(work_h);
+    let lower = (upper + MAX_H).min(work_h);
+    if calc_below > work_h {
+        above = (above - calc_below + work_h).max(0.0);
+    }
+
+    let mut ia = center - 1;
+    let mut ib = center + 1;
+    let mut laid = 1;
+
+    // `combo_layout_fill_above`
+    while ia >= 0 && above - row_h >= upper && laid < max_side {
+        above -= row_h;
+        laid += 1;
+        ia -= 1;
+    }
+    // `combo_layout_fill_below`
+    while ib < n && below + row_h < lower && below - above < MAX_H && laid < max_all {
+        below += row_h;
+        laid += 1;
+        ib += 1;
+    }
+    // `combo_layout_fill_rest`
+    while ia >= 0 || ib < n {
+        let fits = below - above + row_h <= MAX_H;
+        let has_room = fits && (below + row_h < work_h || above - row_h >= 0.0) && laid < max_all;
+        if !has_room {
+            break;
+        }
+        if ia >= 0 {
+            ia -= 1;
+        } else {
+            ib += 1;
+        }
+        if above - row_h <= 0.0 {
+            below += row_h;
+        } else {
+            above -= row_h;
+        }
+        laid += 1;
+    }
+
+    let h = (below - above + 2.0 * BORDER).min(work_h);
+    let mut y_rel = above - BORDER;
+    if y_rel + h > work_h {
+        y_rel = (y_rel - (y_rel + h - work_h)).max(0.0);
+    }
+    if y_rel < 0.0 {
+        y_rel = 0.0;
+    }
+
+    let y = work_top + y_rel;
+    let box_mid = work_top + cb_y + cb_h * 0.5;
+    let offset_from_center = box_mid - (y + h * 0.5);
+    let scroll_y = ((ia + 1).max(0) as f32) * row_h;
+    let x = ax.clamp(EDGE_PAD, (win_w - EDGE_PAD - popup_w).max(EDGE_PAD));
+
+    ComboCenteredLayout {
+        x: x.round(),
+        y: y.round(),
+        height: h.round(),
+        scroll_y,
+        offset_from_center,
+    }
+}
+
+/// Zero-overhead invisible tracker that records an anchor element's exact window-space
+/// `Bounds<Pixels>` into `FluentAnimator` during prepaint so popups position accurately.
+pub fn anchor_bounds_tracker(key: u64) -> AnyElement {
+    div()
+        .absolute()
+        .inset_0()
+        .child(
+            canvas(
+                move |bounds, _, cx| {
+                    FluentAnimator::set_anchor_bounds(key, bounds, cx);
+                },
+                |_, _, _, _| {},
+            )
+            .size_full(),
+        )
+        .into_any_element()
 }
 
 const ELEVATION_HEIGHT: f32 = 3.0;
@@ -191,8 +502,10 @@ pub fn paint_elevation_border(
     let scale = window.scale_factor();
     let left_px = round_to_device_px(f32::from(bounds.origin.x), scale);
     let top_px = round_to_device_px(f32::from(bounds.origin.y), scale);
-    let right_px = round_to_device_px(f32::from(bounds.origin.x + bounds.size.width), scale).max(left_px);
-    let bottom_px = round_to_device_px(f32::from(bounds.origin.y + bounds.size.height), scale).max(top_px);
+    let right_px =
+        round_to_device_px(f32::from(bounds.origin.x + bounds.size.width), scale).max(left_px);
+    let bottom_px =
+        round_to_device_px(f32::from(bounds.origin.y + bounds.size.height), scale).max(top_px);
     let height_px = bottom_px - top_px;
     if height_px <= 0.0 || right_px <= left_px {
         return;
@@ -245,7 +558,11 @@ pub fn paint_elevation_border(
         while p < band_px {
             let y_mid_dp = (p + 0.5) / scale;
             let t = ((y_mid_dp - ramp_start) / ramp_span).clamp(0.0, 1.0);
-            paint_band(top_px + p, top_px + p + 1.0, lerp_color(secondary, primary, t));
+            paint_band(
+                top_px + p,
+                top_px + p + 1.0,
+                lerp_color(secondary, primary, t),
+            );
             p += 1.0;
         }
         paint_band(top_px + band_px, bottom_px, primary);
@@ -298,12 +615,19 @@ pub fn paint_control_chrome(
         } else {
             let left_px = round_to_device_px(f32::from(bounds.origin.x), scale) + stroke_px;
             let top_px = round_to_device_px(f32::from(bounds.origin.y), scale) + stroke_px;
-            let right_px = round_to_device_px(f32::from(bounds.origin.x + bounds.size.width), scale) - stroke_px;
-            let bottom_px = round_to_device_px(f32::from(bounds.origin.y + bounds.size.height), scale) - stroke_px;
+            let right_px =
+                round_to_device_px(f32::from(bounds.origin.x + bounds.size.width), scale)
+                    - stroke_px;
+            let bottom_px =
+                round_to_device_px(f32::from(bounds.origin.y + bounds.size.height), scale)
+                    - stroke_px;
             (
                 Bounds::from_corners(
                     point(px(left_px / scale), px(top_px / scale)),
-                    point(px(right_px.max(left_px) / scale), px(bottom_px.max(top_px) / scale)),
+                    point(
+                        px(right_px.max(left_px) / scale),
+                        px(bottom_px.max(top_px) / scale),
+                    ),
                 ),
                 (radius - stroke_px / scale).max(0.0),
             )
@@ -518,7 +842,9 @@ mod tests {
             let top_px = round_to_device_px(204.5, scale);
             let bottom_px = round_to_device_px(236.5, scale);
             let stroke_px = snap_stroke_px(metrics::STROKE_WIDTH, scale);
-            let band_px = (ELEVATION_HEIGHT * scale).round().clamp(1.0, bottom_px - top_px);
+            let band_px = (ELEVATION_HEIGHT * scale)
+                .round()
+                .clamp(1.0, bottom_px - top_px);
             let pure_px = (ELEVATION_HEIGHT * ELEVATION_STOP1 * scale)
                 .round()
                 .clamp(stroke_px.min(band_px), band_px);
@@ -552,7 +878,10 @@ mod tests {
             let outer_bottom = round_to_device_px(277.3333, scale);
             let fill_top_logical = (outer_top + stroke_px) / scale;
             let fill_bottom_logical = (outer_bottom - stroke_px) / scale;
-            assert_eq!(round_to_device_px(fill_top_logical, scale), outer_top + stroke_px);
+            assert_eq!(
+                round_to_device_px(fill_top_logical, scale),
+                outer_top + stroke_px
+            );
             assert_eq!(
                 round_to_device_px(fill_bottom_logical, scale),
                 outer_bottom - stroke_px
@@ -578,5 +907,39 @@ mod tests {
         assert!((m0.content_offset_y + 80.0).abs() < 0.01);
         assert!((m1.visible_h - 160.0).abs() < 0.01);
         assert!(m1.content_offset_y.abs() < 0.01);
+    }
+
+    #[test]
+    fn popup_position_flips_when_near_bottom_edge() {
+        let viewport = Size {
+            width: px(1000.0),
+            height: px(600.0),
+        };
+        let anchor_bottom =
+            Bounds::from_corners(point(px(100.0), px(540.0)), point(px(260.0), px(572.0)));
+        let pos = compute_popup_position(
+            anchor_bottom,
+            200.0,
+            180.0,
+            PopupPlacement::BottomEdgeLeft,
+            viewport,
+        );
+        assert_eq!(pos.final_placement, PopupPlacement::TopEdgeLeft);
+        assert_eq!(pos.x, 100.0);
+        assert_eq!(pos.y, 540.0 - 180.0 - 4.0);
+    }
+
+    #[test]
+    fn combo_centered_layout_stays_within_viewport_and_aligns_selected() {
+        let viewport = Size {
+            width: px(1000.0),
+            height: px(700.0),
+        };
+        let anchor = Bounds::from_corners(point(px(120.0), px(300.0)), point(px(240.0), px(332.0)));
+        let layout = compute_combo_centered_layout(Some(10), 28, 36.0, anchor, 180.0, viewport);
+        assert!(layout.y >= 8.0);
+        assert!(layout.y + layout.height <= 692.0);
+        assert!(layout.scroll_y > 0.0);
+        assert!(layout.offset_from_center.abs() < layout.height * 0.5);
     }
 }

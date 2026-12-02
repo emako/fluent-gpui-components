@@ -4,14 +4,15 @@ use gpui::{
     App, ClipboardItem, Context, ElementId, Entity, EventEmitter, FocusHandle, Focusable,
     InteractiveElement, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, ParentElement,
     RenderOnce, SharedString, StatefulInteractiveElement, Styled, Window, anchored, deferred, div,
-    px,
+    point, px,
 };
 
 use crate::controls::primitives::{
-    PopupAnimStyle, eval_popup_menu_frame, step_popup_open_progress,
+    PopupAnimStyle, PopupPlacement, anchor_bounds_tracker, compute_popup_position,
+    eval_popup_menu_frame_directed, step_popup_open_progress,
 };
 use crate::icon::font_icon;
-use crate::motion::anim_key;
+use crate::motion::{FluentAnimator, anim_key};
 use crate::theme::{ActiveFluentTheme, metrics};
 
 /// Events emitted by `TextInputState`.
@@ -458,7 +459,12 @@ impl RenderOnce for TextBox {
                 .flex()
                 .flex_col()
                 .gap(px(4.0))
-                .child(div().text_size(px(13.0)).text_color(text_primary).child(header))
+                .child(
+                    div()
+                        .text_size(px(13.0))
+                        .text_color(text_primary)
+                        .child(header),
+                )
                 .child(field)
                 .into_any_element()
         } else {
@@ -673,10 +679,7 @@ impl AutoSuggestBox {
         self
     }
 
-    pub fn suggestions(
-        mut self,
-        items: impl IntoIterator<Item = impl Into<SharedString>>,
-    ) -> Self {
+    pub fn suggestions(mut self, items: impl IntoIterator<Item = impl Into<SharedString>>) -> Self {
         self.suggestions = items.into_iter().map(Into::into).collect();
         self
     }
@@ -699,96 +702,120 @@ impl RenderOnce for AutoSuggestBox {
         let popup_key = anim_key(&ElementId::Name(format!("{id_str}-sug-popup").into()));
         let has_query = !self.state.read(cx).text().trim().is_empty();
         let show_popup = has_query && !self.suggestions.is_empty();
-        let popup_anim = step_popup_open_progress(
-            popup_key,
-            show_popup,
-            PopupAnimStyle::Menu,
-            window,
-            cx,
-        );
+        let popup_anim =
+            step_popup_open_progress(popup_key, show_popup, PopupAnimStyle::Menu, window, cx);
         let hover_bg = colors.subtle_fill_secondary;
         let text_primary = colors.text_primary;
 
-        let mut tb = TextBox::new(ElementId::Name(format!("{id_str}-tb").into()), self.state.clone())
-            .placeholder(self.placeholder)
-            .leading_icon("Search");
+        let mut tb = TextBox::new(
+            ElementId::Name(format!("{id_str}-tb").into()),
+            self.state.clone(),
+        )
+        .placeholder(self.placeholder)
+        .leading_icon("Search");
         tb = if let Some(w) = self.width {
             tb.width(w)
         } else {
             tb.full_width()
         };
 
+        let key = anim_key(&self.id);
         let mut root = div().id(self.id).relative().flex().flex_col().gap(px(4.0));
         if let Some(w) = self.width {
             root = root.w(px(w));
         } else {
             root = root.w_full();
         }
-        root = root.child(tb);
+        root = root.child(
+            div()
+                .relative()
+                .w_full()
+                .child(tb)
+                .child(anchor_bounds_tracker(key)),
+        );
 
         if let Some((eased, _)) = popup_anim {
-            let full_h = (10.0 + self.suggestions.len() as f32 * 32.0).min(260.0).max(36.0);
-            let reveal = eval_popup_menu_frame(full_h, eased);
-            let popup_w = self.width.unwrap_or(240.0);
-            let on_pick = self.on_pick;
-            let state = self.state;
-            let mut list_content = div()
-                .relative()
-                .top(px(reveal.content_offset_y))
-                .p(px(4.0))
-                .flex()
-                .flex_col()
-                .gap(px(2.0));
-
-            for (i, item) in self.suggestions.into_iter().enumerate() {
-                let cb = on_pick.clone();
-                let st = state.clone();
-                let picked = item.clone();
-                let mut row = div()
-                    .id(ElementId::Name(format!("{id_str}-sug-{i}").into()))
-                    .h(px(30.0))
-                    .px(px(10.0))
-                    .rounded(px(4.0))
+            if let Some(anchor) = FluentAnimator::anchor_bounds(key, cx) {
+                let viewport = window.viewport_size();
+                let full_h = (10.0 + self.suggestions.len() as f32 * 32.0)
+                    .min(260.0)
+                    .max(36.0);
+                let popup_w = f32::from(anchor.size.width).max(self.width.unwrap_or(240.0));
+                let pos = compute_popup_position(
+                    anchor,
+                    popup_w,
+                    full_h,
+                    PopupPlacement::BottomEdgeLeft,
+                    viewport,
+                );
+                let upward = pos.final_placement.is_top();
+                let reveal = eval_popup_menu_frame_directed(full_h, eased, upward);
+                let on_pick = self.on_pick;
+                let state = self.state;
+                let mut list_content = div()
+                    .relative()
+                    .top(px(reveal.content_offset_y))
+                    .p(px(4.0))
                     .flex()
-                    .items_center()
-                    .flex_shrink_0()
-                    .cursor_pointer()
-                    .hover(move |s| s.bg(hover_bg))
-                    .text_size(px(13.0))
-                    .text_color(text_primary)
-                    .child(item);
-                row = row.on_click(move |_, w, cx| {
-                    st.update(cx, |s, cx| s.set_text(picked.to_string(), cx));
-                    if let Some(ref cb) = cb {
-                        cb(picked.clone(), w, cx);
-                    }
-                });
-                list_content = list_content.child(row);
-            }
+                    .flex_col()
+                    .gap(px(2.0));
 
-            let mut list_shell = div()
-                .mt(px(2.0))
-                .w(px(popup_w))
-                .opacity(reveal.opacity)
-                .rounded(px(metrics::OVERLAY_CORNER_RADIUS))
-                .bg(colors.flyout_background)
-                .border_1()
-                .border_color(colors.flyout_border)
-                .shadow_lg()
-                .overflow_hidden()
-                .child(list_content);
-            if eased < 0.999 {
-                list_shell = list_shell.h(px(reveal.visible_h.max(1.0)));
-            }
+                for (i, item) in self.suggestions.into_iter().enumerate() {
+                    let cb = on_pick.clone();
+                    let st = state.clone();
+                    let picked = item.clone();
+                    let mut row = div()
+                        .id(ElementId::Name(format!("{id_str}-sug-{i}").into()))
+                        .h(px(30.0))
+                        .px(px(10.0))
+                        .rounded(px(4.0))
+                        .flex()
+                        .items_center()
+                        .flex_shrink_0()
+                        .cursor_pointer()
+                        .hover(move |s| s.bg(hover_bg))
+                        .text_size(px(13.0))
+                        .text_color(text_primary)
+                        .child(item);
+                    row = row.on_click(move |_, w, cx| {
+                        st.update(cx, |s, cx| s.set_text(picked.to_string(), cx));
+                        if let Some(ref cb) = cb {
+                            cb(picked.clone(), w, cx);
+                        }
+                    });
+                    list_content = list_content.child(row);
+                }
 
-            root = root.child(
-                deferred(
-                    anchored()
-                        .snap_to_window_with_margin(px(8.0))
-                        .child(list_shell),
-                )
-                .with_priority(10),
-            );
+                let mut list_shell = div()
+                    .w(px(popup_w))
+                    .opacity(reveal.opacity)
+                    .rounded(px(metrics::OVERLAY_CORNER_RADIUS))
+                    .bg(colors.flyout_background)
+                    .border_1()
+                    .border_color(colors.flyout_border)
+                    .shadow_lg()
+                    .overflow_hidden()
+                    .child(list_content);
+                if eased < 0.999 {
+                    list_shell = list_shell.h(px(reveal.visible_h.max(1.0)));
+                }
+                let draw_y = if upward && eased < 0.999 {
+                    pos.y + (full_h - reveal.visible_h)
+                } else {
+                    pos.y
+                };
+
+                root = root.child(
+                    deferred(
+                        anchored()
+                            .position(point(px(pos.x), px(draw_y)))
+                            .child(list_shell),
+                    )
+                    .with_priority(10),
+                );
+            } else {
+                FluentAnimator::schedule_frame(window, cx);
+            }
         }
 
         root

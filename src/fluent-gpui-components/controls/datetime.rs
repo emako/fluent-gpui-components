@@ -2,14 +2,15 @@ use std::rc::Rc;
 
 use gpui::{
     App, ElementId, FontWeight, InteractiveElement, IntoElement, ParentElement, RenderOnce,
-    SharedString, StatefulInteractiveElement, Styled, Window, anchored, deferred, div, px,
+    SharedString, StatefulInteractiveElement, Styled, Window, anchored, deferred, div, point, px,
 };
 
 use crate::controls::primitives::{
-    PopupAnimStyle, control_chrome_layer, eval_popup_split_frame, step_popup_open_progress,
+    PopupAnimStyle, anchor_bounds_tracker, control_chrome_layer, eval_popup_split_frame,
+    step_popup_open_progress,
 };
 use crate::icon::font_icon;
-use crate::motion::anim_key;
+use crate::motion::{FluentAnimator, anim_key};
 use crate::theme::{ActiveFluentTheme, metrics};
 
 type DateCallback = Rc<dyn Fn(CalendarDate, &mut Window, &mut App)>;
@@ -250,7 +251,14 @@ impl RenderOnce for CalendarView {
                     .text_color(text_primary)
                     .child(format!("{} {}", sel.month_name(), sel.year)),
             )
-            .child(div().flex().items_center().gap(px(2.0)).child(prev_m).child(next_m));
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(2.0))
+                    .child(prev_m)
+                    .child(next_m),
+            );
 
         let mut dow_row = div().w_full().flex();
         for wd in WEEKDAY_SHORT {
@@ -503,15 +511,11 @@ impl RenderOnce for DatePicker {
         let theme = cx.fluent_theme();
         let is_dark = theme.is_dark();
         let colors = theme.colors.clone();
+        let key = anim_key(&self.id);
         let id_str = self.id.to_string();
         let popup_key = anim_key(&ElementId::Name(format!("{id_str}-dp-popup").into()));
-        let popup_anim = step_popup_open_progress(
-            popup_key,
-            self.open,
-            PopupAnimStyle::Picker,
-            window,
-            cx,
-        );
+        let popup_anim =
+            step_popup_open_progress(popup_key, self.open, PopupAnimStyle::Picker, window, cx);
         let d = self.date;
         let next_open = !self.open;
         let sep = colors.ctrl_stroke_default;
@@ -536,6 +540,7 @@ impl RenderOnce for DatePicker {
                 is_dark,
                 colors.clone(),
             ))
+            .child(anchor_bounds_tracker(key))
             .child(
                 div()
                     .flex_1()
@@ -583,89 +588,105 @@ impl RenderOnce for DatePicker {
         let mut anchor_wrap = div().relative().child(trigger);
 
         if let Some((eased, closing)) = popup_anim {
-            let full_h = 180.0;
-            let split = eval_popup_split_frame(full_h, 32.0, 0.0, eased, true, closing);
-            let days_list: Vec<String> = (1..=days_in_month(d.year, d.month))
-                .map(|v| v.to_string())
-                .collect();
-            let years_list: Vec<String> = (2020..=2035).map(|v| v.to_string()).collect();
-            let year_idx = (d.year - 2020).clamp(0, 15) as usize;
-            let on_m = self.on_change.clone();
-            let on_d = self.on_change.clone();
-            let on_y = self.on_change;
+            if let Some(anchor) = FluentAnimator::anchor_bounds(key, cx) {
+                let viewport = window.viewport_size();
+                let full_w = 296.0;
+                let full_h = 180.0;
+                let win_w = f32::from(viewport.width).max(full_w + 16.0);
+                let win_h = f32::from(viewport.height).max(full_h + 16.0);
+                let ax = f32::from(anchor.origin.x);
+                let ay = f32::from(anchor.origin.y);
+                let ah = f32::from(anchor.size.height).max(32.0);
+                let popup_x = ax.clamp(8.0, (win_w - 8.0 - full_w).max(8.0)).round();
+                let popup_y = (ay + ah * 0.5 - full_h * 0.5)
+                    .clamp(8.0, (win_h - 8.0 - full_h).max(8.0))
+                    .round();
+                let offset_from_center = (ay + ah * 0.5) - (popup_y + full_h * 0.5);
+                let split =
+                    eval_popup_split_frame(full_h, ah, offset_from_center, eased, true, closing);
+                let days_list: Vec<String> = (1..=days_in_month(d.year, d.month))
+                    .map(|v| v.to_string())
+                    .collect();
+                let years_list: Vec<String> = (2020..=2035).map(|v| v.to_string()).collect();
+                let year_idx = (d.year - 2020).clamp(0, 15) as usize;
+                let on_m = self.on_change.clone();
+                let on_d = self.on_change.clone();
+                let on_y = self.on_change;
 
-            let mut m_sel = LoopingSelector::new(
-                ElementId::Name(format!("{id_str}-m").into()),
-                MONTH_NAMES,
-                (d.month - 1) as usize,
-            )
-            .width(120.0);
-            if let Some(cb) = on_m {
-                m_sel = m_sel.on_select(move |idx, w, cx| {
-                    cb(CalendarDate::new(d.year, idx as u32 + 1, d.day), w, cx);
-                });
-            }
-
-            let mut d_sel = LoopingSelector::new(
-                ElementId::Name(format!("{id_str}-d").into()),
-                days_list,
-                (d.day - 1) as usize,
-            )
-            .width(72.0);
-            if let Some(cb) = on_d {
-                d_sel = d_sel.on_select(move |idx, w, cx| {
-                    cb(CalendarDate::new(d.year, d.month, idx as u32 + 1), w, cx);
-                });
-            }
-
-            let mut y_sel = LoopingSelector::new(
-                ElementId::Name(format!("{id_str}-y").into()),
-                years_list,
-                year_idx,
-            )
-            .width(88.0);
-            if let Some(cb) = on_y {
-                y_sel = y_sel.on_select(move |idx, w, cx| {
-                    cb(CalendarDate::new(2020 + idx as i32, d.month, d.day), w, cx);
-                });
-            }
-
-            let mut popup_shell = div()
-                .relative()
-                .top(px(16.0 - full_h * 0.5 + split.visible_top))
-                .h(px(split.visible_h.max(1.0)))
-                .opacity(split.opacity)
-                .rounded(px(metrics::OVERLAY_CORNER_RADIUS))
-                .bg(colors.flyout_background)
-                .border_1()
-                .border_color(colors.flyout_border)
-                .shadow_lg()
-                .overflow_hidden()
-                .child(
-                    div()
-                        .relative()
-                        .top(px(-split.visible_top))
-                        .p(px(4.0))
-                        .flex()
-                        .gap(px(4.0))
-                        .child(m_sel)
-                        .child(d_sel)
-                        .child(y_sel),
-                );
-            if let Some(dismiss_cb) = on_toggle {
-                popup_shell = popup_shell.on_mouse_down_out(move |_, w, cx| {
-                    dismiss_cb(false, w, cx);
-                });
-            }
-
-            anchor_wrap = anchor_wrap.child(
-                deferred(
-                    anchored()
-                        .snap_to_window_with_margin(px(8.0))
-                        .child(popup_shell),
+                let mut m_sel = LoopingSelector::new(
+                    ElementId::Name(format!("{id_str}-m").into()),
+                    MONTH_NAMES,
+                    (d.month - 1) as usize,
                 )
-                .with_priority(10),
-            );
+                .width(120.0);
+                if let Some(cb) = on_m {
+                    m_sel = m_sel.on_select(move |idx, w, cx| {
+                        cb(CalendarDate::new(d.year, idx as u32 + 1, d.day), w, cx);
+                    });
+                }
+
+                let mut d_sel = LoopingSelector::new(
+                    ElementId::Name(format!("{id_str}-d").into()),
+                    days_list,
+                    (d.day - 1) as usize,
+                )
+                .width(72.0);
+                if let Some(cb) = on_d {
+                    d_sel = d_sel.on_select(move |idx, w, cx| {
+                        cb(CalendarDate::new(d.year, d.month, idx as u32 + 1), w, cx);
+                    });
+                }
+
+                let mut y_sel = LoopingSelector::new(
+                    ElementId::Name(format!("{id_str}-y").into()),
+                    years_list,
+                    year_idx,
+                )
+                .width(88.0);
+                if let Some(cb) = on_y {
+                    y_sel = y_sel.on_select(move |idx, w, cx| {
+                        cb(CalendarDate::new(2020 + idx as i32, d.month, d.day), w, cx);
+                    });
+                }
+
+                let mut popup_shell = div()
+                    .w(px(full_w))
+                    .h(px(split.visible_h.max(1.0)))
+                    .opacity(split.opacity)
+                    .rounded(px(metrics::OVERLAY_CORNER_RADIUS))
+                    .bg(colors.flyout_background)
+                    .border_1()
+                    .border_color(colors.flyout_border)
+                    .shadow_lg()
+                    .overflow_hidden()
+                    .child(
+                        div()
+                            .relative()
+                            .top(px(-split.visible_top))
+                            .p(px(4.0))
+                            .flex()
+                            .gap(px(4.0))
+                            .child(m_sel)
+                            .child(d_sel)
+                            .child(y_sel),
+                    );
+                if let Some(dismiss_cb) = on_toggle {
+                    popup_shell = popup_shell.on_mouse_down_out(move |_, w, cx| {
+                        dismiss_cb(false, w, cx);
+                    });
+                }
+
+                anchor_wrap = anchor_wrap.child(
+                    deferred(
+                        anchored()
+                            .position(point(px(popup_x), px(popup_y + split.visible_top)))
+                            .child(popup_shell),
+                    )
+                    .with_priority(10),
+                );
+            } else {
+                FluentAnimator::schedule_frame(window, cx);
+            }
         }
         root.child(anchor_wrap)
     }
@@ -731,15 +752,11 @@ impl RenderOnce for TimePicker {
         let theme = cx.fluent_theme();
         let is_dark = theme.is_dark();
         let colors = theme.colors.clone();
+        let key = anim_key(&self.id);
         let id_str = self.id.to_string();
         let popup_key = anim_key(&ElementId::Name(format!("{id_str}-tp-popup").into()));
-        let popup_anim = step_popup_open_progress(
-            popup_key,
-            self.open,
-            PopupAnimStyle::Picker,
-            window,
-            cx,
-        );
+        let popup_anim =
+            step_popup_open_progress(popup_key, self.open, PopupAnimStyle::Picker, window, cx);
         let t = self.time;
         let next_open = !self.open;
         let sep = colors.ctrl_stroke_default;
@@ -776,6 +793,7 @@ impl RenderOnce for TimePicker {
                 is_dark,
                 colors.clone(),
             ))
+            .child(anchor_bounds_tracker(key))
             .child(
                 div()
                     .flex_1()
@@ -797,17 +815,15 @@ impl RenderOnce for TimePicker {
             );
 
         if !self.use_24h {
-            trigger = trigger
-                .child(div().w(px(1.0)).h_full().bg(sep))
-                .child(
-                    div()
-                        .w(px(64.0))
-                        .flex()
-                        .justify_center()
-                        .text_size(px(14.0))
-                        .text_color(text_primary)
-                        .child(ampm),
-                );
+            trigger = trigger.child(div().w(px(1.0)).h_full().bg(sep)).child(
+                div()
+                    .w(px(64.0))
+                    .flex()
+                    .justify_center()
+                    .text_size(px(14.0))
+                    .text_color(text_primary)
+                    .child(ampm),
+            );
         }
 
         if let Some(ref cb) = on_toggle {
@@ -828,72 +844,88 @@ impl RenderOnce for TimePicker {
         let mut anchor_wrap = div().relative().child(trigger);
 
         if let Some((eased, closing)) = popup_anim {
-            let full_h = 180.0;
-            let split = eval_popup_split_frame(full_h, 32.0, 0.0, eased, true, closing);
-            let hours: Vec<String> = (0..24).map(|h| format!("{h:02}")).collect();
-            let mins: Vec<String> = (0..12).map(|m| format!("{:02}", m * 5)).collect();
-            let on_h = self.on_change.clone();
-            let on_m = self.on_change;
+            if let Some(anchor) = FluentAnimator::anchor_bounds(key, cx) {
+                let viewport = window.viewport_size();
+                let full_w = 196.0;
+                let full_h = 180.0;
+                let win_w = f32::from(viewport.width).max(full_w + 16.0);
+                let win_h = f32::from(viewport.height).max(full_h + 16.0);
+                let ax = f32::from(anchor.origin.x);
+                let ay = f32::from(anchor.origin.y);
+                let ah = f32::from(anchor.size.height).max(32.0);
+                let popup_x = ax.clamp(8.0, (win_w - 8.0 - full_w).max(8.0)).round();
+                let popup_y = (ay + ah * 0.5 - full_h * 0.5)
+                    .clamp(8.0, (win_h - 8.0 - full_h).max(8.0))
+                    .round();
+                let offset_from_center = (ay + ah * 0.5) - (popup_y + full_h * 0.5);
+                let split =
+                    eval_popup_split_frame(full_h, ah, offset_from_center, eased, true, closing);
+                let hours: Vec<String> = (0..24).map(|h| format!("{h:02}")).collect();
+                let mins: Vec<String> = (0..12).map(|m| format!("{:02}", m * 5)).collect();
+                let on_h = self.on_change.clone();
+                let on_m = self.on_change;
 
-            let mut h_sel = LoopingSelector::new(
-                ElementId::Name(format!("{id_str}-h").into()),
-                hours,
-                t.hour as usize,
-            )
-            .width(90.0);
-            if let Some(cb) = on_h {
-                h_sel = h_sel.on_select(move |idx, w, cx| {
-                    cb(ClockTime::new(idx as u32, t.minute), w, cx);
-                });
-            }
-
-            let mut m_sel = LoopingSelector::new(
-                ElementId::Name(format!("{id_str}-m").into()),
-                mins,
-                (t.minute / 5) as usize,
-            )
-            .width(90.0);
-            if let Some(cb) = on_m {
-                m_sel = m_sel.on_select(move |idx, w, cx| {
-                    cb(ClockTime::new(t.hour, (idx as u32) * 5), w, cx);
-                });
-            }
-
-            let mut popup_shell = div()
-                .relative()
-                .top(px(16.0 - full_h * 0.5 + split.visible_top))
-                .h(px(split.visible_h.max(1.0)))
-                .opacity(split.opacity)
-                .rounded(px(metrics::OVERLAY_CORNER_RADIUS))
-                .bg(colors.flyout_background)
-                .border_1()
-                .border_color(colors.flyout_border)
-                .shadow_lg()
-                .overflow_hidden()
-                .child(
-                    div()
-                        .relative()
-                        .top(px(-split.visible_top))
-                        .p(px(4.0))
-                        .flex()
-                        .gap(px(4.0))
-                        .child(h_sel)
-                        .child(m_sel),
-                );
-            if let Some(dismiss_cb) = on_toggle {
-                popup_shell = popup_shell.on_mouse_down_out(move |_, w, cx| {
-                    dismiss_cb(false, w, cx);
-                });
-            }
-
-            anchor_wrap = anchor_wrap.child(
-                deferred(
-                    anchored()
-                        .snap_to_window_with_margin(px(8.0))
-                        .child(popup_shell),
+                let mut h_sel = LoopingSelector::new(
+                    ElementId::Name(format!("{id_str}-h").into()),
+                    hours,
+                    t.hour as usize,
                 )
-                .with_priority(10),
-            );
+                .width(90.0);
+                if let Some(cb) = on_h {
+                    h_sel = h_sel.on_select(move |idx, w, cx| {
+                        cb(ClockTime::new(idx as u32, t.minute), w, cx);
+                    });
+                }
+
+                let mut m_sel = LoopingSelector::new(
+                    ElementId::Name(format!("{id_str}-m").into()),
+                    mins,
+                    (t.minute / 5) as usize,
+                )
+                .width(90.0);
+                if let Some(cb) = on_m {
+                    m_sel = m_sel.on_select(move |idx, w, cx| {
+                        cb(ClockTime::new(t.hour, (idx as u32) * 5), w, cx);
+                    });
+                }
+
+                let mut popup_shell = div()
+                    .w(px(full_w))
+                    .h(px(split.visible_h.max(1.0)))
+                    .opacity(split.opacity)
+                    .rounded(px(metrics::OVERLAY_CORNER_RADIUS))
+                    .bg(colors.flyout_background)
+                    .border_1()
+                    .border_color(colors.flyout_border)
+                    .shadow_lg()
+                    .overflow_hidden()
+                    .child(
+                        div()
+                            .relative()
+                            .top(px(-split.visible_top))
+                            .p(px(4.0))
+                            .flex()
+                            .gap(px(4.0))
+                            .child(h_sel)
+                            .child(m_sel),
+                    );
+                if let Some(dismiss_cb) = on_toggle {
+                    popup_shell = popup_shell.on_mouse_down_out(move |_, w, cx| {
+                        dismiss_cb(false, w, cx);
+                    });
+                }
+
+                anchor_wrap = anchor_wrap.child(
+                    deferred(
+                        anchored()
+                            .position(point(px(popup_x), px(popup_y + split.visible_top)))
+                            .child(popup_shell),
+                    )
+                    .with_priority(10),
+                );
+            } else {
+                FluentAnimator::schedule_frame(window, cx);
+            }
         }
         root.child(anchor_wrap)
     }

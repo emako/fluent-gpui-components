@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::time::Instant;
 
-use gpui::{App, ElementId, Global, Hsla, Rgba, Window};
+use gpui::{App, Bounds, ElementId, Global, Hsla, Pixels, Rgba, ScrollHandle, Window};
 
 /// Exact WinUI 3 animation durations (seconds) ported from `vendor/fluxent/src/render/flux_anim.h`.
 pub const ANIM_FAST_SECS: f64 = 0.083;
@@ -263,9 +263,22 @@ impl Default for MotionTween {
 }
 
 impl MotionTween {
-    pub fn set(&mut self, target: f32, now: f64, duration: f64, curve: (f32, f32, f32, f32), animate: bool) {
+    pub fn set(
+        &mut self,
+        target: f32,
+        now: f64,
+        duration: f64,
+        curve: (f32, f32, f32, f32),
+        animate: bool,
+    ) {
         let (x1, y1, x2, y2) = curve;
-        self.update(target, duration, now, Easing::Bezier(x1, y1, x2, y2), animate);
+        self.update(
+            target,
+            duration,
+            now,
+            Easing::Bezier(x1, y1, x2, y2),
+            animate,
+        );
     }
 
     pub fn step(&mut self, now: f64) -> bool {
@@ -430,33 +443,153 @@ pub mod chevron {
     }
 
     const UP_DOWN_SEGMENTS: &[Segment] = &[
-        Segment { from: NORMAL_ON, to: NORMAL_OFF, start: 0.0, end: 29.05 },
-        Segment { from: NORMAL_ON, to: POINTER_OVER_ON, start: 30.05, end: 39.05 },
-        Segment { from: NORMAL_ON, to: PRESSED_ON, start: 40.05, end: 49.05 },
-        Segment { from: NORMAL_OFF, to: NORMAL_ON, start: 50.05, end: 79.05 },
-        Segment { from: NORMAL_OFF, to: POINTER_OVER_OFF, start: 80.05, end: 89.05 },
-        Segment { from: NORMAL_OFF, to: PRESSED_OFF, start: 90.05, end: 99.05 },
-        Segment { from: POINTER_OVER_ON, to: POINTER_OVER_OFF, start: 100.05, end: 109.05 },
-        Segment { from: POINTER_OVER_ON, to: NORMAL_ON, start: 110.05, end: 119.05 },
-        Segment { from: POINTER_OVER_ON, to: PRESSED_ON, start: 120.05, end: 129.05 },
-        Segment { from: POINTER_OVER_OFF, to: POINTER_OVER_ON, start: 130.05, end: 139.05 },
-        Segment { from: POINTER_OVER_OFF, to: NORMAL_OFF, start: 140.05, end: 149.05 },
-        Segment { from: POINTER_OVER_OFF, to: PRESSED_OFF, start: 150.05, end: 159.05 },
-        Segment { from: PRESSED_ON, to: PRESSED_OFF, start: 160.05, end: 169.05 },
-        Segment { from: PRESSED_ON, to: POINTER_OVER_OFF, start: 170.05, end: 189.05 },
-        Segment { from: PRESSED_ON, to: NORMAL_OFF, start: 190.05, end: 209.05 },
-        Segment { from: PRESSED_OFF, to: PRESSED_ON, start: 210.05, end: 219.05 },
-        Segment { from: PRESSED_OFF, to: POINTER_OVER_ON, start: 220.05, end: 239.05 },
-        Segment { from: PRESSED_OFF, to: NORMAL_ON, start: 240.05, end: 259.05 },
+        Segment {
+            from: NORMAL_ON,
+            to: NORMAL_OFF,
+            start: 0.0,
+            end: 29.05,
+        },
+        Segment {
+            from: NORMAL_ON,
+            to: POINTER_OVER_ON,
+            start: 30.05,
+            end: 39.05,
+        },
+        Segment {
+            from: NORMAL_ON,
+            to: PRESSED_ON,
+            start: 40.05,
+            end: 49.05,
+        },
+        Segment {
+            from: NORMAL_OFF,
+            to: NORMAL_ON,
+            start: 50.05,
+            end: 79.05,
+        },
+        Segment {
+            from: NORMAL_OFF,
+            to: POINTER_OVER_OFF,
+            start: 80.05,
+            end: 89.05,
+        },
+        Segment {
+            from: NORMAL_OFF,
+            to: PRESSED_OFF,
+            start: 90.05,
+            end: 99.05,
+        },
+        Segment {
+            from: POINTER_OVER_ON,
+            to: POINTER_OVER_OFF,
+            start: 100.05,
+            end: 109.05,
+        },
+        Segment {
+            from: POINTER_OVER_ON,
+            to: NORMAL_ON,
+            start: 110.05,
+            end: 119.05,
+        },
+        Segment {
+            from: POINTER_OVER_ON,
+            to: PRESSED_ON,
+            start: 120.05,
+            end: 129.05,
+        },
+        Segment {
+            from: POINTER_OVER_OFF,
+            to: POINTER_OVER_ON,
+            start: 130.05,
+            end: 139.05,
+        },
+        Segment {
+            from: POINTER_OVER_OFF,
+            to: NORMAL_OFF,
+            start: 140.05,
+            end: 149.05,
+        },
+        Segment {
+            from: POINTER_OVER_OFF,
+            to: PRESSED_OFF,
+            start: 150.05,
+            end: 159.05,
+        },
+        Segment {
+            from: PRESSED_ON,
+            to: PRESSED_OFF,
+            start: 160.05,
+            end: 169.05,
+        },
+        Segment {
+            from: PRESSED_ON,
+            to: POINTER_OVER_OFF,
+            start: 170.05,
+            end: 189.05,
+        },
+        Segment {
+            from: PRESSED_ON,
+            to: NORMAL_OFF,
+            start: 190.05,
+            end: 209.05,
+        },
+        Segment {
+            from: PRESSED_OFF,
+            to: PRESSED_ON,
+            start: 210.05,
+            end: 219.05,
+        },
+        Segment {
+            from: PRESSED_OFF,
+            to: POINTER_OVER_ON,
+            start: 220.05,
+            end: 239.05,
+        },
+        Segment {
+            from: PRESSED_OFF,
+            to: NORMAL_ON,
+            start: 240.05,
+            end: 259.05,
+        },
     ];
 
     const DOWN_SEGMENTS: &[Segment] = &[
-        Segment { from: DOWN_NORMAL, to: DOWN_POINTER_OVER, start: 0.0, end: 0.0 },
-        Segment { from: DOWN_NORMAL, to: DOWN_PRESSED, start: 0.0, end: 9.05 },
-        Segment { from: DOWN_POINTER_OVER, to: DOWN_NORMAL, start: 0.0, end: 0.0 },
-        Segment { from: DOWN_POINTER_OVER, to: DOWN_PRESSED, start: 0.0, end: 9.05 },
-        Segment { from: DOWN_PRESSED, to: DOWN_NORMAL, start: 10.05, end: 28.05 },
-        Segment { from: DOWN_PRESSED, to: DOWN_POINTER_OVER, start: 10.05, end: 28.05 },
+        Segment {
+            from: DOWN_NORMAL,
+            to: DOWN_POINTER_OVER,
+            start: 0.0,
+            end: 0.0,
+        },
+        Segment {
+            from: DOWN_NORMAL,
+            to: DOWN_PRESSED,
+            start: 0.0,
+            end: 9.05,
+        },
+        Segment {
+            from: DOWN_POINTER_OVER,
+            to: DOWN_NORMAL,
+            start: 0.0,
+            end: 0.0,
+        },
+        Segment {
+            from: DOWN_POINTER_OVER,
+            to: DOWN_PRESSED,
+            start: 0.0,
+            end: 9.05,
+        },
+        Segment {
+            from: DOWN_PRESSED,
+            to: DOWN_NORMAL,
+            start: 10.05,
+            end: 28.05,
+        },
+        Segment {
+            from: DOWN_PRESSED,
+            to: DOWN_POINTER_OVER,
+            start: 10.05,
+            end: 28.05,
+        },
     ];
 
     #[derive(Clone, Copy)]
@@ -477,78 +610,423 @@ pub mod chevron {
     }
 
     const ROTATION: &[Key] = &[
-        Key { frame: 0.0, x: 180.0, y: 0.0, ease: Ease::Hold },
-        Key { frame: 15.0, x: 180.0, y: 0.0, ease: Ease::Hold },
-        Key { frame: 25.0, x: 0.0, y: 0.0, ease: Ease::Arrive },
-        Key { frame: 30.0, x: 180.0, y: 0.0, ease: Ease::Hold },
-        Key { frame: 40.0, x: 180.0, y: 0.0, ease: Ease::Hold },
-        Key { frame: 50.0, x: 0.0, y: 0.0, ease: Ease::Hold },
-        Key { frame: 65.0, x: 0.0, y: 0.0, ease: Ease::Hold },
-        Key { frame: 75.0, x: 180.0, y: 0.0, ease: Ease::Arrive },
-        Key { frame: 80.0, x: 0.0, y: 0.0, ease: Ease::Hold },
-        Key { frame: 90.0, x: 0.0, y: 0.0, ease: Ease::Hold },
-        Key { frame: 100.0, x: 180.0, y: 0.0, ease: Ease::Hold },
-        Key { frame: 109.0, x: 0.0, y: 0.0, ease: Ease::Arrive },
-        Key { frame: 110.0, x: 180.0, y: 0.0, ease: Ease::Hold },
-        Key { frame: 120.0, x: 180.0, y: 0.0, ease: Ease::Hold },
-        Key { frame: 130.0, x: 0.0, y: 0.0, ease: Ease::Hold },
-        Key { frame: 139.0, x: 180.0, y: 0.0, ease: Ease::Arrive },
-        Key { frame: 140.0, x: 0.0, y: 0.0, ease: Ease::Hold },
-        Key { frame: 150.0, x: 0.0, y: 0.0, ease: Ease::Hold },
-        Key { frame: 160.0, x: 180.0, y: 0.0, ease: Ease::Hold },
-        Key { frame: 169.0, x: 0.0, y: 0.0, ease: Ease::Arrive },
-        Key { frame: 170.0, x: 180.0, y: 0.0, ease: Ease::Hold },
-        Key { frame: 175.0, x: 180.0, y: 0.0, ease: Ease::Hold },
-        Key { frame: 185.0, x: 0.0, y: 0.0, ease: Ease::Arrive },
-        Key { frame: 190.0, x: 180.0, y: 0.0, ease: Ease::Hold },
-        Key { frame: 195.0, x: 180.0, y: 0.0, ease: Ease::Hold },
-        Key { frame: 205.0, x: 0.0, y: 0.0, ease: Ease::Arrive },
-        Key { frame: 210.0, x: 0.0, y: 0.0, ease: Ease::Hold },
-        Key { frame: 219.0, x: 180.0, y: 0.0, ease: Ease::Arrive },
-        Key { frame: 220.0, x: 0.0, y: 0.0, ease: Ease::Hold },
-        Key { frame: 225.0, x: 0.0, y: 0.0, ease: Ease::Hold },
-        Key { frame: 235.0, x: 180.0, y: 0.0, ease: Ease::Arrive },
-        Key { frame: 240.0, x: 0.0, y: 0.0, ease: Ease::Hold },
-        Key { frame: 245.0, x: 0.0, y: 0.0, ease: Ease::Hold },
-        Key { frame: 255.0, x: 180.0, y: 0.0, ease: Ease::Arrive },
+        Key {
+            frame: 0.0,
+            x: 180.0,
+            y: 0.0,
+            ease: Ease::Hold,
+        },
+        Key {
+            frame: 15.0,
+            x: 180.0,
+            y: 0.0,
+            ease: Ease::Hold,
+        },
+        Key {
+            frame: 25.0,
+            x: 0.0,
+            y: 0.0,
+            ease: Ease::Arrive,
+        },
+        Key {
+            frame: 30.0,
+            x: 180.0,
+            y: 0.0,
+            ease: Ease::Hold,
+        },
+        Key {
+            frame: 40.0,
+            x: 180.0,
+            y: 0.0,
+            ease: Ease::Hold,
+        },
+        Key {
+            frame: 50.0,
+            x: 0.0,
+            y: 0.0,
+            ease: Ease::Hold,
+        },
+        Key {
+            frame: 65.0,
+            x: 0.0,
+            y: 0.0,
+            ease: Ease::Hold,
+        },
+        Key {
+            frame: 75.0,
+            x: 180.0,
+            y: 0.0,
+            ease: Ease::Arrive,
+        },
+        Key {
+            frame: 80.0,
+            x: 0.0,
+            y: 0.0,
+            ease: Ease::Hold,
+        },
+        Key {
+            frame: 90.0,
+            x: 0.0,
+            y: 0.0,
+            ease: Ease::Hold,
+        },
+        Key {
+            frame: 100.0,
+            x: 180.0,
+            y: 0.0,
+            ease: Ease::Hold,
+        },
+        Key {
+            frame: 109.0,
+            x: 0.0,
+            y: 0.0,
+            ease: Ease::Arrive,
+        },
+        Key {
+            frame: 110.0,
+            x: 180.0,
+            y: 0.0,
+            ease: Ease::Hold,
+        },
+        Key {
+            frame: 120.0,
+            x: 180.0,
+            y: 0.0,
+            ease: Ease::Hold,
+        },
+        Key {
+            frame: 130.0,
+            x: 0.0,
+            y: 0.0,
+            ease: Ease::Hold,
+        },
+        Key {
+            frame: 139.0,
+            x: 180.0,
+            y: 0.0,
+            ease: Ease::Arrive,
+        },
+        Key {
+            frame: 140.0,
+            x: 0.0,
+            y: 0.0,
+            ease: Ease::Hold,
+        },
+        Key {
+            frame: 150.0,
+            x: 0.0,
+            y: 0.0,
+            ease: Ease::Hold,
+        },
+        Key {
+            frame: 160.0,
+            x: 180.0,
+            y: 0.0,
+            ease: Ease::Hold,
+        },
+        Key {
+            frame: 169.0,
+            x: 0.0,
+            y: 0.0,
+            ease: Ease::Arrive,
+        },
+        Key {
+            frame: 170.0,
+            x: 180.0,
+            y: 0.0,
+            ease: Ease::Hold,
+        },
+        Key {
+            frame: 175.0,
+            x: 180.0,
+            y: 0.0,
+            ease: Ease::Hold,
+        },
+        Key {
+            frame: 185.0,
+            x: 0.0,
+            y: 0.0,
+            ease: Ease::Arrive,
+        },
+        Key {
+            frame: 190.0,
+            x: 180.0,
+            y: 0.0,
+            ease: Ease::Hold,
+        },
+        Key {
+            frame: 195.0,
+            x: 180.0,
+            y: 0.0,
+            ease: Ease::Hold,
+        },
+        Key {
+            frame: 205.0,
+            x: 0.0,
+            y: 0.0,
+            ease: Ease::Arrive,
+        },
+        Key {
+            frame: 210.0,
+            x: 0.0,
+            y: 0.0,
+            ease: Ease::Hold,
+        },
+        Key {
+            frame: 219.0,
+            x: 180.0,
+            y: 0.0,
+            ease: Ease::Arrive,
+        },
+        Key {
+            frame: 220.0,
+            x: 0.0,
+            y: 0.0,
+            ease: Ease::Hold,
+        },
+        Key {
+            frame: 225.0,
+            x: 0.0,
+            y: 0.0,
+            ease: Ease::Hold,
+        },
+        Key {
+            frame: 235.0,
+            x: 180.0,
+            y: 0.0,
+            ease: Ease::Arrive,
+        },
+        Key {
+            frame: 240.0,
+            x: 0.0,
+            y: 0.0,
+            ease: Ease::Hold,
+        },
+        Key {
+            frame: 245.0,
+            x: 0.0,
+            y: 0.0,
+            ease: Ease::Hold,
+        },
+        Key {
+            frame: 255.0,
+            x: 180.0,
+            y: 0.0,
+            ease: Ease::Arrive,
+        },
     ];
 
     const OFFSET: &[Key] = &[
-        Key { frame: 0.0, x: 24.0, y: 24.0, ease: Ease::Hold },
-        Key { frame: 10.0, x: 24.0, y: 26.0, ease: Ease::Arrive },
-        Key { frame: 15.0, x: 24.0, y: 18.0, ease: Ease::AnticipateUp },
-        Key { frame: 29.0, x: 24.171, y: 23.923, ease: Ease::Settle },
-        Key { frame: 30.0, x: 24.0, y: 24.0, ease: Ease::Hold },
-        Key { frame: 40.0, x: 24.0, y: 24.0, ease: Ease::Hold },
-        Key { frame: 49.0, x: 24.0, y: 26.0, ease: Ease::Arrive },
-        Key { frame: 50.0, x: 24.0, y: 24.0, ease: Ease::Hold },
-        Key { frame: 60.0, x: 24.0, y: 22.0, ease: Ease::Arrive },
-        Key { frame: 65.0, x: 24.0, y: 30.0, ease: Ease::AnticipateDown },
-        Key { frame: 79.0, x: 24.0, y: 24.0, ease: Ease::Settle },
-        Key { frame: 90.0, x: 24.0, y: 24.0, ease: Ease::Hold },
-        Key { frame: 99.0, x: 24.0, y: 22.0, ease: Ease::Arrive },
-        Key { frame: 100.0, x: 24.0, y: 24.0, ease: Ease::Hold },
-        Key { frame: 120.0, x: 24.0, y: 24.0, ease: Ease::Hold },
-        Key { frame: 129.0, x: 24.0, y: 26.0, ease: Ease::Arrive },
-        Key { frame: 130.0, x: 24.0, y: 24.0, ease: Ease::Hold },
-        Key { frame: 150.0, x: 24.0, y: 24.0, ease: Ease::Hold },
-        Key { frame: 159.0, x: 24.0, y: 22.0, ease: Ease::Arrive },
-        Key { frame: 160.0, x: 24.0, y: 26.0, ease: Ease::Hold },
-        Key { frame: 169.0, x: 24.0, y: 22.0, ease: Ease::Arrive },
-        Key { frame: 170.0, x: 24.0, y: 26.0, ease: Ease::Hold },
-        Key { frame: 175.0, x: 24.0, y: 18.0, ease: Ease::AnticipateUp },
-        Key { frame: 189.0, x: 24.171, y: 23.923, ease: Ease::Settle },
-        Key { frame: 190.0, x: 24.0, y: 26.0, ease: Ease::Hold },
-        Key { frame: 195.0, x: 24.0, y: 18.0, ease: Ease::AnticipateUp },
-        Key { frame: 209.0, x: 24.171, y: 23.923, ease: Ease::Settle },
-        Key { frame: 210.0, x: 24.0, y: 22.0, ease: Ease::Hold },
-        Key { frame: 219.0, x: 24.0, y: 26.0, ease: Ease::Arrive },
-        Key { frame: 220.0, x: 24.0, y: 22.0, ease: Ease::Hold },
-        Key { frame: 225.0, x: 24.0, y: 30.0, ease: Ease::AnticipateDown },
-        Key { frame: 239.0, x: 24.0, y: 24.0, ease: Ease::Settle },
-        Key { frame: 240.0, x: 24.0, y: 22.0, ease: Ease::Hold },
-        Key { frame: 245.0, x: 24.0, y: 30.0, ease: Ease::AnticipateDown },
-        Key { frame: 259.0, x: 24.0, y: 24.0, ease: Ease::Settle },
+        Key {
+            frame: 0.0,
+            x: 24.0,
+            y: 24.0,
+            ease: Ease::Hold,
+        },
+        Key {
+            frame: 10.0,
+            x: 24.0,
+            y: 26.0,
+            ease: Ease::Arrive,
+        },
+        Key {
+            frame: 15.0,
+            x: 24.0,
+            y: 18.0,
+            ease: Ease::AnticipateUp,
+        },
+        Key {
+            frame: 29.0,
+            x: 24.171,
+            y: 23.923,
+            ease: Ease::Settle,
+        },
+        Key {
+            frame: 30.0,
+            x: 24.0,
+            y: 24.0,
+            ease: Ease::Hold,
+        },
+        Key {
+            frame: 40.0,
+            x: 24.0,
+            y: 24.0,
+            ease: Ease::Hold,
+        },
+        Key {
+            frame: 49.0,
+            x: 24.0,
+            y: 26.0,
+            ease: Ease::Arrive,
+        },
+        Key {
+            frame: 50.0,
+            x: 24.0,
+            y: 24.0,
+            ease: Ease::Hold,
+        },
+        Key {
+            frame: 60.0,
+            x: 24.0,
+            y: 22.0,
+            ease: Ease::Arrive,
+        },
+        Key {
+            frame: 65.0,
+            x: 24.0,
+            y: 30.0,
+            ease: Ease::AnticipateDown,
+        },
+        Key {
+            frame: 79.0,
+            x: 24.0,
+            y: 24.0,
+            ease: Ease::Settle,
+        },
+        Key {
+            frame: 90.0,
+            x: 24.0,
+            y: 24.0,
+            ease: Ease::Hold,
+        },
+        Key {
+            frame: 99.0,
+            x: 24.0,
+            y: 22.0,
+            ease: Ease::Arrive,
+        },
+        Key {
+            frame: 100.0,
+            x: 24.0,
+            y: 24.0,
+            ease: Ease::Hold,
+        },
+        Key {
+            frame: 120.0,
+            x: 24.0,
+            y: 24.0,
+            ease: Ease::Hold,
+        },
+        Key {
+            frame: 129.0,
+            x: 24.0,
+            y: 26.0,
+            ease: Ease::Arrive,
+        },
+        Key {
+            frame: 130.0,
+            x: 24.0,
+            y: 24.0,
+            ease: Ease::Hold,
+        },
+        Key {
+            frame: 150.0,
+            x: 24.0,
+            y: 24.0,
+            ease: Ease::Hold,
+        },
+        Key {
+            frame: 159.0,
+            x: 24.0,
+            y: 22.0,
+            ease: Ease::Arrive,
+        },
+        Key {
+            frame: 160.0,
+            x: 24.0,
+            y: 26.0,
+            ease: Ease::Hold,
+        },
+        Key {
+            frame: 169.0,
+            x: 24.0,
+            y: 22.0,
+            ease: Ease::Arrive,
+        },
+        Key {
+            frame: 170.0,
+            x: 24.0,
+            y: 26.0,
+            ease: Ease::Hold,
+        },
+        Key {
+            frame: 175.0,
+            x: 24.0,
+            y: 18.0,
+            ease: Ease::AnticipateUp,
+        },
+        Key {
+            frame: 189.0,
+            x: 24.171,
+            y: 23.923,
+            ease: Ease::Settle,
+        },
+        Key {
+            frame: 190.0,
+            x: 24.0,
+            y: 26.0,
+            ease: Ease::Hold,
+        },
+        Key {
+            frame: 195.0,
+            x: 24.0,
+            y: 18.0,
+            ease: Ease::AnticipateUp,
+        },
+        Key {
+            frame: 209.0,
+            x: 24.171,
+            y: 23.923,
+            ease: Ease::Settle,
+        },
+        Key {
+            frame: 210.0,
+            x: 24.0,
+            y: 22.0,
+            ease: Ease::Hold,
+        },
+        Key {
+            frame: 219.0,
+            x: 24.0,
+            y: 26.0,
+            ease: Ease::Arrive,
+        },
+        Key {
+            frame: 220.0,
+            x: 24.0,
+            y: 22.0,
+            ease: Ease::Hold,
+        },
+        Key {
+            frame: 225.0,
+            x: 24.0,
+            y: 30.0,
+            ease: Ease::AnticipateDown,
+        },
+        Key {
+            frame: 239.0,
+            x: 24.0,
+            y: 24.0,
+            ease: Ease::Settle,
+        },
+        Key {
+            frame: 240.0,
+            x: 24.0,
+            y: 22.0,
+            ease: Ease::Hold,
+        },
+        Key {
+            frame: 245.0,
+            x: 24.0,
+            y: 30.0,
+            ease: Ease::AnticipateDown,
+        },
+        Key {
+            frame: 259.0,
+            x: 24.0,
+            y: 24.0,
+            ease: Ease::Settle,
+        },
     ];
 
     fn eval_ease(ease: Ease, t: f32) -> f32 {
@@ -587,7 +1065,13 @@ pub mod chevron {
     }
 
     impl IconPlayback {
-        fn advance(&mut self, segments: &[Segment], state: u8, now: f64, animate: bool) -> (f32, bool) {
+        fn advance(
+            &mut self,
+            segments: &[Segment],
+            state: u8,
+            now: f64,
+            animate: bool,
+        ) -> (f32, bool) {
             if !self.initialized {
                 self.initialized = true;
                 self.state = state;
@@ -806,7 +1290,13 @@ impl NavIndicatorAnim {
         let forward = self.current_y >= self.prev_y;
 
         let first = cubic_bezier((t / stretch).min(1.0), 0.9, 0.1, 1.0, 0.2);
-        let second = cubic_bezier(((t - stretch) / (1.0 - stretch)).max(0.0), 0.1, 0.9, 0.2, 1.0);
+        let second = cubic_bezier(
+            ((t - stretch) / (1.0 - stretch)).max(0.0),
+            0.1,
+            0.9,
+            0.2,
+            1.0,
+        );
 
         if forward {
             let lead = lerpf(self.prev_y + pill_len, self.current_y + pill_len, first);
@@ -1003,7 +1493,12 @@ pub fn frame_duration_for(kind: NavTransitionKind, outgoing: bool, is_back: bool
     }
 }
 
-pub fn eval_frame_pose(kind: NavTransitionKind, outgoing: bool, is_back: bool, el: f64) -> FramePose {
+pub fn eval_frame_pose(
+    kind: NavTransitionKind,
+    outgoing: bool,
+    is_back: bool,
+    el: f64,
+) -> FramePose {
     let mut pose = FramePose::default();
     match kind {
         NavTransitionKind::Suppress => {}
@@ -1374,7 +1869,12 @@ impl ThemeTransitionListState {
         for (slot, &id) in ids.iter().enumerate() {
             match self.known_slots.get(&id).copied() {
                 None => {
-                    if animate && !matches!(kind, ThemeTransitionKind::None | ThemeTransitionKind::Reorder) {
+                    if animate
+                        && !matches!(
+                            kind,
+                            ThemeTransitionKind::None | ThemeTransitionKind::Reorder
+                        )
+                    {
                         let from_y = match kind {
                             ThemeTransitionKind::Popup => 40.0,
                             _ => 28.0,
@@ -1419,7 +1919,12 @@ impl ThemeTransitionListState {
             if !ids.contains(&old_id) {
                 self.known_slots.remove(&old_id);
                 self.anims.remove(&old_id);
-                if animate && !matches!(kind, ThemeTransitionKind::None | ThemeTransitionKind::Reorder) {
+                if animate
+                    && !matches!(
+                        kind,
+                        ThemeTransitionKind::None | ThemeTransitionKind::Reorder
+                    )
+                {
                     self.retiring.push((
                         old_id,
                         ThemeItemAnim {
@@ -1517,6 +2022,8 @@ pub struct FluentAnimator {
     pub frames: HashMap<u64, FrameTransitionState>,
     pub connected: HashMap<u64, ConnectedFlightState>,
     pub theme_lists: HashMap<u64, ThemeTransitionListState>,
+    pub anchor_bounds: HashMap<u64, Bounds<Pixels>>,
+    pub popup_scrolls: HashMap<u64, ScrollHandle>,
 }
 
 impl Global for FluentAnimator {}
@@ -1534,6 +2041,8 @@ impl Default for FluentAnimator {
             frames: HashMap::new(),
             connected: HashMap::new(),
             theme_lists: HashMap::new(),
+            anchor_bounds: HashMap::new(),
+            popup_scrolls: HashMap::new(),
         }
     }
 }
@@ -1603,6 +2112,28 @@ impl FluentAnimator {
         }
     }
 
+    pub fn set_anchor_bounds(key: u64, bounds: Bounds<Pixels>, cx: &mut App) {
+        if !cx.has_global::<Self>() {
+            return;
+        }
+        Self::global_mut(cx).anchor_bounds.insert(key, bounds);
+    }
+
+    pub fn anchor_bounds(key: u64, cx: &App) -> Option<Bounds<Pixels>> {
+        if !cx.has_global::<Self>() {
+            return None;
+        }
+        Self::global(cx).anchor_bounds.get(&key).copied()
+    }
+
+    pub fn popup_scroll_handle(key: u64, cx: &mut App) -> ScrollHandle {
+        Self::global_mut(cx)
+            .popup_scrolls
+            .entry(key)
+            .or_insert_with(ScrollHandle::new)
+            .clone()
+    }
+
     /// Update 4-channel state animation (`flux_rec_animstate`) and schedule next frame if animating.
     pub fn step_control_states(
         key: u64,
@@ -1621,10 +2152,18 @@ impl FluentAnimator {
         let foc_t = if enabled && focused { 1.0 } else { 0.0 };
         let chk_t = if checked { 1.0 } else { 0.0 };
 
-        let (hover, a0) = ce.hover.update(hov_t, ANIM_NORMAL_SECS, now, Easing::OutQuad, animate);
-        let (press, a1) = ce.press.update(prs_t, ANIM_PRESS_SECS, now, Easing::OutQuad, animate);
-        let (focus, a2) = ce.focus.update(foc_t, ANIM_NORMAL_SECS, now, Easing::OutQuad, animate);
-        let (check, a3) = ce.check.update(chk_t, ANIM_FAST_SECS, now, Easing::OutQuad, animate);
+        let (hover, a0) = ce
+            .hover
+            .update(hov_t, ANIM_NORMAL_SECS, now, Easing::OutQuad, animate);
+        let (press, a1) = ce
+            .press
+            .update(prs_t, ANIM_PRESS_SECS, now, Easing::OutQuad, animate);
+        let (focus, a2) = ce
+            .focus
+            .update(foc_t, ANIM_NORMAL_SECS, now, Easing::OutQuad, animate);
+        let (check, a3) = ce
+            .check
+            .update(chk_t, ANIM_FAST_SECS, now, Easing::OutQuad, animate);
         let active = a0 || a1 || a2 || a3;
         if active {
             Self::schedule_frame(window, cx);
@@ -1689,17 +2228,13 @@ impl FluentAnimator {
         } else {
             (4.0 / 60.0, Easing::Bezier(0.167, 0.167, 0.833, 0.833))
         };
-        let (v, active) = ce
-            .check_trim
-            .update(if checked { 1.0 } else { 0.0 }, dur, now, ease, animate);
+        let (v, active) =
+            ce.check_trim
+                .update(if checked { 1.0 } else { 0.0 }, dur, now, ease, animate);
         if active {
             Self::schedule_frame(window, cx);
         }
-        if checked {
-            (0.0, v)
-        } else {
-            (1.0 - v, 1.0)
-        }
+        if checked { (0.0, v) } else { (1.0 - v, 1.0) }
     }
 
     /// Exact Slider inner thumb scale animation from `flux_value_record.c::slider_thumb_scale`.

@@ -1,14 +1,15 @@
 use std::rc::Rc;
 
 use gpui::{
-    App, ElementId, Entity, Focusable, FontWeight, Hsla, InteractiveElement, IntoElement,
-    KeyDownEvent, MouseButton, MouseDownEvent, MouseUpEvent, ParentElement, PathBuilder,
-    RenderOnce, SharedString, StatefulInteractiveElement, Styled, Window, anchored, canvas,
-    deferred, div, hsla, point, px,
+    App, Bounds, DispatchPhase, ElementId, Entity, Focusable, FontWeight, Global, HitboxBehavior,
+    Hsla, InteractiveElement, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, ParentElement, PathBuilder, RenderOnce, SharedString,
+    StatefulInteractiveElement, Styled, Window, anchored, canvas, deferred, div, hsla, point, px,
 };
 
 use crate::controls::primitives::{
-    PopupAnimStyle, control_chrome_layer, eval_popup_split_frame, step_popup_open_progress,
+    PopupAnimStyle, PopupPlacement, anchor_bounds_tracker, compute_combo_centered_layout,
+    compute_popup_position, control_chrome_layer, eval_popup_split_frame, step_popup_open_progress,
 };
 use crate::controls::text_input::TextInputState;
 use crate::icon::font_icon;
@@ -196,14 +197,8 @@ impl RenderOnce for Button {
         };
 
         // Exact 83ms linear-sRGB fill transition (`flux_rec_tweenfill`)
-        let bg = FluentAnimator::step_color(
-            key,
-            target_bg,
-            ANIM_FAST_SECS,
-            Easing::OutQuad,
-            window,
-            cx,
-        );
+        let bg =
+            FluentAnimator::step_color(key, target_bg, ANIM_FAST_SECS, Easing::OutQuad, window, cx);
 
         let mut el = div()
             .id(self.id)
@@ -382,14 +377,22 @@ impl RenderOnce for HyperlinkButton {
         let colors = cx.fluent_theme().colors.clone();
         let st = FluentAnimator::step_control_states(key, self.enabled, false, false, window, cx);
         let bg = lerp_color(
-            lerp_color(gpui::transparent_black(), colors.subtle_fill_secondary, st.hover),
+            lerp_color(
+                gpui::transparent_black(),
+                colors.subtle_fill_secondary,
+                st.hover,
+            ),
             colors.subtle_fill_tertiary,
             st.press,
         );
         let fg = if !self.enabled {
             colors.accent_text_disabled
         } else {
-            lerp_color(colors.accent_text_primary, colors.accent_text_tertiary, st.press)
+            lerp_color(
+                colors.accent_text_primary,
+                colors.accent_text_tertiary,
+                st.press,
+            )
         };
 
         let mut el = div()
@@ -423,7 +426,10 @@ impl RenderOnce for HyperlinkButton {
     }
 }
 
-pub fn hyperlink_button(id: impl Into<ElementId>, label: impl Into<SharedString>) -> HyperlinkButton {
+pub fn hyperlink_button(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+) -> HyperlinkButton {
     HyperlinkButton::new(id, label)
 }
 
@@ -482,7 +488,11 @@ impl RenderOnce for DropDownButton {
             colors.ctrl_fill_disabled
         } else {
             lerp_color(
-                lerp_color(colors.ctrl_fill_default, colors.ctrl_fill_secondary, st.hover),
+                lerp_color(
+                    colors.ctrl_fill_default,
+                    colors.ctrl_fill_secondary,
+                    st.hover,
+                ),
                 colors.ctrl_fill_tertiary,
                 st.press,
             )
@@ -626,7 +636,8 @@ impl RenderOnce for SplitButton {
         } else {
             colors.ctrl_fill_default
         };
-        let bg = FluentAnimator::step_color(key, target_bg, ANIM_FAST_SECS, Easing::OutQuad, window, cx);
+        let bg =
+            FluentAnimator::step_color(key, target_bg, ANIM_FAST_SECS, Easing::OutQuad, window, cx);
 
         let (bg_hover, bg_active, border, sep, fg) = if !self.enabled {
             (
@@ -743,7 +754,10 @@ pub fn split_button(id: impl Into<ElementId>, label: impl Into<SharedString>) ->
     SplitButton::new(id, label)
 }
 
-pub fn toggle_split_button(id: impl Into<ElementId>, label: impl Into<SharedString>) -> SplitButton {
+pub fn toggle_split_button(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+) -> SplitButton {
     SplitButton::new(id, label)
 }
 
@@ -856,7 +870,11 @@ impl RenderOnce for CheckBox {
             }
         } else {
             let off_bg = lerp_color(
-                lerp_color(colors.ctrl_alt_fill_secondary, colors.ctrl_alt_fill_tertiary, st.hover),
+                lerp_color(
+                    colors.ctrl_alt_fill_secondary,
+                    colors.ctrl_alt_fill_tertiary,
+                    st.hover,
+                ),
                 colors.ctrl_alt_fill_quarternary,
                 st.press,
             );
@@ -925,11 +943,7 @@ impl RenderOnce for CheckBox {
                 if trim_to <= trim_from + 0.001 {
                     return;
                 }
-                const PTS: [(f32, f32); 3] = [
-                    (-15.172, 0.016),
-                    (-5.0, 10.188),
-                    (15.337, -10.337),
-                ];
+                const PTS: [(f32, f32); 3] = [(-15.172, 0.016), (-5.0, 10.188), (15.337, -10.337)];
                 let x = [
                     bx + check_map(PTS[0].0, 24.0),
                     bx + check_map(PTS[1].0, 24.0),
@@ -1069,14 +1083,8 @@ impl RenderOnce for RadioButton {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let key = anim_key(&self.id);
         let colors = cx.fluent_theme().colors.clone();
-        let st = FluentAnimator::step_control_states(
-            key,
-            self.enabled,
-            false,
-            self.checked,
-            window,
-            cx,
-        );
+        let st =
+            FluentAnimator::step_control_states(key, self.enabled, false, self.checked, window, cx);
 
         let (outer_bg, outer_border, dot_color) = if !self.enabled {
             if self.checked {
@@ -1094,7 +1102,11 @@ impl RenderOnce for RadioButton {
             }
         } else {
             let off_bg = lerp_color(
-                lerp_color(colors.ctrl_alt_fill_secondary, colors.ctrl_alt_fill_tertiary, st.hover),
+                lerp_color(
+                    colors.ctrl_alt_fill_secondary,
+                    colors.ctrl_alt_fill_tertiary,
+                    st.hover,
+                ),
                 colors.ctrl_alt_fill_quarternary,
                 st.press,
             );
@@ -1151,7 +1163,12 @@ impl RenderOnce for RadioButton {
             .items_center()
             .gap(px(metrics::RADIO_GAP))
             .child(circle)
-            .child(div().text_size(px(14.0)).text_color(label_fg).child(self.label));
+            .child(
+                div()
+                    .text_size(px(14.0))
+                    .text_color(label_fg)
+                    .child(self.label),
+            );
 
         if self.enabled {
             root = root
@@ -1328,14 +1345,8 @@ impl RenderOnce for ToggleSwitch {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let key = anim_key(&self.id);
         let colors = cx.fluent_theme().colors.clone();
-        let st = FluentAnimator::step_control_states(
-            key,
-            self.enabled,
-            false,
-            self.is_on,
-            window,
-            cx,
-        );
+        let st =
+            FluentAnimator::step_control_states(key, self.enabled, false, self.is_on, window, cx);
 
         let (off_n, off_h, off_p, on_n, on_h, on_p) = if self.enabled {
             (
@@ -1441,7 +1452,12 @@ impl RenderOnce for ToggleSwitch {
             .items_center()
             .gap(px(12.0))
             .child(track)
-            .child(div().text_size(px(14.0)).text_color(label_fg).child(state_label));
+            .child(
+                div()
+                    .text_size(px(14.0))
+                    .text_color(label_fg)
+                    .child(state_label),
+            );
 
         if self.enabled {
             row = row
@@ -1479,8 +1495,261 @@ pub fn toggle_switch(id: impl Into<ElementId>) -> ToggleSwitch {
     ToggleSwitch::new(id)
 }
 
+const SLIDER_DRAG_SLACK: f32 = 2.0;
+
+fn snap_slider(raw: f32, min: f32, max: f32, step: f32) -> f32 {
+    let max = max.max(min);
+    let span = max - min;
+    let step = if step <= f32::EPSILON { span } else { step };
+    if step <= f32::EPSILON {
+        return min;
+    }
+    let steps = ((raw - min) / step).round();
+    (min + steps * step).clamp(min, max)
+}
+
+fn slider_travel(width: f32, thumb: f32) -> f32 {
+    (width - thumb).max(1.0)
+}
+
+/// Map a pointer x to a value, with the thumb center traveling `[origin + thumb/2, origin + width - thumb/2]`.
+fn slider_value_from_x(
+    pointer_x: f32,
+    origin_x: f32,
+    width: f32,
+    thumb: f32,
+    min: f32,
+    max: f32,
+    step: f32,
+) -> f32 {
+    let travel = slider_travel(width, thumb);
+    let start = origin_x + thumb * 0.5;
+    let t = ((pointer_x - start) / travel).clamp(0.0, 1.0);
+    snap_slider(min + t * (max - min), min, max, step)
+}
+
+/// Thumb grab: keep the pointer-to-center offset and move the value by the pointer delta.
+fn slider_value_from_thumb_drag(
+    pointer_x: f32,
+    grab_x: f32,
+    value_at_start: f32,
+    width: f32,
+    thumb: f32,
+    min: f32,
+    max: f32,
+    step: f32,
+) -> f32 {
+    let travel = slider_travel(width, thumb);
+    let delta = (pointer_x - grab_x) / travel * (max - min);
+    snap_slider(value_at_start + delta, min, max, step)
+}
+
+fn slider_pointer_on_thumb(
+    pointer_x: f32,
+    pointer_y: f32,
+    bounds: Bounds<gpui::Pixels>,
+    width: f32,
+    visual_pct: f32,
+    thumb: f32,
+) -> bool {
+    let travel = slider_travel(width, thumb);
+    let center_x = f32::from(bounds.origin.x) + thumb * 0.5 + visual_pct.clamp(0.0, 1.0) * travel;
+    let center_y = f32::from(bounds.origin.y) + f32::from(bounds.size.height) * 0.5;
+    let radius = thumb * 0.5;
+    (pointer_x - center_x).abs() <= radius && (pointer_y - center_y).abs() <= radius
+}
+
+struct SliderCapture {
+    key: u64,
+    from_thumb: bool,
+    origin_x: f32,
+    value_at_start: f32,
+    last: f32,
+    tracking: bool,
+    min: f32,
+    max: f32,
+    step: f32,
+    on_change: Option<FloatCallback>,
+}
+
+struct SliderPointer {
+    capture: Option<SliderCapture>,
+}
+
+impl Global for SliderPointer {}
+
+impl Default for SliderPointer {
+    fn default() -> Self {
+        Self { capture: None }
+    }
+}
+
+impl SliderPointer {
+    fn global_mut(cx: &mut App) -> &mut Self {
+        if !cx.has_global::<Self>() {
+            cx.set_global(Self::default());
+        }
+        cx.global_mut::<Self>()
+    }
+
+    fn is_tracking(key: u64, cx: &App) -> bool {
+        cx.try_global::<Self>()
+            .and_then(|state| state.capture.as_ref())
+            .is_some_and(|cap| cap.key == key && cap.tracking)
+    }
+
+    fn begin(
+        key: u64,
+        pointer_x: f32,
+        pointer_y: f32,
+        bounds: Bounds<gpui::Pixels>,
+        width: f32,
+        thumb: f32,
+        visual_pct: f32,
+        value: f32,
+        min: f32,
+        max: f32,
+        step: f32,
+        on_change: Option<FloatCallback>,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let previous = cx
+            .try_global::<Self>()
+            .and_then(|state| state.capture.as_ref().map(|cap| cap.key))
+            .filter(|prev| *prev != key);
+        if let Some(prev) = previous {
+            FluentAnimator::set_pressed(prev, false, window, cx);
+        }
+
+        let on_thumb =
+            slider_pointer_on_thumb(pointer_x, pointer_y, bounds, width, visual_pct, thumb);
+        let value_at_start = if on_thumb {
+            min + visual_pct.clamp(0.0, 1.0) * (max - min)
+        } else {
+            value
+        };
+        Self::global_mut(cx).capture = Some(SliderCapture {
+            key,
+            from_thumb: on_thumb,
+            origin_x: pointer_x,
+            value_at_start,
+            last: value,
+            tracking: false,
+            min,
+            max,
+            step,
+            on_change,
+        });
+        FluentAnimator::set_pressed(key, true, window, cx);
+        if !on_thumb {
+            let snapped = slider_value_from_x(
+                pointer_x,
+                f32::from(bounds.origin.x),
+                width,
+                thumb,
+                min,
+                max,
+                step,
+            );
+            Self::commit(key, snapped, window, cx);
+        }
+    }
+
+    fn drag_to(
+        key: u64,
+        pointer_x: f32,
+        origin_x: f32,
+        width: f32,
+        thumb: f32,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let armed = cx
+            .try_global::<Self>()
+            .and_then(|state| state.capture.as_ref())
+            .is_some_and(|cap| cap.key == key);
+        if !armed {
+            return;
+        }
+
+        let mut snapped_out = None;
+        let mut callback = None;
+        let mut refresh = false;
+        {
+            let cap = Self::global_mut(cx).capture.as_mut().unwrap();
+            if !cap.tracking {
+                if (pointer_x - cap.origin_x).abs() < SLIDER_DRAG_SLACK {
+                    return;
+                }
+                cap.tracking = true;
+                refresh = true;
+            }
+            let snapped = if cap.from_thumb {
+                slider_value_from_thumb_drag(
+                    pointer_x,
+                    cap.origin_x,
+                    cap.value_at_start,
+                    width,
+                    thumb,
+                    cap.min,
+                    cap.max,
+                    cap.step,
+                )
+            } else {
+                slider_value_from_x(
+                    pointer_x, origin_x, width, thumb, cap.min, cap.max, cap.step,
+                )
+            };
+            if (cap.last - snapped).abs() > 1e-4 {
+                cap.last = snapped;
+                snapped_out = Some(snapped);
+                callback = cap.on_change.clone();
+                refresh = true;
+            }
+        }
+        if refresh {
+            window.refresh();
+        }
+        if let (Some(snapped), Some(cb)) = (snapped_out, callback) {
+            cb(snapped, window, cx);
+        }
+    }
+
+    fn commit(key: u64, snapped: f32, window: &mut Window, cx: &mut App) {
+        let callback = {
+            let Some(cap) = Self::global_mut(cx).capture.as_mut() else {
+                return;
+            };
+            if cap.key != key || (cap.last - snapped).abs() <= 1e-4 {
+                return;
+            }
+            cap.last = snapped;
+            cap.on_change.clone()
+        };
+        if let Some(cb) = callback {
+            cb(snapped, window, cx);
+        }
+    }
+
+    fn end_any(window: &mut Window, cx: &mut App) {
+        let key = {
+            let Some(cap) = cx
+                .try_global::<Self>()
+                .and_then(|state| state.capture.as_ref())
+            else {
+                return;
+            };
+            cap.key
+        };
+        cx.global_mut::<Self>().capture = None;
+        FluentAnimator::set_pressed(key, false, window, cx);
+    }
+}
+
 /// WinUI 3 `Slider` with exact `flux_value_record.c` inner thumb scale animation
 /// (`0.86` normal -> `1.167` hover -> `0.71` pressed) + smooth value glide.
+/// Dragging the thumb keeps the grab offset; clicking the track jumps to that point.
 #[derive(IntoElement)]
 pub struct Slider {
     id: ElementId,
@@ -1559,7 +1828,13 @@ impl RenderOnce for Slider {
         let colors = cx.fluent_theme().colors.clone();
         let span = (self.max - self.min).max(1e-5);
         let target_pct = clamp01((self.value - self.min) / span);
-        let pct = FluentAnimator::step_scalar(key, target_pct, 0.110, Easing::OutQuad, window, cx);
+        // While the pointer is dragging, skip the value glide so the thumb stays under the cursor.
+        let glide = if SliderPointer::is_tracking(key, cx) {
+            0.0
+        } else {
+            0.110
+        };
+        let pct = FluentAnimator::step_scalar(key, target_pct, glide, Easing::OutQuad, window, cx);
         let thumb_scale = FluentAnimator::step_slider_scale(key, self.enabled, window, cx);
 
         let accent = if self.enabled {
@@ -1571,45 +1846,93 @@ impl RenderOnce for Slider {
         let thumb_outer = colors.ctrl_solid_fill_default;
         let thumb_border = colors.ctrl_stroke_secondary;
         let width = self.width;
+        let track_h = 28.0;
         let thumb_size = metrics::SLIDER_THUMB_OUTER;
         let inner_d = metrics::SLIDER_THUMB_INNER * thumb_scale;
         let thumb_left = pct * (width - thumb_size);
+        let thumb_top = (track_h - thumb_size) * 0.5;
 
-        let id_str = self.id.to_string();
-        let segments: usize = 24;
         let min = self.min;
         let max = self.max;
         let step = self.step;
+        let value = self.value;
         let enabled = self.enabled;
         let on_change = self.on_change;
 
-        let mut hit_row = div().absolute().inset_0().flex().items_center();
-        for s in 0..=segments {
-            let ratio = s as f32 / segments as f32;
-            let raw = min + ratio * (max - min);
-            let snapped = ((raw / step).round() * step).clamp(min, max);
-            let cb = on_change.clone();
-            let mut seg = div()
-                .id(ElementId::Name(format!("{id_str}-seg-{s}").into()))
-                .flex_1()
-                .h_full();
-            if enabled {
-                seg = seg.cursor_pointer();
-                if let Some(cb) = cb {
-                    seg = seg.on_mouse_down(MouseButton::Left, move |_: &MouseDownEvent, w, cx| {
-                        FluentAnimator::set_pressed(key, true, w, cx);
-                        cb(snapped, w, cx);
-                    });
-                }
-            }
-            hit_row = hit_row.child(seg);
-        }
+        let pointer_layer = canvas(
+            |bounds, window, _cx| window.insert_hitbox(bounds, HitboxBehavior::Normal),
+            move |bounds, hitbox, window, _cx| {
+                let origin_x = f32::from(bounds.origin.x);
+                window.on_mouse_event({
+                    let on_change = on_change.clone();
+                    let hitbox = hitbox.clone();
+                    move |event: &MouseDownEvent, phase, window, cx| {
+                        if phase != DispatchPhase::Bubble
+                            || event.button != MouseButton::Left
+                            || !hitbox.is_hovered(window)
+                        {
+                            return;
+                        }
+                        cx.stop_propagation();
+                        if !enabled {
+                            return;
+                        }
+                        SliderPointer::begin(
+                            key,
+                            f32::from(event.position.x),
+                            f32::from(event.position.y),
+                            bounds,
+                            width,
+                            thumb_size,
+                            pct,
+                            value,
+                            min,
+                            max,
+                            step,
+                            on_change.clone(),
+                            window,
+                            cx,
+                        );
+                    }
+                });
+                window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
+                    if phase != DispatchPhase::Bubble {
+                        return;
+                    }
+                    // Button-up moves release a drag that never saw mouse-up (for example after
+                    // the pointer left the window). Real drags report the left button via MK_LBUTTON.
+                    if !event.dragging() {
+                        SliderPointer::end_any(window, cx);
+                        return;
+                    }
+                    SliderPointer::drag_to(
+                        key,
+                        f32::from(event.position.x),
+                        origin_x,
+                        width,
+                        thumb_size,
+                        window,
+                        cx,
+                    );
+                });
+                window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
+                    if phase == DispatchPhase::Bubble && event.button == MouseButton::Left {
+                        SliderPointer::end_any(window, cx);
+                    }
+                });
+            },
+        )
+        .absolute()
+        .left(px(0.0))
+        .top(px(0.0))
+        .w(px(width))
+        .h(px(track_h));
 
         let mut track = div()
             .id(self.id)
             .relative()
             .w(px(width))
-            .h(px(28.0))
+            .h(px(track_h))
             .flex()
             .items_center()
             .child(
@@ -1621,10 +1944,12 @@ impl RenderOnce for Slider {
                     .overflow_hidden()
                     .child(div().h_full().w(gpui::relative(pct)).bg(accent)),
             )
+            .child(pointer_layer)
             .child(
                 div()
                     .absolute()
                     .left(px(thumb_left))
+                    .top(px(thumb_top))
                     .size(px(thumb_size))
                     .rounded_full()
                     .bg(thumb_outer)
@@ -1635,18 +1960,12 @@ impl RenderOnce for Slider {
                     .items_center()
                     .justify_center()
                     .child(div().size(px(inner_d)).rounded_full().bg(accent)),
-            )
-            .child(hit_row);
+            );
 
         if enabled {
             track = track
-                .on_hover(move |h, w, cx| FluentAnimator::set_hovered(key, *h, w, cx))
-                .on_mouse_up(MouseButton::Left, move |_: &MouseUpEvent, w, cx| {
-                    FluentAnimator::set_pressed(key, false, w, cx);
-                })
-                .on_mouse_up_out(MouseButton::Left, move |_: &MouseUpEvent, w, cx| {
-                    FluentAnimator::set_pressed(key, false, w, cx);
-                });
+                .cursor_pointer()
+                .on_hover(move |h, w, cx| FluentAnimator::set_hovered(key, *h, w, cx));
         }
 
         let mut col = div().flex().flex_col().gap(px(4.0));
@@ -1847,14 +2166,8 @@ impl RenderOnce for ComboBox {
                 },
             )
         };
-        let bg = FluentAnimator::step_color(
-            key,
-            target_bg,
-            ANIM_FAST_SECS,
-            Easing::OutQuad,
-            window,
-            cx,
-        );
+        let bg =
+            FluentAnimator::step_color(key, target_bg, ANIM_FAST_SECS, Easing::OutQuad, window, cx);
         let chevron_fg = if self.enabled {
             colors.text_secondary
         } else {
@@ -1885,7 +2198,8 @@ impl RenderOnce for ComboBox {
                 false,
                 is_dark,
                 colors.clone(),
-            ));
+            ))
+            .child(anchor_bounds_tracker(key));
 
         if let Some(w) = self.width {
             trigger = trigger.w(px(w));
@@ -1912,8 +2226,7 @@ impl RenderOnce for ComboBox {
                             .child(self.placeholder.clone()),
                     )
                     .children(
-                        edit_focused
-                            .then(|| div().w(px(1.5)).h(px(16.0)).bg(accent).ml(px(1.0))),
+                        edit_focused.then(|| div().w(px(1.5)).h(px(16.0)).bg(accent).ml(px(1.0))),
                     )
             } else {
                 let safe_cursor = if edit_text.is_char_boundary(edit_cursor) {
@@ -1967,8 +2280,8 @@ impl RenderOnce for ComboBox {
                         let fh = state_for_focus.read(cx).focus_handle(cx);
                         w.focus(&fh, cx);
                     })
-                    .on_key_down(move |ev: &KeyDownEvent, w, cx| {
-                        match ev.keystroke.key.as_str() {
+                    .on_key_down(
+                        move |ev: &KeyDownEvent, w, cx| match ev.keystroke.key.as_str() {
                             "enter" => {
                                 let text = state_for_key.read(cx).text().trim().to_string();
                                 if !text.is_empty() {
@@ -2008,8 +2321,8 @@ impl RenderOnce for ComboBox {
                             _ => {
                                 state_for_key.update(cx, |s, cx| s.handle_key_down(ev, w, cx));
                             }
-                        }
-                    });
+                        },
+                    );
             }
 
             let on_toggle_btn = on_toggle.clone();
@@ -2048,29 +2361,26 @@ impl RenderOnce for ComboBox {
                 }
             }
 
-            trigger = trigger
-                .child(editor_zone)
-                .child(chevron_btn)
-                .child(
-                    div()
-                        .absolute()
-                        .bottom_0()
-                        .left(px(1.0))
-                        .right(px(1.0))
-                        .h(px(if edit_focused { 2.0 } else { 1.0 }))
-                        .rounded_b(px(metrics::CORNER_RADIUS))
-                        .bg(if !self.enabled {
-                            gpui::transparent_black()
-                        } else if edit_focused {
-                            accent
-                        } else {
-                            colors.ctrl_strong_stroke_default
-                        }),
-                );
+            trigger = trigger.child(editor_zone).child(chevron_btn).child(
+                div()
+                    .absolute()
+                    .bottom_0()
+                    .left(px(1.0))
+                    .right(px(1.0))
+                    .h(px(if edit_focused { 2.0 } else { 1.0 }))
+                    .rounded_b(px(metrics::CORNER_RADIUS))
+                    .bg(if !self.enabled {
+                        gpui::transparent_black()
+                    } else if edit_focused {
+                        accent
+                    } else {
+                        colors.ctrl_strong_stroke_default
+                    }),
+            );
 
             if self.enabled {
-                trigger = trigger
-                    .on_hover(move |h, w, cx| FluentAnimator::set_hovered(key, *h, w, cx));
+                trigger =
+                    trigger.on_hover(move |h, w, cx| FluentAnimator::set_hovered(key, *h, w, cx));
             }
         } else {
             trigger = trigger
@@ -2123,155 +2433,170 @@ impl RenderOnce for ComboBox {
         let mut anchor_wrap = div().relative().child(trigger);
 
         if let Some((eased, closing)) = popup_anim {
-            let item_count = self.items.len();
-            let raw_content_h = 2.0 * CB_CONTENT_MARGIN_Y + item_count as f32 * CB_ROW_H + 2.0;
-            let full_h = raw_content_h.min(CB_MAX_HEIGHT).max(40.0);
-            let max_chars = self
-                .items
-                .iter()
-                .map(|s| s.chars().count())
-                .max()
-                .unwrap_or(6);
-            let est_w = (max_chars as f32 * 8.2 + 44.0).clamp(112.0, 280.0);
-            let popup_w = self.width.unwrap_or(est_w).max(est_w);
-
-            // Compute centered split-open geometry matching `combo_show_centered` (`flux_combo_box.c:378-401`)
-            let (popup_top_offset, offset_from_center) = if !is_editable && item_count > 0 {
-                let sel_idx = self.selected.unwrap_or(0).min(item_count - 1);
-                let sel_center = CB_CONTENT_MARGIN_Y + 1.0 + sel_idx as f32 * CB_ROW_H + CB_ROW_H * 0.5;
-                let anchor_y = sel_center.clamp(
-                    CB_ROW_H * 0.5 + CB_CONTENT_MARGIN_Y + 1.0,
-                    (full_h - CB_ROW_H * 0.5 - CB_CONTENT_MARGIN_Y - 1.0)
-                        .max(CB_ROW_H * 0.5 + CB_CONTENT_MARGIN_Y + 1.0),
-                );
-                // Place selected row directly over the 32px trigger center (y = 16px)
-                (16.0 - anchor_y, anchor_y - full_h * 0.5)
-            } else {
-                // Editable or empty: unfold downward directly below the 32px trigger
-                (34.0, -full_h * 0.5 + 16.0)
-            };
-
-            let split = eval_popup_split_frame(
-                full_h,
-                32.0,
-                offset_from_center,
-                eased,
-                false,
-                closing,
-            );
-
-            let on_select = self.on_select;
-            let edit_state_pick = self.editable_state.clone();
-            let selected = self.selected;
-            let text_primary = colors.text_primary;
-            let prefix_match_idx = if is_editable && !edit_text.trim().is_empty() {
-                let q = edit_text.trim().to_ascii_lowercase();
-                self.items
+            if let Some(anchor) = FluentAnimator::anchor_bounds(key, cx) {
+                let viewport = window.viewport_size();
+                let item_count = self.items.len();
+                let max_chars = self
+                    .items
                     .iter()
-                    .position(|it| it.to_ascii_lowercase().starts_with(&q))
-            } else {
-                None
-            };
+                    .map(|s| s.chars().count())
+                    .max()
+                    .unwrap_or(6);
+                let anchor_w = f32::from(anchor.size.width).max(80.0);
+                let est_w = (max_chars as f32 * 8.2 + 44.0).clamp(80.0, 280.0);
+                let popup_w = self.width.unwrap_or(anchor_w).max(anchor_w).max(est_w);
 
-            let mut list_inner = div()
-                .id(ElementId::Name(format!("{id_str}-scroll").into()))
-                .w(px(popup_w))
-                .h(px(full_h - 2.0))
-                .py(px(CB_CONTENT_MARGIN_Y))
-                .px(px(5.0))
-                .overflow_y_scroll()
-                .flex()
-                .flex_col();
-
-            for (i, item) in self.items.into_iter().enumerate() {
-                let is_sel = selected == Some(i);
-                let is_match = !is_sel && prefix_match_idx == Some(i);
-                let cb = on_select.clone();
-                let st_pick = edit_state_pick.clone();
-                let item_text = item.clone();
-                let mut row = div()
-                    .id(ElementId::Name(format!("{id_str}-opt-{i}").into()))
-                    .h(px(CB_ROW_H - 4.0))
-                    .my(px(2.0))
-                    .pl(px(0.0))
-                    .pr(px(11.0))
-                    .rounded(px(3.0))
-                    .flex()
-                    .items_center()
-                    .gap(px(8.0))
-                    .flex_shrink_0()
-                    .cursor_pointer()
-                    .bg(if is_sel || is_match {
-                        subtle_hover
+                let (popup_x, popup_y, full_h, offset_from_center, scroll_y) =
+                    if !is_editable && item_count > 0 {
+                        let cl = compute_combo_centered_layout(
+                            self.selected,
+                            item_count,
+                            CB_ROW_H,
+                            anchor,
+                            popup_w,
+                            viewport,
+                        );
+                        (cl.x, cl.y, cl.height, cl.offset_from_center, cl.scroll_y)
                     } else {
-                        gpui::transparent_black()
-                    })
-                    .hover(move |s| s.bg(subtle_hover))
-                    .child(
-                        div()
-                            .w(px(3.0))
-                            .h(px(16.0))
-                            .rounded_full()
-                            .bg(if is_sel {
-                                accent
-                            } else {
-                                gpui::transparent_black()
-                            }),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(14.0))
-                            .text_color(text_primary)
-                            .whitespace_nowrap()
-                            .child(item),
-                    );
-                row = row.on_click(move |_, w, cx| {
-                    if let Some(ref st) = st_pick {
-                        let s_val = item_text.to_string();
-                        st.update(cx, |s, cx| s.set_text(s_val, cx));
-                    }
-                    if let Some(ref cb) = cb {
-                        cb(i, w, cx);
-                    }
-                });
-                list_inner = list_inner.child(row);
-            }
+                        let raw_h = 2.0 * CB_CONTENT_MARGIN_Y + item_count as f32 * CB_ROW_H + 2.0;
+                        let h = raw_h.min(CB_MAX_HEIGHT).max(40.0);
+                        let pos = compute_popup_position(
+                            anchor,
+                            popup_w,
+                            h,
+                            PopupPlacement::BottomEdgeLeft,
+                            viewport,
+                        );
+                        let off = if pos.final_placement.is_top() {
+                            h * 0.5 - 16.0
+                        } else {
+                            -h * 0.5 + 16.0
+                        };
+                        (pos.x, pos.y, h, off, 0.0)
+                    };
 
-            let mut popup_shell = div()
-                .id(ElementId::Name(format!("{id_str}-popup-shell").into()))
-                .relative()
-                .top(px(popup_top_offset + split.visible_top))
-                .w(px(popup_w))
-                .h(px(split.visible_h.max(1.0)))
-                .opacity(split.opacity)
-                .rounded(px(metrics::OVERLAY_CORNER_RADIUS))
-                .bg(colors.flyout_background)
-                .border_1()
-                .border_color(colors.flyout_border)
-                .shadow_lg()
-                .overflow_hidden()
-                .child(
-                    div()
-                        .relative()
-                        .top(px(-split.visible_top))
-                        .w_full()
-                        .child(list_inner),
+                let scroll_handle = FluentAnimator::popup_scroll_handle(popup_key, cx);
+                if eased < 0.05 && scroll_y > 0.0 {
+                    scroll_handle.set_offset(point(px(0.0), px(-scroll_y)));
+                }
+
+                let split = eval_popup_split_frame(
+                    full_h,
+                    f32::from(anchor.size.height).max(32.0),
+                    offset_from_center,
+                    eased,
+                    false,
+                    closing,
                 );
 
-            if let Some(on_dismiss) = on_toggle {
-                popup_shell = popup_shell.on_mouse_down_out(move |_, w, cx| {
-                    on_dismiss(false, w, cx);
-                });
-            }
+                let on_select = self.on_select;
+                let edit_state_pick = self.editable_state.clone();
+                let selected = self.selected;
+                let text_primary = colors.text_primary;
+                let prefix_match_idx = if is_editable && !edit_text.trim().is_empty() {
+                    let q = edit_text.trim().to_ascii_lowercase();
+                    self.items
+                        .iter()
+                        .position(|it| it.to_ascii_lowercase().starts_with(&q))
+                } else {
+                    None
+                };
 
-            anchor_wrap = anchor_wrap.child(
-                deferred(
-                    anchored()
-                        .snap_to_window_with_margin(px(8.0))
-                        .child(popup_shell),
-                )
-                .with_priority(10),
-            );
+                let mut list_inner = div()
+                    .id(ElementId::Name(format!("{id_str}-scroll").into()))
+                    .track_scroll(&scroll_handle)
+                    .w(px(popup_w))
+                    .h(px((full_h - 2.0).max(1.0)))
+                    .py(px(CB_CONTENT_MARGIN_Y))
+                    .px(px(5.0))
+                    .overflow_y_scroll()
+                    .flex()
+                    .flex_col();
+
+                for (i, item) in self.items.into_iter().enumerate() {
+                    let is_sel = selected == Some(i);
+                    let is_match = !is_sel && prefix_match_idx == Some(i);
+                    let cb = on_select.clone();
+                    let st_pick = edit_state_pick.clone();
+                    let item_text = item.clone();
+                    let mut row = div()
+                        .id(ElementId::Name(format!("{id_str}-opt-{i}").into()))
+                        .h(px(CB_ROW_H - 4.0))
+                        .my(px(2.0))
+                        .pl(px(0.0))
+                        .pr(px(11.0))
+                        .rounded(px(3.0))
+                        .flex()
+                        .items_center()
+                        .gap(px(8.0))
+                        .flex_shrink_0()
+                        .cursor_pointer()
+                        .bg(if is_sel || is_match {
+                            subtle_hover
+                        } else {
+                            gpui::transparent_black()
+                        })
+                        .hover(move |s| s.bg(subtle_hover))
+                        .child(div().w(px(3.0)).h(px(16.0)).rounded_full().bg(if is_sel {
+                            accent
+                        } else {
+                            gpui::transparent_black()
+                        }))
+                        .child(
+                            div()
+                                .text_size(px(14.0))
+                                .text_color(text_primary)
+                                .whitespace_nowrap()
+                                .child(item),
+                        );
+                    row = row.on_click(move |_, w, cx| {
+                        if let Some(ref st) = st_pick {
+                            let s_val = item_text.to_string();
+                            st.update(cx, |s, cx| s.set_text(s_val, cx));
+                        }
+                        if let Some(ref cb) = cb {
+                            cb(i, w, cx);
+                        }
+                    });
+                    list_inner = list_inner.child(row);
+                }
+
+                let mut popup_shell = div()
+                    .id(ElementId::Name(format!("{id_str}-popup-shell").into()))
+                    .w(px(popup_w))
+                    .h(px(split.visible_h.max(1.0)))
+                    .opacity(split.opacity)
+                    .rounded(px(metrics::OVERLAY_CORNER_RADIUS))
+                    .bg(colors.flyout_background)
+                    .border_1()
+                    .border_color(colors.flyout_border)
+                    .shadow_lg()
+                    .overflow_hidden()
+                    .child(
+                        div()
+                            .relative()
+                            .top(px(-split.visible_top))
+                            .w_full()
+                            .child(list_inner),
+                    );
+
+                if let Some(on_dismiss) = on_toggle {
+                    popup_shell = popup_shell.on_mouse_down_out(move |_, w, cx| {
+                        on_dismiss(false, w, cx);
+                    });
+                }
+
+                anchor_wrap = anchor_wrap.child(
+                    deferred(
+                        anchored()
+                            .position(point(px(popup_x), px(popup_y + split.visible_top)))
+                            .child(popup_shell),
+                    )
+                    .with_priority(10),
+                );
+            } else {
+                FluentAnimator::schedule_frame(window, cx);
+            }
         }
 
         root.child(anchor_wrap)
@@ -2452,7 +2777,9 @@ impl RenderOnce for ColorPicker {
                 let cell_color = hsla(cur.h, s, l, cur.a);
                 let cb = on_change.clone();
                 let mut cell = div()
-                    .id(ElementId::Name(format!("{id_str}-sp-{row_i}-{col_i}").into()))
+                    .id(ElementId::Name(
+                        format!("{id_str}-sp-{row_i}-{col_i}").into(),
+                    ))
                     .flex_1()
                     .h_full()
                     .bg(cell_color)
@@ -2549,7 +2876,11 @@ impl RenderOnce for ColorPicker {
                     .width(240.0)
                     .on_change(move |v, w, cx| {
                         if let Some(ref cb) = alpha_cb {
-                            cb(hsla(cur.h, cur.s, cur.l, (v / 100.0).clamp(0.0, 1.0)), w, cx);
+                            cb(
+                                hsla(cur.h, cur.s, cur.l, (v / 100.0).clamp(0.0, 1.0)),
+                                w,
+                                cx,
+                            );
                         }
                     }),
             );
@@ -2587,4 +2918,45 @@ impl RenderOnce for ColorPicker {
 
 pub fn color_picker(id: impl Into<ElementId>, color: Hsla) -> ColorPicker {
     ColorPicker::new(id, color)
+}
+
+#[cfg(test)]
+mod slider_tests {
+    use super::{slider_value_from_thumb_drag, slider_value_from_x, snap_slider};
+
+    #[test]
+    fn snap_is_relative_to_min() {
+        assert!((snap_slider(1.12, 0.0, 5.0, 0.25) - 1.0).abs() < 1e-4);
+        assert!((snap_slider(100.0, 0.0, 100.0, 1.0) - 100.0).abs() < 1e-4);
+        assert!((snap_slider(-10.0, 0.0, 100.0, 1.0) - 0.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn absolute_x_maps_thumb_center_to_ends() {
+        let thumb = 20.0;
+        let width = 280.0;
+        let origin = 10.0;
+        let at_min =
+            slider_value_from_x(origin + thumb * 0.5, origin, width, thumb, 0.0, 100.0, 1.0);
+        let at_max = slider_value_from_x(
+            origin + width - thumb * 0.5,
+            origin,
+            width,
+            thumb,
+            0.0,
+            100.0,
+            1.0,
+        );
+        assert!((at_min - 0.0).abs() < 1e-3);
+        assert!((at_max - 100.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn thumb_drag_keeps_grab_offset() {
+        let thumb = 20.0;
+        let width = 280.0;
+        let moved = slider_value_from_thumb_drag(126.0, 100.0, 40.0, width, thumb, 0.0, 100.0, 1.0);
+        // travel = 260px; 26px is 10% of the range.
+        assert!((moved - 50.0).abs() < 1e-3);
+    }
 }
