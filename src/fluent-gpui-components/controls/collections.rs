@@ -6,6 +6,7 @@ use gpui::{
 };
 
 use crate::controls::basic_input::Button;
+use crate::controls::layout::scroll_viewer;
 use crate::icon::font_icon;
 use crate::theme::{ActiveFluentTheme, metrics};
 
@@ -70,25 +71,7 @@ impl RenderOnce for ListView {
         let selected = self.selected;
         let on_select = self.on_select;
 
-        let mut list = div()
-            .id(self.id)
-            .w_full()
-            .p(px(4.0))
-            .rounded(px(metrics::CORNER_RADIUS))
-            .bg(if self.bordered {
-                colors.list_box_bg
-            } else {
-                colors.layer_default
-            })
-            .border_1()
-            .border_color(colors.card_stroke_default)
-            .flex()
-            .flex_col()
-            .gap(px(2.0));
-
-        if let Some(h) = self.max_height {
-            list = list.max_h(px(h)).overflow_y_scroll();
-        }
+        let mut rows = div().w_full().p(px(4.0)).flex().flex_col().gap(px(2.0));
 
         for (i, item) in self.items.into_iter().enumerate() {
             let is_sel = selected == Some(i);
@@ -127,10 +110,31 @@ impl RenderOnce for ListView {
             if let Some(cb) = cb {
                 row = row.on_click(move |_, w, cx| cb(i, w, cx));
             }
-            list = list.child(row);
+            rows = rows.child(row);
         }
 
-        list
+        let shell = div()
+            .id(self.id)
+            .w_full()
+            .rounded(px(metrics::CORNER_RADIUS))
+            .bg(if self.bordered {
+                colors.list_box_bg
+            } else {
+                colors.layer_default
+            })
+            .border_1()
+            .border_color(colors.card_stroke_default)
+            .overflow_hidden();
+
+        if let Some(h) = self.max_height {
+            shell.child(
+                scroll_viewer(ElementId::Name(format!("{id_str}-scroll").into()))
+                    .max_h(h)
+                    .child(rows),
+            )
+        } else {
+            shell.child(rows)
+        }
     }
 }
 

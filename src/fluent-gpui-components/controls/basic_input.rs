@@ -6,11 +6,11 @@ use gpui::{
     AnyElement, App, DispatchPhase, ElementId, Entity, FocusHandle, Focusable, FontWeight, Global,
     HitboxBehavior, Hsla, InteractiveElement, IntoElement, KeyDownEvent, MouseButton,
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, PathBuilder, RenderOnce,
-    SharedString, StatefulInteractiveElement, Styled, Window, anchored, canvas, deferred, div,
-    hsla, point, px,
+    ScrollEvent, SharedString, StatefulInteractiveElement, Styled, Window, anchored, canvas,
+    deferred, div, hsla, point, px,
 };
 
-use crate::controls::layout::scroll_bar;
+use crate::controls::layout::{scroll_bar, scroll_event_delta};
 use crate::controls::primitives::{
     PopupAnimStyle, PopupPlacement, anchor_bounds_tracker, compute_combo_centered_layout,
     compute_popup_position, control_chrome_layer, eval_popup_split_frame, step_popup_open_progress,
@@ -3266,6 +3266,7 @@ impl RenderOnce for ComboBox {
                 if eased < 0.02 {
                     scroll_handle.set_offset(point(px(0.0), px(-scroll_y)));
                 }
+                let _ = FluentAnimator::step_scroll(popup_key, window, cx);
 
                 let split = eval_popup_split_frame(
                     full_h,
@@ -3289,16 +3290,21 @@ impl RenderOnce for ComboBox {
                     None
                 };
 
-                let mut list_inner = div()
-                    .id(ElementId::Name(format!("{id_str}-scroll").into()))
-                    .track_scroll(&scroll_handle)
-                    .w(px(popup_w))
-                    .h(px((full_h - 2.0).max(1.0)))
+                let mut items_wrap = div()
+                    .w_full()
+                    .min_h_full()
                     .py(px(CB_CONTENT_MARGIN_Y))
                     .px(px(5.0))
-                    .overflow_y_scroll()
                     .flex()
-                    .flex_col();
+                    .flex_col()
+                    .on_scroll(move |ev: &ScrollEvent, window, cx| {
+                        let (dx, dy, smooth) = scroll_event_delta(ev, false, true);
+                        if FluentAnimator::scroll_wheel(
+                            popup_key, dx, dy, smooth, false, true, window, cx,
+                        ) {
+                            cx.stop_propagation();
+                        }
+                    });
 
                 for (i, item) in self.items.into_iter().enumerate() {
                     let is_sel = selected == Some(i);
@@ -3345,8 +3351,16 @@ impl RenderOnce for ComboBox {
                             cb(i, w, cx);
                         }
                     });
-                    list_inner = list_inner.child(row);
+                    items_wrap = items_wrap.child(row);
                 }
+
+                let list_inner = div()
+                    .id(ElementId::Name(format!("{id_str}-scroll").into()))
+                    .track_scroll(&scroll_handle)
+                    .w(px(popup_w))
+                    .h(px((full_h - 2.0).max(1.0)))
+                    .overflow_y_scroll()
+                    .child(items_wrap);
 
                 let raw_content_h = 2.0 * CB_CONTENT_MARGIN_Y + item_count as f32 * CB_ROW_H + 2.0;
                 let needs_scrollbar = raw_content_h > full_h + 1.0;
@@ -3363,6 +3377,7 @@ impl RenderOnce for ComboBox {
                         scroll_bar(ElementId::Name(format!("{id_str}-vscroll").into()))
                             .horizontal(false)
                             .overlay(true)
+                            .scroll_key(popup_key)
                             .scroll_handle(
                                 scroll_handle.clone(),
                                 raw_content_h - 2.0,

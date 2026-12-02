@@ -5,6 +5,7 @@ use gpui::{
     RenderOnce, SharedString, StatefulInteractiveElement, Styled, Window, div, px,
 };
 
+use crate::controls::layout::scroll_viewer;
 use crate::icon::font_icon;
 use crate::motion::{Easing, FluentAnimator, anim_key};
 use crate::theme::{ActiveFluentTheme, metrics};
@@ -983,12 +984,8 @@ impl RenderOnce for NavigationView {
             );
         }
 
-        let main_items = div()
-            .id(ElementId::Name(format!("{id_str}-scroll").into()))
+        let main_items = scroll_viewer(ElementId::Name(format!("{id_str}-scroll").into()))
             .flex_1()
-            .min_h_0()
-            .w_full()
-            .overflow_y_scroll()
             .child(inner_list);
 
         let mut pane = div()

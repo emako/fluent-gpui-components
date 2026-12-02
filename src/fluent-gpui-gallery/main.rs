@@ -7,12 +7,11 @@ mod state;
 use fluent_gpui_components::{
     ActiveFluentTheme, Backdrop, Button, ButtonStyle, FluentAnimator, FluentTheme, NavItem,
     NavKind, NavPaneMode, ThemeMode, UI_FONT_FAMILY, anim_key, auto_suggest_box, nav_transition,
-    navigation_view, title_bar,
+    navigation_view, scroll_viewer, title_bar,
 };
 use gpui::{
-    App, AppContext, Bounds, Context, ElementId, InteractiveElement, IntoElement, ParentElement,
-    Render, StatefulInteractiveElement, Styled, TitlebarOptions, Window, WindowBounds,
-    WindowOptions, div, px, size,
+    App, AppContext, Bounds, Context, ElementId, IntoElement, ParentElement, Render, Styled,
+    TitlebarOptions, Window, WindowBounds, WindowOptions, div, px, size,
 };
 
 use crate::gallery_pages::ENTRIES;
@@ -119,12 +118,9 @@ impl Render for GalleryApp {
             cx,
         );
 
-        let page_content = div()
-            .id(("page-scroll", self.page as usize))
-            .size_full()
-            .overflow_y_scroll()
-            .px(px(36.0))
-            .py(px(28.0))
+        let page_content = scroll_viewer(("page-scroll", self.page as usize))
+            .px(36.0)
+            .py(28.0)
             .child(
                 div()
                     .relative()

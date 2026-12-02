@@ -1,7 +1,7 @@
 use fluent_gpui_components::{
-    ExpandDirection, PagerDisplayMode, SplitViewDisplayMode, SplitViewPlacement, button,
-    calendar_view, checkbox, date_picker, expander, fluent_text, looping_selector, pager_control,
-    radio_buttons, scroll_bar, split_view, time_picker,
+    ActiveFluentTheme, ExpandDirection, PagerDisplayMode, SplitViewDisplayMode, SplitViewPlacement,
+    button, calendar_view, checkbox, date_picker, expander, fluent_text, looping_selector,
+    pager_control, radio_buttons, scroll_bar, scroll_viewer, split_view, time_picker,
 };
 use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, Window, div, px};
 
@@ -454,5 +454,45 @@ pub fn render_scroll_bar(
                 app.scroll_v * 100.0
             )),
         ))
+        .child({
+            let colors = cx.fluent_theme().colors.clone();
+            let mut rows = div().w_full().flex().flex_col().gap(px(6.0));
+            for i in 1..=24 {
+                rows = rows.child(
+                    div()
+                        .w_full()
+                        .h(px(34.0))
+                        .px(px(12.0))
+                        .rounded(px(4.0))
+                        .bg(colors.ctrl_fill_default)
+                        .border_1()
+                        .border_color(colors.ctrl_stroke_default)
+                        .flex()
+                        .items_center()
+                        .text_size(px(13.0))
+                        .text_color(colors.text_primary)
+                        .child(format!(
+                            "Smooth ScrollViewer item #{i:02} — 160ms cubic ease-out + retargeting"
+                        )),
+                );
+            }
+            example_section(
+                "ScrollViewer with 160ms cubic ease-out wheel smoothing & auto-expanding overlay ScrollBar.",
+                div()
+                    .w(px(460.0))
+                    .rounded(px(6.0))
+                    .border_1()
+                    .border_color(colors.card_stroke_default)
+                    .bg(colors.layer_default)
+                    .overflow_hidden()
+                    .child(
+                        scroll_viewer("sb-demo-viewer")
+                            .h(220.0)
+                            .p(10.0)
+                            .child(rows),
+                    ),
+                Some("Wheel: 160ms OutCubic | Hold: 0.6s | Fade: 0.4s | Exp rate: 16/s".into()),
+            )
+        })
         .into_any_element()
 }

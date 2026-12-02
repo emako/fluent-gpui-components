@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::time::Instant;
 
-use gpui::{App, Bounds, ElementId, Global, Hsla, Pixels, Rgba, ScrollHandle, Window};
+use gpui::{App, Bounds, ElementId, Global, Hsla, Pixels, Rgba, ScrollHandle, Window, point, px};
 
 /// Exact WinUI 3 animation durations (seconds) ported from `vendor/fluxent/src/render/flux_anim.h`.
 pub const ANIM_FAST_SECS: f64 = 0.083;
@@ -10,6 +10,17 @@ pub const ANIM_PRESS_SECS: f64 = 0.110;
 pub const ANIM_NORMAL_SECS: f64 = 0.167;
 pub const ANIM_SLOW_SECS: f64 = 0.250;
 pub const ANIM_EPS: f32 = 0.001;
+
+/// Exact WinUI 3 smooth scroll & overlay scrollbar constants ported from
+/// `vendor/fluxent/src/controls/behavior/flux_scroll_viewer.c`,
+/// `vendor/fluxent/src/controls/draw/flux_scroll.c`, and
+/// `vendor/fluxent/src/render/flux_scroll_geom.h`.
+pub const SCROLL_WHEEL_DURATION_SECS: f64 = 0.160;
+pub const SCROLL_ACTIVITY_HOLD_SECS: f64 = 0.6;
+pub const SCROLL_ACTIVITY_FADE_SECS: f64 = 0.4;
+pub const SCROLL_EXPANSION_RATE: f32 = 16.0;
+pub const SCROLL_EDGE_HOVER_PX: f32 = 24.0;
+pub const SCROLLBAR_SMALL_CHANGE: f32 = 48.0;
 
 /// WinUI 3 standard cubic-bezier control points matching `vendor/fluxent`.
 pub mod curves {
@@ -1185,6 +1196,11 @@ pub struct ControlAnimCache {
     pub visual_state_since: f64,
     pub visual_state_init: bool,
     pub chevron: chevron::IconPlayback,
+    pub exp_expansion: f32,
+    pub exp_expansion_init: bool,
+    pub exp_expansion_last_time: f64,
+    pub drag_origin: f32,
+    pub drag_start_value: f32,
 }
 
 /// Exact port of `flux_nav_view.c` elastic stretch-and-snap indicator pill (`NAV_IND_MS = 600ms`).
@@ -2003,6 +2019,102 @@ impl ThemeTransitionListState {
     }
 }
 
+/// Exact port of `FluxScrollData` wheel animation (`flux_scroll_viewer.c:35-58`),
+/// retargeting (`flux_input_scroll.c:615-652`), and overlay scrollbar expansion
+/// (`flux_scroll.c:18-62`: 0.6s hold + 0.4s fade + `1 - exp(-dt * 16.0)` damping).
+#[derive(Clone, Debug)]
+pub struct SmoothScrollState {
+    pub handle: ScrollHandle,
+    pub wheel_active: bool,
+    pub wheel_from_x: f32,
+    pub wheel_from_y: f32,
+    pub wheel_target_x: f32,
+    pub wheel_target_y: f32,
+    pub wheel_start: f64,
+    pub last_activity_time: f64,
+    pub expansion: f32,
+    pub expansion_init: bool,
+    pub expansion_last_time: f64,
+    pub bar_hovered: bool,
+    pub edge_hover: f32,
+    pub dragging: bool,
+    pub drag_origin: f32,
+    pub drag_start_scroll: f32,
+    pub dec_pressed: bool,
+    pub inc_pressed: bool,
+}
+
+impl Default for SmoothScrollState {
+    fn default() -> Self {
+        Self {
+            handle: ScrollHandle::new(),
+            wheel_active: false,
+            wheel_from_x: 0.0,
+            wheel_from_y: 0.0,
+            wheel_target_x: 0.0,
+            wheel_target_y: 0.0,
+            wheel_start: 0.0,
+            last_activity_time: 0.0,
+            expansion: 0.0,
+            expansion_init: false,
+            expansion_last_time: 0.0,
+            bar_hovered: false,
+            edge_hover: 0.0,
+            dragging: false,
+            drag_origin: 0.0,
+            drag_start_scroll: 0.0,
+            dec_pressed: false,
+            inc_pressed: false,
+        }
+    }
+}
+
+impl SmoothScrollState {
+    /// Sample current interpolated `(x, y)` at `now` matching `scroll_wheel_step`
+    /// (`160ms` cubic ease-out: `1 - (1 - t)^3`).
+    #[inline]
+    pub fn sample_wheel(&self, now: f64) -> (f32, f32, bool) {
+        if !self.wheel_active {
+            let off = self.handle.offset();
+            return (-f32::from(off.x), -f32::from(off.y), false);
+        }
+        let t = (((now - self.wheel_start) / SCROLL_WHEEL_DURATION_SECS) as f32).clamp(0.0, 1.0);
+        let u = 1.0 - t;
+        let eased = 1.0 - u * u * u;
+        let x = self.wheel_from_x + (self.wheel_target_x - self.wheel_from_x) * eased;
+        let y = self.wheel_from_y + (self.wheel_target_y - self.wheel_from_y) * eased;
+        (x, y, t < 1.0)
+    }
+
+    /// Exact port of `flux_scroll.c::scroll_activity_expansion` (0.6s hold + 0.4s fade).
+    #[inline]
+    pub fn activity_expansion(&self, now: f64) -> f32 {
+        if self.last_activity_time <= 0.0 {
+            return 0.0;
+        }
+        let dt = now - self.last_activity_time;
+        if dt < SCROLL_ACTIVITY_HOLD_SECS {
+            1.0
+        } else if dt < SCROLL_ACTIVITY_HOLD_SECS + SCROLL_ACTIVITY_FADE_SECS {
+            (1.0 - ((dt - SCROLL_ACTIVITY_HOLD_SECS) / SCROLL_ACTIVITY_FADE_SECS) as f32)
+                .clamp(0.0, 1.0)
+        } else {
+            0.0
+        }
+    }
+
+    /// Start or mid-flight retarget a smooth wheel animation (`flux_scroll_wheel_animate`).
+    pub fn start_wheel_anim(&mut self, from_x: f32, from_y: f32, to_x: f32, to_y: f32, now: f64) {
+        self.wheel_from_x = from_x;
+        self.wheel_from_y = from_y;
+        self.wheel_target_x = to_x;
+        self.wheel_target_y = to_y;
+        self.wheel_start = now;
+        self.wheel_active = true;
+        self.last_activity_time = now;
+    }
+}
+
 /// Hash an `ElementId` into a stable `u64` key for the global animation cache.
 pub fn anim_key(id: &ElementId) -> u64 {
     let mut h = std::collections::hash_map::DefaultHasher::new();
@@ -2024,6 +2136,7 @@ pub struct FluentAnimator {
     pub theme_lists: HashMap<u64, ThemeTransitionListState>,
     pub anchor_bounds: HashMap<u64, Bounds<Pixels>>,
     pub popup_scrolls: HashMap<u64, ScrollHandle>,
+    pub scrolls: HashMap<u64, SmoothScrollState>,
 }
 
 impl Global for FluentAnimator {}
@@ -2043,6 +2156,7 @@ impl Default for FluentAnimator {
             theme_lists: HashMap::new(),
             anchor_bounds: HashMap::new(),
             popup_scrolls: HashMap::new(),
+            scrolls: HashMap::new(),
         }
     }
 }
@@ -2127,11 +2241,303 @@ impl FluentAnimator {
     }
 
     pub fn popup_scroll_handle(key: u64, cx: &mut App) -> ScrollHandle {
+        Self::scroll_handle(key, cx)
+    }
+
+    /// Return (or lazily create) the persistent `ScrollHandle` tracked by `SmoothScrollState`.
+    pub fn scroll_handle(key: u64, cx: &mut App) -> ScrollHandle {
         Self::global_mut(cx)
-            .popup_scrolls
+            .scrolls
             .entry(key)
-            .or_insert_with(ScrollHandle::new)
+            .or_default()
+            .handle
             .clone()
+    }
+
+    /// Bind an externally owned `ScrollHandle` into `SmoothScrollState` so smooth wheel &
+    /// overlay expansion operate on it directly.
+    pub fn bind_scroll_handle(key: u64, handle: ScrollHandle, cx: &mut App) {
+        let entry = Self::global_mut(cx).scrolls.entry(key).or_default();
+        entry.handle = handle;
+    }
+
+    /// Route a wheel or step scroll delta through `SmoothScrollState`, matching
+    /// `flux_input_scroll.c::input_route_scroll_node` + `input_scroll_apply` +
+    /// `flux_scroll_viewer.c::flux_scroll_wheel_animate` (`160ms` cubic ease-out + retargeting).
+    ///
+    /// Returns `true` if any scroll delta was consumed (caller should `cx.stop_propagation()`).
+    pub fn scroll_wheel(
+        key: u64,
+        delta_x: f32,
+        delta_y: f32,
+        smooth: bool,
+        allow_x: bool,
+        allow_y: bool,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> bool {
+        let anim = Self::global_mut(cx);
+        let now = anim.now();
+        let animate = anim.animations_enabled();
+        let entry = anim.scrolls.entry(key).or_default();
+
+        let max_off = entry.handle.max_offset();
+        let max_x = if allow_x {
+            f32::from(max_off.x).max(0.0)
+        } else {
+            0.0
+        };
+        let max_y = if allow_y {
+            f32::from(max_off.y).max(0.0)
+        } else {
+            0.0
+        };
+
+        let (cur_x, cur_y, _) = entry.sample_wheel(now);
+        let cur_x = cur_x.clamp(0.0, max_x);
+        let cur_y = cur_y.clamp(0.0, max_y);
+
+        let retarget = smooth && entry.wheel_active;
+        let base_x = if retarget {
+            entry.wheel_target_x.clamp(0.0, max_x)
+        } else {
+            cur_x
+        };
+        let base_y = if retarget {
+            entry.wheel_target_y.clamp(0.0, max_y)
+        } else {
+            cur_y
+        };
+
+        let next_x = if allow_x && max_x > 0.0 && delta_x != 0.0 {
+            (base_x + delta_x).clamp(0.0, max_x)
+        } else {
+            base_x
+        };
+        let next_y = if allow_y && max_y > 0.0 && delta_y != 0.0 {
+            (base_y + delta_y).clamp(0.0, max_y)
+        } else {
+            base_y
+        };
+
+        let moved = (next_x - base_x).abs() > 0.01 || (next_y - base_y).abs() > 0.01;
+        if !moved {
+            return false;
+        }
+
+        if smooth && animate {
+            entry.start_wheel_anim(cur_x, cur_y, next_x, next_y, now);
+            Self::schedule_frame(window, cx);
+            window.refresh();
+        } else {
+            entry.wheel_active = false;
+            entry.last_activity_time = now;
+            entry.handle.set_offset(point(px(-next_x), px(-next_y)));
+            Self::schedule_frame(window, cx);
+            window.refresh();
+        }
+        true
+    }
+
+    /// Immediately jump scroll offset (used during thumb dragging, matching `flux_input_scroll.c:209`).
+    pub fn scroll_set_immediate(
+        key: u64,
+        x: Option<f32>,
+        y: Option<f32>,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let anim = Self::global_mut(cx);
+        let now = anim.now();
+        let entry = anim.scrolls.entry(key).or_default();
+        let max_off = entry.handle.max_offset();
+        let max_x = f32::from(max_off.x).max(0.0);
+        let max_y = f32::from(max_off.y).max(0.0);
+        let cur = entry.handle.offset();
+        let nx = x.map(|v| v.clamp(0.0, max_x)).unwrap_or(-f32::from(cur.x));
+        let ny = y.map(|v| v.clamp(0.0, max_y)).unwrap_or(-f32::from(cur.y));
+        entry.wheel_active = false;
+        entry.last_activity_time = now;
+        entry.handle.set_offset(point(px(-nx), px(-ny)));
+        window.refresh();
+    }
+
+    pub fn scroll_set_bar_hovered(key: u64, hovered: bool, window: &mut Window, cx: &mut App) {
+        let anim = Self::global_mut(cx);
+        let entry = anim.scrolls.entry(key).or_default();
+        if entry.bar_hovered != hovered {
+            entry.bar_hovered = hovered;
+            Self::schedule_frame(window, cx);
+            window.refresh();
+        }
+    }
+
+    pub fn scroll_set_edge_hover(key: u64, edge_hover: f32, window: &mut Window, cx: &mut App) {
+        let clamped = edge_hover.clamp(0.0, 1.0);
+        let anim = Self::global_mut(cx);
+        let entry = anim.scrolls.entry(key).or_default();
+        if (entry.edge_hover - clamped).abs() > 0.01 {
+            entry.edge_hover = clamped;
+            Self::schedule_frame(window, cx);
+            window.refresh();
+        }
+    }
+
+    pub fn scroll_set_dragging(
+        key: u64,
+        dragging: bool,
+        drag_origin: f32,
+        drag_start_scroll: f32,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let anim = Self::global_mut(cx);
+        let now = anim.now();
+        let entry = anim.scrolls.entry(key).or_default();
+        entry.dragging = dragging;
+        if dragging {
+            entry.drag_origin = drag_origin;
+            entry.drag_start_scroll = drag_start_scroll;
+            entry.wheel_active = false;
+        }
+        entry.last_activity_time = now;
+        Self::schedule_frame(window, cx);
+        window.refresh();
+    }
+
+    pub fn scroll_drag_state(key: u64, cx: &App) -> Option<(bool, f32, f32)> {
+        Self::global(cx)
+            .scrolls
+            .get(&key)
+            .map(|e| (e.dragging, e.drag_origin, e.drag_start_scroll))
+    }
+
+    pub fn scroll_set_button_pressed(
+        key: u64,
+        dec_pressed: bool,
+        inc_pressed: bool,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let anim = Self::global_mut(cx);
+        let now = anim.now();
+        let entry = anim.scrolls.entry(key).or_default();
+        if entry.dec_pressed != dec_pressed || entry.inc_pressed != inc_pressed {
+            entry.dec_pressed = dec_pressed;
+            entry.inc_pressed = inc_pressed;
+            entry.last_activity_time = now;
+            Self::schedule_frame(window, cx);
+            window.refresh();
+        }
+    }
+
+    /// Advance both smooth wheel interpolation (`flux_scroll_viewer.c:35-47`) and
+    /// overlay scrollbar expansion (`flux_scroll.c:47-62`), returning `expanded in [0.0, 1.0]`.
+    pub fn step_scroll(key: u64, window: &Window, cx: &mut App) -> f32 {
+        let anim = Self::global_mut(cx);
+        let now = anim.now();
+        let animate = anim.animations_enabled();
+        let entry = anim.scrolls.entry(key).or_default();
+        let mut any_anim = false;
+
+        if entry.wheel_active {
+            let (x, y, still_active) = entry.sample_wheel(now);
+            let max_off = entry.handle.max_offset();
+            let clamped_x = x.clamp(0.0, f32::from(max_off.x).max(0.0));
+            let clamped_y = y.clamp(0.0, f32::from(max_off.y).max(0.0));
+            entry
+                .handle
+                .set_offset(point(px(-clamped_x), px(-clamped_y)));
+            entry.wheel_active = still_active;
+            if still_active {
+                any_anim = true;
+            }
+        }
+
+        let active = entry.dragging || entry.dec_pressed || entry.inc_pressed;
+        let act_exp = entry.activity_expansion(now);
+        let hover_exp = if entry.bar_hovered {
+            1.0
+        } else {
+            entry.edge_hover
+        };
+        let target = if active { 1.0 } else { act_exp.max(hover_exp) };
+
+        let dt = if entry.expansion_init {
+            (now - entry.expansion_last_time).clamp(0.0, 0.05) as f32
+        } else {
+            0.0
+        };
+        entry.expansion_last_time = now;
+
+        if !entry.expansion_init || !animate {
+            entry.expansion = target;
+            entry.expansion_init = true;
+        } else {
+            let k = (1.0 - (-dt * SCROLL_EXPANSION_RATE).exp()).min(1.0);
+            entry.expansion += (target - entry.expansion) * k;
+            if (target - entry.expansion).abs() <= ANIM_EPS {
+                entry.expansion = target;
+            }
+        }
+
+        let fading = act_exp > 0.0;
+        if (target - entry.expansion).abs() > ANIM_EPS || fading {
+            any_anim = true;
+        }
+
+        let expanded = entry.expansion;
+        if any_anim {
+            Self::schedule_frame(window, cx);
+        }
+        expanded
+    }
+
+    /// Exact port of `flux_scroll.c::scroll_bar_expansion` (`1 - exp(-dt * 16.0)` damping)
+    /// for standalone `ScrollBar` controls.
+    pub fn step_exp_expansion(key: u64, target: f32, window: &Window, cx: &mut App) -> f32 {
+        let anim = Self::global_mut(cx);
+        let now = anim.now();
+        let animate = anim.animations_enabled();
+        let ce = anim.controls.entry(key).or_default();
+
+        let dt = if ce.exp_expansion_init {
+            (now - ce.exp_expansion_last_time).clamp(0.0, 0.05) as f32
+        } else {
+            0.0
+        };
+        ce.exp_expansion_last_time = now;
+
+        if !ce.exp_expansion_init || !animate {
+            ce.exp_expansion = target;
+            ce.exp_expansion_init = true;
+        } else {
+            let k = (1.0 - (-dt * SCROLL_EXPANSION_RATE).exp()).min(1.0);
+            ce.exp_expansion += (target - ce.exp_expansion) * k;
+            if (target - ce.exp_expansion).abs() <= ANIM_EPS {
+                ce.exp_expansion = target;
+            }
+        }
+
+        let val = ce.exp_expansion;
+        if (target - val).abs() > ANIM_EPS {
+            Self::schedule_frame(window, cx);
+        }
+        val
+    }
+
+    pub fn set_control_drag(key: u64, origin: f32, start_value: f32, cx: &mut App) {
+        let ce = Self::global_mut(cx).controls.entry(key).or_default();
+        ce.drag_origin = origin;
+        ce.drag_start_value = start_value;
+    }
+
+    pub fn control_drag(key: u64, cx: &App) -> (f32, f32) {
+        Self::global(cx)
+            .controls
+            .get(&key)
+            .map(|c| (c.drag_origin, c.drag_start_value))
+            .unwrap_or((0.0, 0.0))
     }
 
     /// Update 4-channel state animation (`flux_rec_animstate`) and schedule next frame if animating.
@@ -2529,5 +2935,27 @@ mod tests {
         assert!(!done.active);
         assert!((done.top_px - 128.0).abs() < 0.1);
         assert!((done.length_px - 16.0).abs() < 0.1);
+    }
+
+    #[test]
+    fn smooth_scroll_matches_c_160ms_cubic_and_retarget() {
+        let mut s = SmoothScrollState::default();
+        s.start_wheel_anim(0.0, 0.0, 0.0, 48.0, 1.0);
+        // Halfway through 160ms: t = 0.5 -> eased = 1 - 0.5^3 = 0.875 -> 42.0
+        let (_, y_mid, active_mid) = s.sample_wheel(1.080);
+        assert!(active_mid);
+        assert!((y_mid - 42.0).abs() < 0.05, "expected 42.0, got {y_mid}");
+
+        // Mid-flight retarget at t = 0.5 to 96.0
+        s.start_wheel_anim(0.0, y_mid, 0.0, 96.0, 1.080);
+        let (_, y_end, active_end) = s.sample_wheel(1.240);
+        assert!(!active_end);
+        assert!((y_end - 96.0).abs() < 0.01);
+
+        // Activity expansion: 0.6s hold + 0.4s fade
+        assert_eq!(s.activity_expansion(1.50), 1.0);
+        let fade_mid = s.activity_expansion(1.080 + 0.8);
+        assert!((fade_mid - 0.5).abs() < 0.01);
+        assert_eq!(s.activity_expansion(1.080 + 1.1), 0.0);
     }
 }
