@@ -15,6 +15,37 @@ This workspace hosts the pure-Rust GPUI Fluent Design (WinUI 3) component librar
 
 See `src/fluent-gpui-components/AGENTS.md` for detailed module mapping, architecture, and sync instructions.
 
+## Fluent System Icons font
+
+Icons do not use a machine-installed Segoe font. The GPUI text system loads the TTF files under `src/fluent-gpui-components/fonts/`, registered in `fluent_gpui_components::init`.
+
+Pinned source: `https://github.com/microsoft/fluentui-system-icons` commit `a3de63245b4fa49c30e20d9838593a105affe774` (2026-11-22, `feat(react-icons-file-type): add DocuWorks file type icon`).
+
+| File | Family name |
+| --- | --- |
+| `fonts/FluentSystemIcons-Regular.ttf` | `FluentSystemIcons-Regular` |
+| `fonts/FluentSystemIcons-Filled.ttf` | `FluentSystemIcons-Filled` |
+
+Regular is what `icon.rs` uses today (`ic_fluent_*_20_regular`). Filled is fetched on the next icon-font update if it is not already in `fonts/`.
+
+When the user asks to update the fluentui-system-icons font, download **only** the Regular and Filled TTF files from the latest commit on `main`. Do not `git clone` the repository, and do not download the rest of `fonts/` (css, html, json, woff, woff2).
+
+```powershell
+$sha = (Invoke-RestMethod "https://api.github.com/repos/microsoft/fluentui-system-icons/commits/main").sha
+$dest = "src/fluent-gpui-components/fonts"
+New-Item -ItemType Directory -Force -Path $dest | Out-Null
+foreach ($name in @("FluentSystemIcons-Regular.ttf", "FluentSystemIcons-Filled.ttf")) {
+    curl.exe -L --fail --retry 3 -o "$dest/$name" "https://github.com/microsoft/fluentui-system-icons/raw/$sha/fonts/$name"
+}
+```
+
+Then:
+
+1. Confirm each file is a TTF (size should be on the order of a few megabytes, not an HTML error page).
+2. Register both byte buffers in `fluent_gpui_components::init` via `text_system().add_fonts`. Family names stay `FluentSystemIcons-Regular` and `FluentSystemIcons-Filled`.
+3. If glyph codepoints moved, download only `fonts/FluentSystemIcons-Regular.json` and `fonts/FluentSystemIcons-Filled.json` from that same `$sha` and refresh `icon.rs`. Do not clone the repo for that either.
+4. Record the new commit SHA, date, and subject in this section and in `src/fluent-gpui-components/AGENTS.md`.
+
 ## Common Commands
 
 ```powershell

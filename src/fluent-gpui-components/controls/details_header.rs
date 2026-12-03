@@ -692,19 +692,46 @@ fn button_box(
     )
 }
 
-/// Segoe Fluent Icons `CaretSolidUp` (U+EDDB) at 8px, from `SegoeIcons.ttf`.
-/// Glyph space is Y-up with the baseline at 0; the ink sits in `y = -6.9609375..=-1`.
-const SORT_CARET_INK_TOP: f32 = -6.9609375;
-const SORT_CARET_PAD_Y: f32 = (SORT_SIZE - 5.9609375) * 0.5;
+/// `ic_fluent_caret_up_20_regular` outline from the bundled Fluent System Icons font.
+/// Coordinates are Y-up. At 8px the ink is `x=1.916 y=-5.200 w=4.168 h=2.768`.
+const SORT_CARET_INK_L: f32 = 1.916;
+const SORT_CARET_INK_T: f32 = -5.200;
+const SORT_CARET_INK_W: f32 = 4.168;
+const SORT_CARET_INK_H: f32 = 2.768;
+
+fn emit_caret_cmd(
+    cmd: u8,
+    args: &[f32],
+    path: &mut PathBuilder,
+    map: &impl Fn(f32, f32) -> gpui::Point<Pixels>,
+) {
+    match cmd {
+        b'M' | b'L' if args.len() == 2 => {
+            let p = map(args[0], args[1]);
+            if cmd == b'M' {
+                path.move_to(p);
+            } else {
+                path.line_to(p);
+            }
+        }
+        b'C' if args.len() == 6 => path.cubic_bezier_to(
+            map(args[4], args[5]),
+            map(args[0], args[1]),
+            map(args[2], args[3]),
+        ),
+        _ => {}
+    }
+}
 
 fn paint_sort_caret(bounds: Bounds<Pixels>, angle_deg: f32, color: Hsla, window: &mut Window) {
     let ox = f32::from(bounds.origin.x);
     let oy = f32::from(bounds.origin.y);
     let rad = angle_deg * PI / 180.0;
     let (cs, sn) = (rad.cos(), rad.sin());
+    let fit = 7.0 / SORT_CARET_INK_W.max(SORT_CARET_INK_H);
     let map = |x: f32, y: f32| {
-        let sx = x;
-        let sy = SORT_CARET_PAD_Y + (y - SORT_CARET_INK_TOP);
+        let sx = (SORT_SIZE - SORT_CARET_INK_W * fit) * 0.5 + (x - SORT_CARET_INK_L) * fit;
+        let sy = (SORT_SIZE - SORT_CARET_INK_H * fit) * 0.5 + (y - SORT_CARET_INK_T) * fit;
         let dx = sx - SORT_SIZE * 0.5;
         let dy = sy - SORT_SIZE * 0.5;
         point(
@@ -712,73 +739,66 @@ fn paint_sort_caret(bounds: Bounds<Pixels>, angle_deg: f32, color: Hsla, window:
             px(oy + SORT_SIZE * 0.5 + sn * dx + cs * dy),
         )
     };
+
+    let data = include_str!("../fonts/caret_up_20_regular.path").trim_start_matches('\u{feff}');
+    let bytes = data.as_bytes();
     let mut path = PathBuilder::fill();
-    let cubic = |path: &mut PathBuilder, ax, ay, bx, by, ex, ey| {
-        path.cubic_bezier_to(map(ex, ey), map(ax, ay), map(bx, by));
-    };
-    path.move_to(map(0.9921875, -1.0));
-    // Left base corner.
-    cubic(
-        &mut path, 0.8541666, -1.0, 0.7252604, -1.0266926, 0.6054688, -1.0800781,
-    );
-    cubic(
-        &mut path, 0.4856771, -1.1334635, 0.3808594, -1.2050781, 0.2910156, -1.2949219,
-    );
-    cubic(
-        &mut path, 0.2011719, -1.3847656, 0.1302083, -1.4902344, 0.0781250, -1.6113281,
-    );
-    cubic(&mut path, 0.0260417, -1.7324218, 0.0, -1.8619790, 0.0, -2.0);
-    cubic(
-        &mut path, 0.0, -2.1093750, 0.0149740, -2.2096353, 0.0449219, -2.3007813,
-    );
-    cubic(
-        &mut path, 0.0748698, -2.3919270, 0.1197917, -2.4817708, 0.1796875, -2.5703125,
-    );
-    path.line_to(map(2.7812500, -6.3554688));
-    // Rounded tip.
-    cubic(
-        &mut path, 2.8489583, -6.4544268, 2.9283853, -6.5416660, 3.0195313, -6.6171875,
-    );
-    cubic(
-        &mut path, 3.1106770, -6.6927080, 3.2089844, -6.7558594, 3.3144531, -6.8066406,
-    );
-    cubic(
-        &mut path, 3.4199219, -6.8574219, 3.5312500, -6.8958330, 3.6484375, -6.9218750,
-    );
-    cubic(
-        &mut path, 3.7656250, -6.9479160, 3.8828125, -6.9609370, 4.0, -6.9609375,
-    );
-    cubic(
-        &mut path, 4.1171875, -6.9609370, 4.2343750, -6.9479160, 4.3515625, -6.9218750,
-    );
-    cubic(
-        &mut path, 4.4687500, -6.8958330, 4.5800781, -6.8574219, 4.6855469, -6.8066406,
-    );
-    cubic(
-        &mut path, 4.7910156, -6.7558594, 4.8893228, -6.6927080, 4.9804688, -6.6171875,
-    );
-    cubic(
-        &mut path, 5.0716143, -6.5416660, 5.1510415, -6.4544268, 5.2187500, -6.3554688,
-    );
-    path.line_to(map(7.8203125, -2.5703125));
-    // Right base corner, then the flat top closes back to the start.
-    cubic(
-        &mut path, 7.8802080, -2.4817708, 7.9251299, -2.3919270, 7.9550781, -2.3007813,
-    );
-    cubic(&mut path, 7.9850259, -2.2096353, 8.0, -2.1093750, 8.0, -2.0);
-    cubic(
-        &mut path, 8.0, -1.8619790, 7.9739580, -1.7324218, 7.9218750, -1.6113281,
-    );
-    cubic(
-        &mut path, 7.8697915, -1.4902344, 7.7994790, -1.3847656, 7.7109375, -1.2949219,
-    );
-    cubic(
-        &mut path, 7.6223955, -1.2050781, 7.5175781, -1.1334635, 7.3964844, -1.0800781,
-    );
-    cubic(
-        &mut path, 7.2753906, -1.0266926, 7.1471353, -1.0, 7.0117188, -1.0,
-    );
-    path.close();
+    let mut i = 0;
+    let mut cmd = b'M';
+    let mut args = Vec::new();
+    while i < bytes.len() {
+        let b = bytes[i];
+        if b.is_ascii_whitespace() || b == b',' {
+            i += 1;
+            continue;
+        }
+        if b.is_ascii_alphabetic() {
+            if !args.is_empty() {
+                emit_caret_cmd(cmd, &args, &mut path, &map);
+                args.clear();
+            }
+            cmd = b.to_ascii_uppercase();
+            i += 1;
+            if cmd == b'Z' {
+                path.close();
+            }
+            continue;
+        }
+        let start = i;
+        if bytes[i] == b'+' || bytes[i] == b'-' {
+            i += 1;
+        }
+        let mut saw = false;
+        while i < bytes.len() && bytes[i].is_ascii_digit() {
+            saw = true;
+            i += 1;
+        }
+        if i < bytes.len() && bytes[i] == b'.' {
+            saw = true;
+            i += 1;
+            while i < bytes.len() && bytes[i].is_ascii_digit() {
+                i += 1;
+            }
+        }
+        if !saw {
+            i = start + 1;
+            continue;
+        }
+        if let Ok(n) = std::str::from_utf8(&bytes[start..i])
+            .unwrap_or("")
+            .parse::<f32>()
+        {
+            args.push(n);
+            let need = if cmd == b'C' { 6 } else { 2 };
+            if args.len() == need {
+                emit_caret_cmd(cmd, &args, &mut path, &map);
+                if cmd == b'M' {
+                    cmd = b'L';
+                }
+                args.clear();
+            }
+        }
+    }
     if let Ok(path) = path.build() {
         window.paint_path(path, color);
     }

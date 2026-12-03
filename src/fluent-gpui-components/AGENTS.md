@@ -46,7 +46,8 @@ src/
 │   ├── Cargo.toml
 │   ├── lib.rs
 │   ├── theme.rs                # FluentTheme, Light/Dark palettes, Backdrop, metrics
-│   ├── icon.rs                 # Segoe Fluent Icons table & FontIcon
+│   ├── icon.rs                 # Fluent System Icons table & FontIcon
+│   ├── fonts/                  # FluentSystemIcons Regular + Filled TTF (see below)
 │   ├── typography.rs           # WinUI 3 Type Ramp & FluentText
 │   ├── motion.rs               # Cubic-bezier solver, durations, tweens
 │   └── controls/
@@ -84,6 +85,37 @@ cargo test --workspace
 cargo run -p fluent-gpui-gallery
 cargo fmt --all
 ```
+
+## Fluent System Icons font
+
+Do not depend on a machine-installed Segoe Fluent Icons font. `fluent_gpui_components::init` loads the TTF files in `fonts/` with `text_system().add_fonts`.
+
+Pinned source: `https://github.com/microsoft/fluentui-system-icons` commit `a3de63245b4fa49c30e20d9838593a105affe774` (2026-11-22, `feat(react-icons-file-type): add DocuWorks file type icon`).
+
+| File | Family name | Role |
+| --- | --- | --- |
+| `fonts/FluentSystemIcons-Regular.ttf` | `FluentSystemIcons-Regular` | `ICON_FONT_FAMILY` and `icon.rs` (`ic_fluent_*_20_regular`) |
+| `fonts/FluentSystemIcons-Filled.ttf` | `FluentSystemIcons-Filled` | Filled glyphs; fetch it on the next icon-font update if it is not in `fonts/` yet |
+
+`fonts/caret_up_20_regular.path` is the `ic_fluent_caret_up_20_regular` outline taken from the Regular TTF (codepoint U+E2A9) so the Details header sort mark can rotate. Refresh that path when the Regular caret glyph changes.
+
+When the user asks to update the fluentui-system-icons font, download **only** the Regular and Filled TTF files from the latest commit on `main`. Do not `git clone` the repository. Do not download the other files in `fonts/` (css, html, json, woff, woff2) unless codepoints must be remapped.
+
+```powershell
+$sha = (Invoke-RestMethod "https://api.github.com/repos/microsoft/fluentui-system-icons/commits/main").sha
+$dest = "src/fluent-gpui-components/fonts"
+New-Item -ItemType Directory -Force -Path $dest | Out-Null
+foreach ($name in @("FluentSystemIcons-Regular.ttf", "FluentSystemIcons-Filled.ttf")) {
+    curl.exe -L --fail --retry 3 -o "$dest/$name" "https://github.com/microsoft/fluentui-system-icons/raw/$sha/fonts/$name"
+}
+```
+
+Then:
+
+1. Confirm each download is a real TTF (a few megabytes, not an HTML error page).
+2. Pass both files to `text_system().add_fonts` in `init`. Keep the family names `FluentSystemIcons-Regular` and `FluentSystemIcons-Filled`.
+3. If codepoints moved, download only `fonts/FluentSystemIcons-Regular.json` and `fonts/FluentSystemIcons-Filled.json` from that same `$sha` and update `icon.rs`. Still do not clone the repo.
+4. Record the new commit SHA, date, and subject here and in the workspace root `AGENTS.md`.
 
 ## Guidelines for Future Syncs
 

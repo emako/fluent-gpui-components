@@ -634,7 +634,7 @@ pub fn render_typography(
         .gap(px(20.0))
         .child(page_header(
             "Typography",
-            "The WinUI 3 type ramp, explicit font_family overrides, and Segoe Fluent FontIcon glyphs.",
+            "The WinUI 3 type ramp, explicit font_family overrides, and bundled Fluent System Icon glyphs.",
         ))
         .child(ramp_card)
         .child(example_section(
@@ -672,7 +672,7 @@ pub fn render_typography(
                 .child(font_icon("Search").size(20.0))
                 .child(font_icon("Heart").size(26.0).color(rgba_u32(0xC42B_1CFF)))
                 .child(font_icon("Refresh").size(26.0).color(rgba_u32(0x0078_D4FF)))
-                .child(font_icon("\u{E734}").size(24.0))
+                .child(font_icon("Star").size(24.0))
                 .child(font_icon("Forward").size(20.0).mirror_rtl(true)),
             None,
         ))

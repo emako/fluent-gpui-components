@@ -28,8 +28,13 @@ pub use theme::{
 };
 pub use typography::{FluentText, TypeStyle, UI_FONT_FAMILY, fluent_text};
 
-/// Initialize the global Fluent Design theme and animation engine inside a GPUI `App`.
+/// Initialize the global Fluent Design theme, icon font, and animation engine inside a GPUI `App`.
 pub fn init(cx: &mut gpui::App) {
+    let _ = cx
+        .text_system()
+        .add_fonts(vec![std::borrow::Cow::Borrowed(include_bytes!(
+            "fonts/FluentSystemIcons-Regular.ttf"
+        ))]);
     FluentTheme::init(cx);
     FluentAnimator::init(cx);
 }

@@ -3636,8 +3636,8 @@ impl RatingControl {
             enabled: true,
             item_spacing: 8.0,
             star_size: 16.0,
-            set_glyph: SharedString::from("\u{E735}"),
-            unset_glyph: SharedString::from("\u{E734}"),
+            set_glyph: resolve_icon_glyph("StarFilled"),
+            unset_glyph: resolve_icon_glyph("Star"),
             on_change: None,
         }
     }

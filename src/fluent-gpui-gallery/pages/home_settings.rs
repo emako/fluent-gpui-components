@@ -100,7 +100,7 @@ pub fn render_home(
         ))
         .child(
             info_bar("home-welcome", "Pure Rust + GPUI")
-                .message("All 49 control pages, WinUI 3 light/dark tokens, Segoe Fluent Icons, and Windows 11 Mica/Acrylic backdrops run natively in GPUI.")
+                .message("All 49 control pages, WinUI 3 light/dark tokens, bundled Fluent System Icons, and Windows 11 Mica/Acrylic backdrops run natively in GPUI.")
                 .severity(InfoBarSeverity::Success),
         )
         .child(

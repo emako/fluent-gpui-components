@@ -21,7 +21,7 @@ use gpui::{
 };
 
 use crate::controls::layout::{scroll_bar, scroll_event_delta};
-use crate::icon::ICON_FONT_FAMILY;
+use crate::icon::{ICON_FONT_FAMILY, resolve_icon_glyph};
 use crate::motion::{
     ANIM_FAST_SECS, ANIM_PRESS_SECS, Easing, FluentAnimator, SCROLL_EDGE_HOVER_PX, anim_key,
 };
@@ -1143,7 +1143,7 @@ fn render_list_item(
                     .text_size(px(13.0))
                     .line_height(px(13.0))
                     .text_color(target_cb_glyph)
-                    .child("\u{E73E}"),
+                    .child(resolve_icon_glyph("CheckMark")),
             );
         }
         cell = cell.child(
