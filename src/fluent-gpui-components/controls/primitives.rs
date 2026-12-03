@@ -700,6 +700,190 @@ pub fn control_chrome_layer(
         .into_any_element()
 }
 
+/// Paint WinUI 3 text-input chrome matching `flux_rec_textbox_frame`
+/// (`vendor/fluxent/src/controls/draw/flux_textbox_record.c`):
+/// - Background fill inset by the 1px stroke so semi-transparent borders never double-blend.
+/// - Disabled: uniform 1px `ctrl_stroke_default` rounded stroke.
+/// - Unfocused: 1px rounded stroke transitioning over the bottom 2dp from
+///   `ctrl_stroke_default` to `ctrl_strong_stroke_default` (bottom 1dp solid strong stroke).
+/// - Focused: 1px `ctrl_stroke_default` rounded stroke above the bottom 2dp, plus a 2dp
+///   `accent_default` bottom accent pill clipped to the control's rounded rectangle (`radius`).
+pub fn paint_textbox_chrome(
+    bounds: Bounds<Pixels>,
+    fill: Hsla,
+    radius: f32,
+    enabled: bool,
+    focused: bool,
+    colors: &FluentThemeColors,
+    window: &mut Window,
+) {
+    if bounds.size.width <= px(0.0) || bounds.size.height <= px(0.0) {
+        return;
+    }
+
+    let stroke_w = metrics::STROKE_WIDTH;
+    let scale = window.scale_factor();
+    let stroke_px = snap_stroke_px(stroke_w, scale);
+    let left_px = round_to_device_px(f32::from(bounds.origin.x), scale);
+    let top_px = round_to_device_px(f32::from(bounds.origin.y), scale);
+    let right_px =
+        round_to_device_px(f32::from(bounds.origin.x + bounds.size.width), scale).max(left_px);
+    let bottom_px =
+        round_to_device_px(f32::from(bounds.origin.y + bounds.size.height), scale).max(top_px);
+    let height_px = bottom_px - top_px;
+    if height_px <= 0.0 || right_px <= left_px {
+        return;
+    }
+
+    // Inset fill by 1px stroke so semi-transparent borders never double-blend over the fill.
+    if fill.a > 0.0 {
+        let fl = left_px + stroke_px;
+        let ft = top_px + stroke_px;
+        let fr = (right_px - stroke_px).max(fl);
+        let fb = (bottom_px - stroke_px).max(ft);
+        let fill_bounds = Bounds::from_corners(
+            point(px(fl / scale), px(ft / scale)),
+            point(px(fr / scale), px(fb / scale)),
+        );
+        if fill_bounds.size.width > px(0.0) && fill_bounds.size.height > px(0.0) {
+            let mut transparent_border = fill;
+            transparent_border.a = 0.0;
+            window.paint_quad(quad(
+                fill_bounds,
+                Corners::all(px((radius - stroke_px / scale).max(0.0))),
+                fill,
+                Edges::default(),
+                transparent_border,
+                BorderStyle::Solid,
+            ));
+        }
+    }
+
+    let radii = Corners::all(px(radius));
+    let widths = Edges::all(px(stroke_w));
+
+    if !enabled {
+        let mut transparent_bg = colors.ctrl_stroke_default;
+        transparent_bg.a = 0.0;
+        window.paint_quad(quad(
+            bounds,
+            radii,
+            transparent_bg,
+            widths,
+            colors.ctrl_stroke_default,
+            BorderStyle::Solid,
+        ));
+        return;
+    }
+
+    let mask_left = px((left_px - 1.0) / scale);
+    let mask_right = px((right_px + 1.0) / scale);
+
+    let mut paint_stroke_band = |y0_px: f32, y1_px: f32, color: Hsla| {
+        if y1_px <= y0_px || color.a <= 0.0 {
+            return;
+        }
+        let mask = ContentMask {
+            bounds: Bounds::from_corners(
+                point(mask_left, px((y0_px + 0.25) / scale)),
+                point(mask_right, px((y1_px - 0.25) / scale)),
+            ),
+        };
+        let mut transparent_bg = color;
+        transparent_bg.a = 0.0;
+        window.with_content_mask(Some(mask), |window| {
+            window.paint_quad(quad(
+                bounds,
+                radii,
+                transparent_bg,
+                widths,
+                color,
+                BorderStyle::Solid,
+            ));
+        });
+    };
+
+    if focused {
+        // Focused: 1px default stroke above the bottom 2dp + solid 2dp accent pill clipped to the
+        // rounded rectangle bounds (mathematically equivalent to `tb_focus_accent`'s
+        // `pushcliprrect(bounds, radius)` + 2px stroke along the bottom edge).
+        let accent_px = round_to_device_px(2.0, scale).max(2.0).min(height_px);
+        paint_stroke_band(top_px, bottom_px - accent_px, colors.ctrl_stroke_default);
+
+        let accent = colors.accent_default;
+        if accent.a > 0.0 {
+            let mut transparent_border = accent;
+            transparent_border.a = 0.0;
+            let pill_mask = ContentMask {
+                bounds: Bounds::from_corners(
+                    point(mask_left, px((bottom_px - accent_px + 0.25) / scale)),
+                    point(mask_right, px((bottom_px - 0.25) / scale)),
+                ),
+            };
+            window.with_content_mask(Some(pill_mask), |window| {
+                window.paint_quad(quad(
+                    bounds,
+                    radii,
+                    accent,
+                    Edges::default(),
+                    transparent_border,
+                    BorderStyle::Solid,
+                ));
+            });
+        }
+    } else {
+        // Unfocused: matches `tb_elevation_border(..., focused = false)` with a 2dp bottom band
+        // (bottom 1dp solid `ctrl_strong_stroke_default`, next 1dp ramping to `ctrl_stroke_default`).
+        let band_px = (2.0 * scale).round().clamp(1.0, height_px);
+        let pure_px = (1.0 * scale).round().clamp(stroke_px.min(band_px), band_px);
+        paint_stroke_band(top_px, bottom_px - band_px, colors.ctrl_stroke_default);
+        let mut p = band_px;
+        while p > pure_px {
+            let dist_from_bottom_dp = (p - 0.5) / scale;
+            let t = ((dist_from_bottom_dp - 1.0) / 1.0).clamp(0.0, 1.0);
+            paint_stroke_band(
+                bottom_px - p,
+                bottom_px - p + 1.0,
+                lerp_color(
+                    colors.ctrl_strong_stroke_default,
+                    colors.ctrl_stroke_default,
+                    t,
+                ),
+            );
+            p -= 1.0;
+        }
+        paint_stroke_band(
+            bottom_px - pure_px,
+            bottom_px,
+            colors.ctrl_strong_stroke_default,
+        );
+    }
+}
+
+/// Absolute background + border + bottom focus accent pill layer for WinUI 3 text inputs
+/// (`TextBox`, `PasswordBox`, `NumberBox`, `AutoSuggestBox`, editable `ComboBox`).
+pub fn textbox_chrome_layer(
+    fill: Hsla,
+    radius: f32,
+    enabled: bool,
+    focused: bool,
+    colors: FluentThemeColors,
+) -> AnyElement {
+    div()
+        .absolute()
+        .inset_0()
+        .child(
+            canvas(
+                move |_, _, _| {},
+                move |bounds, _, window, _| {
+                    paint_textbox_chrome(bounds, fill, radius, enabled, focused, &colors, window);
+                },
+            )
+            .size_full(),
+        )
+        .into_any_element()
+}
+
 /// 1 physical device pixel expressed in logical pixels (matching `flux_rec_hairline`
 /// from `vendor/fluxent` PR #17 so 1px hairline borders stay crisp at 100%–250% DPI).
 #[inline]

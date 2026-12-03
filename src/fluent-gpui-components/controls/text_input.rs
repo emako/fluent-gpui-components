@@ -9,10 +9,10 @@ use gpui::{
 
 use crate::controls::primitives::{
     PopupAnimStyle, PopupPlacement, anchor_bounds_tracker, compute_popup_position,
-    eval_popup_menu_frame_directed, step_popup_open_progress,
+    eval_popup_menu_frame_directed, step_popup_open_progress, textbox_chrome_layer,
 };
 use crate::icon::font_icon;
-use crate::motion::{FluentAnimator, anim_key};
+use crate::motion::{ANIM_FAST_SECS, Easing, FluentAnimator, anim_key};
 use crate::theme::{ActiveFluentTheme, metrics};
 
 /// Events emitted by `TextInputState`.
@@ -214,6 +214,7 @@ pub struct TextBox {
     header: Option<SharedString>,
     placeholder: SharedString,
     leading_icon: Option<SharedString>,
+    trailing_icon: Option<SharedString>,
     password: bool,
     enabled: bool,
     width: Option<f32>,
@@ -227,6 +228,7 @@ impl TextBox {
             header: None,
             placeholder: SharedString::default(),
             leading_icon: None,
+            trailing_icon: None,
             password: false,
             enabled: true,
             width: Some(280.0),
@@ -245,6 +247,11 @@ impl TextBox {
 
     pub fn leading_icon(mut self, icon: impl Into<SharedString>) -> Self {
         self.leading_icon = Some(icon.into());
+        self
+    }
+
+    pub fn trailing_icon(mut self, icon: impl Into<SharedString>) -> Self {
+        self.trailing_icon = Some(icon.into());
         self
     }
 
@@ -271,31 +278,32 @@ impl TextBox {
 
 impl RenderOnce for TextBox {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let colors = &cx.fluent_theme().colors;
+        let colors = cx.fluent_theme().colors.clone();
         let id_str = self.id.to_string();
+        let key = anim_key(&self.id);
         let state_read = self.state.read(cx);
         let focus_handle = state_read.focus_handle(cx);
-        let is_focused = focus_handle.is_focused(window);
+        let is_focused = focus_handle.is_focused(window) && window.is_window_active();
         let raw_text = state_read.text().to_string();
         let cursor = state_read.cursor.min(raw_text.len());
         let revealed = state_read.is_password_revealed();
         let is_empty = raw_text.is_empty();
+        let hovered = FluentAnimator::global(cx)
+            .controls
+            .get(&key)
+            .is_some_and(|c| c.hovered);
 
-        let bg = if !self.enabled {
+        let target_bg = if !self.enabled {
             colors.ctrl_fill_disabled
         } else if is_focused {
             colors.ctrl_fill_input_active
+        } else if hovered {
+            colors.ctrl_fill_secondary
         } else {
             colors.ctrl_fill_default
         };
-        let border = colors.ctrl_stroke_default;
-        let bottom_accent = if !self.enabled {
-            colors.ctrl_stroke_default
-        } else if is_focused {
-            colors.accent_default
-        } else {
-            colors.ctrl_strong_stroke_default
-        };
+        let bg =
+            FluentAnimator::step_color(key, target_bg, ANIM_FAST_SECS, Easing::OutQuad, window, cx);
         let text_primary = if self.enabled {
             colors.text_primary
         } else {
@@ -311,13 +319,33 @@ impl RenderOnce for TextBox {
             raw_text.clone()
         };
 
+        let caret_visible =
+            FluentAnimator::step_caret_blink(key, is_focused && self.enabled, cursor, window, cx);
+        let caret = || {
+            div()
+                .relative()
+                .w(px(0.0))
+                .h(px(16.0))
+                .flex_shrink_0()
+                .child(
+                    div()
+                        .absolute()
+                        .left_0()
+                        .top_0()
+                        .w(px(1.5))
+                        .h(px(16.0))
+                        .bg(accent),
+                )
+        };
+
         let content_el = if is_empty {
             div()
+                .relative()
                 .flex_1()
                 .flex()
                 .items_center()
                 .overflow_hidden()
-                .children(is_focused.then(|| div().w(px(1.5)).h(px(16.0)).bg(accent).mr(px(1.0))))
+                .children(caret_visible.then(caret))
                 .child(
                     div()
                         .text_size(px(14.0))
@@ -338,7 +366,7 @@ impl RenderOnce for TextBox {
                         .whitespace_nowrap()
                         .child(display_text),
                 )
-                .children(is_focused.then(|| div().w(px(1.5)).h(px(16.0)).bg(accent).ml(px(1.0))))
+                .children(caret_visible.then(caret))
         } else {
             let safe_cursor = if raw_text.is_char_boundary(cursor) {
                 cursor
@@ -356,29 +384,39 @@ impl RenderOnce for TextBox {
                 .text_color(text_primary)
                 .whitespace_nowrap()
                 .child(before)
-                .children(is_focused.then(|| div().w(px(1.5)).h(px(16.0)).bg(accent)))
+                .children(caret_visible.then(caret))
                 .child(after)
         };
 
         let state_for_key = self.state.clone();
         let state_for_focus = self.state.clone();
+        let state_for_blur = self.state.clone();
         let state_for_clear = self.state.clone();
         let state_for_reveal = self.state.clone();
+
+        let pad_r = if self.trailing_icon.is_some() {
+            4.0
+        } else {
+            metrics::TEXTBOX_PAD_R
+        };
 
         let mut field = div()
             .id(self.id)
             .relative()
             .h(px(32.0))
             .pl(px(metrics::TEXTBOX_PAD_L))
-            .pr(px(metrics::TEXTBOX_PAD_R))
+            .pr(px(pad_r))
             .rounded(px(metrics::CORNER_RADIUS))
-            .bg(bg)
-            .border_1()
-            .border_color(border)
-            .overflow_hidden()
             .flex()
             .items_center()
-            .gap(px(6.0));
+            .gap(px(4.0))
+            .child(textbox_chrome_layer(
+                bg,
+                metrics::CORNER_RADIUS,
+                self.enabled,
+                is_focused,
+                colors,
+            ));
 
         field = if let Some(w) = self.width {
             field.w(px(w))
@@ -390,9 +428,16 @@ impl RenderOnce for TextBox {
             field = field
                 .track_focus(&focus_handle)
                 .cursor_text()
+                .on_hover(move |h, window, cx| FluentAnimator::set_hovered(key, *h, window, cx))
                 .on_mouse_down(MouseButton::Left, move |_: &MouseDownEvent, window, cx| {
                     let fh = state_for_focus.read(cx).focus_handle(cx);
                     window.focus(&fh, cx);
+                })
+                .on_mouse_down_out(move |_: &MouseDownEvent, window, cx| {
+                    let fh = state_for_blur.read(cx).focus_handle(cx);
+                    if fh.is_focused(window) {
+                        window.blur(cx);
+                    }
                 })
                 .on_key_down(move |ev: &KeyDownEvent, window, cx| {
                     state_for_key.update(cx, |s, cx| s.handle_key_down(ev, window, cx));
@@ -443,16 +488,22 @@ impl RenderOnce for TextBox {
             );
         }
 
-        // WinUI 3 bottom accent underline indicator
-        field = field.child(
-            div()
-                .absolute()
-                .left_0()
-                .right_0()
-                .bottom_0()
-                .h(px(if is_focused { 2.0 } else { 1.0 }))
-                .bg(bottom_accent),
-        );
+        if let Some(icon) = self.trailing_icon {
+            let mut trailing = div()
+                .id(ElementId::Name(format!("{id_str}-trailing").into()))
+                .w(px(30.0))
+                .h(px(24.0))
+                .rounded(px(3.0))
+                .flex()
+                .items_center()
+                .justify_center()
+                .flex_shrink_0()
+                .child(font_icon(icon).size(12.0).color(text_secondary));
+            if self.enabled {
+                trailing = trailing.cursor_pointer().hover(move |s| s.bg(hover_bg));
+            }
+            field = field.child(trailing);
+        }
 
         if let Some(header) = self.header {
             div()
@@ -615,23 +666,18 @@ impl RenderOnce for NumberBox {
             .pl(px(10.0))
             .pr(px(2.0))
             .rounded(px(metrics::CORNER_RADIUS))
-            .bg(bg)
-            .border_1()
-            .border_color(colors.ctrl_stroke_default)
             .flex()
             .items_center()
             .justify_between()
+            .child(textbox_chrome_layer(
+                bg,
+                metrics::CORNER_RADIUS,
+                self.enabled,
+                false,
+                colors.clone(),
+            ))
             .child(div().text_size(px(14.0)).text_color(fg).child(formatted))
-            .child(div().flex().items_center().child(dec_btn).child(inc_btn))
-            .child(
-                div()
-                    .absolute()
-                    .left_0()
-                    .right_0()
-                    .bottom_0()
-                    .h(px(1.0))
-                    .bg(colors.ctrl_strong_stroke_default),
-            );
+            .child(div().flex().items_center().child(dec_btn).child(inc_btn));
 
         if let Some(header) = self.header {
             div()
@@ -712,7 +758,7 @@ impl RenderOnce for AutoSuggestBox {
             self.state.clone(),
         )
         .placeholder(self.placeholder)
-        .leading_icon("Search");
+        .trailing_icon("Search");
         tb = if let Some(w) = self.width {
             tb.width(w)
         } else {

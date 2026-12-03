@@ -14,6 +14,7 @@ use crate::controls::layout::{scroll_bar, scroll_event_delta};
 use crate::controls::primitives::{
     PopupAnimStyle, PopupPlacement, anchor_bounds_tracker, compute_combo_centered_layout,
     compute_popup_position, control_chrome_layer, eval_popup_split_frame, step_popup_open_progress,
+    textbox_chrome_layer,
 };
 use crate::controls::text_input::TextInputState;
 use crate::icon::font_icon;
@@ -2907,7 +2908,11 @@ impl RenderOnce for ComboBox {
         let (edit_text, edit_cursor, edit_focused) = if let Some(ref st) = self.editable_state {
             let s = st.read(cx);
             let fh = s.focus_handle(cx);
-            (s.text().to_string(), s.cursor(), fh.is_focused(window))
+            (
+                s.text().to_string(),
+                s.cursor(),
+                fh.is_focused(window) && window.is_window_active(),
+            )
         } else {
             (String::new(), 0, false)
         };
@@ -2966,6 +2971,26 @@ impl RenderOnce for ComboBox {
         let next_open = !self.open;
         let on_toggle = self.on_toggle;
 
+        let chrome = if is_editable {
+            textbox_chrome_layer(
+                bg,
+                metrics::CORNER_RADIUS,
+                self.enabled,
+                edit_focused,
+                colors.clone(),
+            )
+        } else {
+            control_chrome_layer(
+                bg,
+                colors.ctrl_stroke_default,
+                metrics::CORNER_RADIUS,
+                use_elevation,
+                false,
+                is_dark,
+                colors.clone(),
+            )
+        };
+
         let mut trigger = div()
             .id(ElementId::Name(format!("{id_str}-trigger").into()))
             .relative()
@@ -2977,15 +3002,7 @@ impl RenderOnce for ComboBox {
             .justify_between()
             .text_size(px(14.0))
             .text_color(fg)
-            .child(control_chrome_layer(
-                bg,
-                colors.ctrl_stroke_default,
-                metrics::CORNER_RADIUS,
-                use_elevation,
-                false,
-                is_dark,
-                colors.clone(),
-            ))
+            .child(chrome)
             .child(anchor_bounds_tracker(key));
 
         if let Some(w) = self.width {
@@ -2995,12 +3012,37 @@ impl RenderOnce for ComboBox {
         if let Some(ref edit_state) = self.editable_state {
             let focus_handle = edit_state.read(cx).focus_handle(cx);
             let is_empty = edit_text.is_empty();
+            let caret_visible = FluentAnimator::step_caret_blink(
+                key,
+                edit_focused && self.enabled,
+                edit_cursor,
+                window,
+                cx,
+            );
+            let caret = || {
+                div()
+                    .relative()
+                    .w(px(0.0))
+                    .h(px(16.0))
+                    .flex_shrink_0()
+                    .child(
+                        div()
+                            .absolute()
+                            .left_0()
+                            .top_0()
+                            .w(px(1.5))
+                            .h(px(16.0))
+                            .bg(accent),
+                    )
+            };
             let text_content = if is_empty {
                 div()
+                    .relative()
                     .flex_1()
                     .flex()
                     .items_center()
                     .overflow_hidden()
+                    .children(caret_visible.then(caret))
                     .child(
                         div()
                             .text_size(px(14.0))
@@ -3011,9 +3053,6 @@ impl RenderOnce for ComboBox {
                             })
                             .whitespace_nowrap()
                             .child(self.placeholder.clone()),
-                    )
-                    .children(
-                        edit_focused.then(|| div().w(px(1.5)).h(px(16.0)).bg(accent).ml(px(1.0))),
                     )
             } else {
                 let safe_cursor = if edit_text.is_char_boundary(edit_cursor) {
@@ -3036,7 +3075,7 @@ impl RenderOnce for ComboBox {
                     })
                     .whitespace_nowrap()
                     .child(before)
-                    .children(edit_focused.then(|| div().w(px(1.5)).h(px(16.0)).bg(accent)))
+                    .children(caret_visible.then(caret))
                     .child(after)
             };
 
@@ -3148,26 +3187,18 @@ impl RenderOnce for ComboBox {
                 }
             }
 
-            trigger = trigger.child(editor_zone).child(chevron_btn).child(
-                div()
-                    .absolute()
-                    .bottom_0()
-                    .left(px(1.0))
-                    .right(px(1.0))
-                    .h(px(if edit_focused { 2.0 } else { 1.0 }))
-                    .rounded_b(px(metrics::CORNER_RADIUS))
-                    .bg(if !self.enabled {
-                        gpui::transparent_black()
-                    } else if edit_focused {
-                        accent
-                    } else {
-                        colors.ctrl_strong_stroke_default
-                    }),
-            );
+            let state_for_blur = edit_state.clone();
+            trigger = trigger.child(editor_zone).child(chevron_btn);
 
             if self.enabled {
-                trigger =
-                    trigger.on_hover(move |h, w, cx| FluentAnimator::set_hovered(key, *h, w, cx));
+                trigger = trigger
+                    .on_hover(move |h, w, cx| FluentAnimator::set_hovered(key, *h, w, cx))
+                    .on_mouse_down_out(move |_: &MouseDownEvent, w, cx| {
+                        let fh = state_for_blur.read(cx).focus_handle(cx);
+                        if fh.is_focused(w) {
+                            w.blur(cx);
+                        }
+                    });
             }
         } else {
             trigger = trigger

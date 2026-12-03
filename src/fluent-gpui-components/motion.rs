@@ -1201,6 +1201,10 @@ pub struct ControlAnimCache {
     pub exp_expansion_last_time: f64,
     pub drag_origin: f32,
     pub drag_start_value: f32,
+    pub caret_blink_initialized: bool,
+    pub caret_blink_epoch: f64,
+    pub caret_blink_index: usize,
+    pub caret_blink_timer_scheduled: bool,
 }
 
 /// Exact port of `flux_nav_view.c` elastic stretch-and-snap indicator pill (`NAV_IND_MS = 600ms`).
@@ -2206,6 +2210,65 @@ impl FluentAnimator {
             }
             window.refresh();
         });
+    }
+
+    /// Step the 500ms WinUI 3 caret blink cycle matching `tb_caret_visible`
+    /// (`vendor/fluxent/src/controls/draw/flux_textbox_record.c`).
+    pub fn step_caret_blink(
+        key: u64,
+        focused: bool,
+        caret_index: usize,
+        window: &Window,
+        cx: &mut App,
+    ) -> bool {
+        const BLINK_HALF_PERIOD: f64 = 0.5;
+        let now = Self::global(cx).now();
+        let (visible, delay_to_schedule) = {
+            let anim = Self::global_mut(cx);
+            let entry = anim.controls.entry(key).or_default();
+            if !focused {
+                entry.caret_blink_initialized = false;
+                entry.caret_blink_timer_scheduled = false;
+                return false;
+            }
+            if !entry.caret_blink_initialized || entry.caret_blink_index != caret_index {
+                entry.caret_blink_epoch = now;
+                entry.caret_blink_index = caret_index;
+                entry.caret_blink_initialized = true;
+            }
+            let elapsed = (now - entry.caret_blink_epoch).max(0.0);
+            let phase = (elapsed / BLINK_HALF_PERIOD).floor() as u64;
+            let visible = (phase % 2) == 0;
+            let delay = ((phase + 1) as f64 * BLINK_HALF_PERIOD - elapsed).max(0.01);
+            let schedule = if !entry.caret_blink_timer_scheduled {
+                entry.caret_blink_timer_scheduled = true;
+                Some(delay)
+            } else {
+                None
+            };
+            (visible, schedule)
+        };
+
+        if let Some(delay) = delay_to_schedule {
+            let timer = cx
+                .background_executor()
+                .timer(std::time::Duration::from_secs_f64(delay));
+            window
+                .spawn(cx, async move |cx| {
+                    timer.await;
+                    let _ = cx.update(|window, cx| {
+                        if cx.has_global::<Self>() {
+                            if let Some(entry) = Self::global_mut(cx).controls.get_mut(&key) {
+                                entry.caret_blink_timer_scheduled = false;
+                            }
+                        }
+                        window.refresh();
+                    });
+                })
+                .detach();
+        }
+
+        visible
     }
 
     pub fn set_hovered(key: u64, hovered: bool, window: &mut Window, cx: &mut App) {
