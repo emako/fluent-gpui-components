@@ -1,9 +1,9 @@
 use std::sync::LazyLock;
 
 use fluent_gpui_components::{
-    ActiveFluentTheme, DetailsColumn, ListSelectionMode, PipsNavVisibility, SortDir, TreeNode, card,
-    details_header, flip_view, fluent_text, grid_view, list_box, list_view, metrics, pips_pager,
-    refresh_container, tree_view,
+    ActiveFluentTheme, Button, DetailsColumn, ListSelectionMode, PipsNavVisibility, SortDir,
+    TreeNode, card, details_header, flip_view, fluent_text, grid_view, list_box, list_view,
+    metrics, pips_pager, refresh_container, tree_view,
 };
 use gpui::{
     AnyElement, Context, ElementId, FontWeight, InteractiveElement, IntoElement, ParentElement,
@@ -510,24 +510,14 @@ pub fn render_pull_refresh(
     _w: &mut Window,
     cx: &mut Context<GalleryApp>,
 ) -> AnyElement {
-    let v = cx.entity().clone();
-    let colors = &cx.fluent_theme().colors;
-    let body = div()
-        .flex()
-        .flex_col()
-        .gap(px(6.0))
-        .child(
-            div()
-                .text_size(px(13.0))
-                .text_color(colors.text_primary)
-                .child(format!("Feed snapshot #{}", app.refresh_count + 1)),
-        )
-        .child(
-            div()
-                .text_size(px(12.0))
-                .text_color(colors.text_secondary)
-                .child("Trigger refresh above to reload content."),
-        );
+    let v_refresh = cx.entity().clone();
+    let v_done = cx.entity().clone();
+    let phase = if app.refresh_busy {
+        "Refreshing…"
+    } else {
+        "Idle"
+    };
+    let row = |i: usize| fluent_text(format!("Row {i}")).size(14.0);
 
     div()
         .w_full()
@@ -535,22 +525,58 @@ pub fn render_pull_refresh(
         .flex_col()
         .gap(px(20.0))
         .child(page_header(
-            "PullToRefresh / RefreshContainer",
-            "Container with refresh trigger header and live status indicator.",
+            "PullToRefresh",
+            "A RefreshContainer wrapping scrollable content. Pull from the top edge to refresh.",
         ))
-        .child(example_section(
-            "Click Pull / Refresh to increment the snapshot.",
-            refresh_container("rc-main")
-                .status(format!("Refreshed {} times", app.refresh_count))
-                .content(body)
-                .on_refresh(move |_, cx| {
-                    v.update(cx, |a, cx| {
-                        a.refresh_count += 1;
-                        cx.notify();
-                    });
-                }),
-            None,
-        ))
+        .child(
+            div()
+                .w_full()
+                .flex()
+                .flex_col()
+                .gap(px(8.0))
+                .child(fluent_text("List inside a top-edge pull container.").size(14.0))
+                .child(
+                    div()
+                        .w_full()
+                        .flex()
+                        .flex_col()
+                        .items_start()
+                        .gap(px(12.0))
+                        .child(
+                            refresh_container("ptr")
+                                .height(360.0)
+                                .refreshing(app.refresh_busy)
+                                .scroll_list("ptr-rows")
+                                .content(
+                                    list_view("ptr-rows", 40, row)
+                                        .height(360.0)
+                                        .item_height(40.0)
+                                        .selection_mode(ListSelectionMode::None),
+                                )
+                                .on_refresh(move |_, cx| {
+                                    v_refresh.update(cx, |a, cx| {
+                                        a.refresh_busy = true;
+                                        a.refresh_count += 1;
+                                        cx.notify();
+                                    });
+                                }),
+                        )
+                        .child(
+                            fluent_text(format!("Refresh count: {}. {phase}", app.refresh_count))
+                                .size(13.0),
+                        )
+                        .child(
+                            Button::new("ptr-done", "End refresh")
+                                .enabled(app.refresh_busy)
+                                .on_click(move |_, cx| {
+                                    v_done.update(cx, |a, cx| {
+                                        a.refresh_busy = false;
+                                        cx.notify();
+                                    });
+                                }),
+                        ),
+                ),
+        )
         .into_any_element()
 }
 
