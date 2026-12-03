@@ -1,5 +1,7 @@
+use std::sync::LazyLock;
+
 use fluent_gpui_components::{
-    ActiveFluentTheme, DetailsColumn, GridTile, PipsNavVisibility, SortDir, TreeNode, card,
+    ActiveFluentTheme, DetailsColumn, GridTile, ListSelectionMode, PipsNavVisibility, SortDir, TreeNode, card,
     details_header, flip_view, fluent_text, grid_view, list_box, list_view, metrics, pips_pager,
     refresh_container, tree_view,
 };
@@ -217,19 +219,117 @@ pub fn render_listview(
     _w: &mut Window,
     cx: &mut Context<GalleryApp>,
 ) -> AnyElement {
-    let items = [
-        "Alice Chen — Design Systems",
-        "Ben Park — GPU Rendering",
-        "Chloe Rivera — Accessibility",
-        "David Kim — Windowing & Mica",
-        "Elena Rossi — Typography",
+    const FIRST_NAMES: [&str; 12] = [
+        "Ada", "Grace", "Alan", "Edsger", "Donald", "Barbara", "John", "Ken", "Dennis", "Bjarne",
+        "Anders", "Lin",
     ];
-    let sel = app
-        .listview_sel
-        .and_then(|i| items.get(i))
-        .copied()
-        .unwrap_or("None");
-    let v = cx.entity().clone();
+    const LAST_NAMES: [&str; 12] = [
+        "Lovelace",
+        "Hopper",
+        "Turing",
+        "Dijkstra",
+        "Knuth",
+        "Liskov",
+        "Backus",
+        "Thompson",
+        "Ritchie",
+        "Stroustrup",
+        "Hejlsberg",
+        "Xu",
+    ];
+    const WORDS: [&str; 22] = [
+        "layout", "measures", "every", "realized", "row", "while", "the", "rest", "of", "the",
+        "list", "uses", "an", "average", "so", "scrolling", "stays", "smooth", "even", "when",
+        "heights", "vary",
+    ];
+
+    static CONTACT_GROUPS: LazyLock<Vec<i32>> = LazyLock::new(|| {
+        (0..26)
+            .map(|i| if i % 9 == 8 { 0 } else { 2 + (i * 7) % 11 })
+            .collect()
+    });
+    static CONTACT_NAMES: LazyLock<Vec<String>> = LazyLock::new(|| {
+        let contact_group = |index: i32| -> usize {
+            let mut rem = index;
+            for (i, &size) in CONTACT_GROUPS.iter().enumerate() {
+                if rem < size {
+                    return i;
+                }
+                rem -= size;
+            }
+            25
+        };
+        let count = CONTACT_GROUPS.iter().sum::<i32>().min(256);
+        (0..count)
+            .map(|i| {
+                let letter = (b'A' + contact_group(i) as u8) as char;
+                format!(
+                    "{letter}. {} (#{i})",
+                    FIRST_NAMES[i as usize % FIRST_NAMES.len()]
+                )
+            })
+            .collect()
+    });
+
+    let list_row = |i: usize| {
+        let first = FIRST_NAMES[i % FIRST_NAMES.len()];
+        let last = LAST_NAMES[(i / 7) % LAST_NAMES.len()];
+        div()
+            .w_full()
+            .flex()
+            .items_center()
+            .gap(px(12.0))
+            .child(div().w(px(64.0)).child(fluent_text(i.to_string()).size(12.0)))
+            .child(fluent_text(format!("{first} {last}")).size(14.0))
+    };
+
+    let note_row = |i: usize| {
+        let nwords = 3 + (i * 7) % 41;
+        let body = (0..nwords)
+            .map(|w| WORDS[(i + w * 5) % WORDS.len()])
+            .collect::<Vec<_>>()
+            .join(" ");
+        div()
+            .w_full()
+            .py(px(8.0))
+            .flex()
+            .flex_col()
+            .gap(px(2.0))
+            .child(fluent_text(format!("Note {i}")).weight(FontWeight::SEMIBOLD))
+            .child(fluent_text(format!("{body}.")).size(13.0))
+    };
+
+    let contact_header = |group: usize| {
+        let letter = (b'A' + group as u8) as char;
+        fluent_text(letter.to_string()).size(20.0)
+    };
+
+    let contact_row = |i: usize| {
+        let name = CONTACT_NAMES.get(i).cloned().unwrap_or_default();
+        fluent_text(name).size(14.0)
+    };
+
+    let example = |caption: &str, content: AnyElement| {
+        div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .gap(px(8.0))
+            .child(fluent_text(caption.to_string()).size(14.0))
+            .child(content)
+    };
+
+    let status = match app.listview_sel {
+        Some(i) => format!("Selected row: {i}"),
+        None => "Nothing selected yet.".to_string(),
+    };
+    let multi_status = match app.listview_multi_lead {
+        Some(i) => format!("Lead selection: row {i}"),
+        None => "Selection is control-retained; the lead index posts here.".to_string(),
+    };
+
+    let v_sel = cx.entity().clone();
+    let v_multi = cx.entity().clone();
 
     div()
         .w_full()
@@ -238,19 +338,67 @@ pub fn render_listview(
         .gap(px(20.0))
         .child(page_header(
             "ListView",
-            "Single-select vertical list with WinUI 3 accent indicator pill.",
+            "A virtualized list: 100,000 rows, but only the viewport's worth of controls exist. Scrolling recycles rows in place.",
         ))
-        .child(example_section(
-            "Team members ListView.",
-            list_view("lv-main", items)
-                .selected(app.listview_sel)
-                .on_select(move |i, _, cx| {
-                    v.update(cx, |a, cx| {
-                        a.listview_sel = Some(i);
-                        cx.notify();
-                    });
-                }),
-            Some(format!("Selected: {sel}")),
+        .child(example(
+            "Click a row to select it.",
+            div()
+                .w_full()
+                .flex()
+                .flex_col()
+                .gap(px(12.0))
+                .child(
+                    list_view("lv-virtual", 100_000, list_row)
+                        .height(420.0)
+                        .item_height(40.0)
+                        .selected(app.listview_sel)
+                        .on_select(move |sel, _, cx| {
+                            v_sel.update(cx, |a, cx| {
+                                a.listview_sel = sel;
+                                cx.notify();
+                            });
+                        }),
+                )
+                .child(fluent_text(status).size(13.0))
+                .into_any_element(),
+        ))
+        .child(example(
+            "SelectionMode Extended: Ctrl+click toggles, Shift+click ranges, Ctrl+A selects all. Drag from the empty area below the rows to box-select; Ctrl inverts, Shift extends.",
+            div()
+                .w_full()
+                .flex()
+                .flex_col()
+                .gap(px(12.0))
+                .child(
+                    list_view("lv-extended", 12, list_row)
+                        .height(600.0)
+                        .item_height(40.0)
+                        .selection_mode(ListSelectionMode::Extended)
+                        .rect_select(true)
+                        .on_select(move |lead, _, cx| {
+                            v_multi.update(cx, |a, cx| {
+                                a.listview_multi_lead = lead;
+                                cx.notify();
+                            });
+                        }),
+                )
+                .child(fluent_text(multi_status).size(13.0))
+                .into_any_element(),
+        ))
+        .child(example(
+            "Variable-height rows: 10,000 notes measured as they are realized; resize the window to rewrap.",
+            list_view("lv-notes", 10_000, note_row)
+                .height(360.0)
+                .into_any_element(),
+        ))
+        .child(example(
+            "Grouped with sticky headers: the current group's header stays pinned until the next one pushes it out.",
+            list_view("lv-grouped", 0, contact_row)
+                .height(360.0)
+                .item_height(40.0)
+                .groups(CONTACT_GROUPS.iter().copied(), contact_header)
+                .names(CONTACT_NAMES.iter().cloned())
+                .into_any_element(),
         ))
         .into_any_element()
 }

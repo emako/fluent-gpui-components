@@ -24,7 +24,7 @@ type ClickCallback = Rc<dyn Fn(&mut Window, &mut App)>;
 
 /// WinUI 3 `ListView` with Fluent accent selection indicator pill.
 #[derive(IntoElement)]
-pub struct ListView {
+pub struct ListBox {
     id: ElementId,
     items: Vec<SharedString>,
     selected: Option<usize>,
@@ -33,7 +33,7 @@ pub struct ListView {
     on_select: Option<IndexCallback>,
 }
 
-impl ListView {
+impl ListBox {
     pub fn new(
         id: impl Into<ElementId>,
         items: impl IntoIterator<Item = impl Into<SharedString>>,
@@ -42,7 +42,7 @@ impl ListView {
             id: id.into(),
             items: items.into_iter().map(Into::into).collect(),
             selected: None,
-            bordered: false,
+            bordered: true,
             max_height: None,
             on_select: None,
         }
@@ -69,7 +69,7 @@ impl ListView {
     }
 }
 
-impl RenderOnce for ListView {
+impl RenderOnce for ListBox {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         let colors = &cx.fluent_theme().colors;
         let id_str = self.id.to_string();
@@ -152,18 +152,11 @@ impl RenderOnce for ListView {
     }
 }
 
-pub fn list_view(
-    id: impl Into<ElementId>,
-    items: impl IntoIterator<Item = impl Into<SharedString>>,
-) -> ListView {
-    ListView::new(id, items)
-}
-
 pub fn list_box(
     id: impl Into<ElementId>,
     items: impl IntoIterator<Item = impl Into<SharedString>>,
-) -> ListView {
-    ListView::new(id, items).bordered(true)
+) -> ListBox {
+    ListBox::new(id, items).bordered(true)
 }
 
 /// Grid tile descriptor for `GridView` / `ItemsView`.
