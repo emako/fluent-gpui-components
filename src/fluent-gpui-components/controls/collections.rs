@@ -3,7 +3,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, App, Corners, Edges, ElementId, FocusHandle, FontWeight, Global,
+    AnyElement, App, Corners, Edges, ElementId, FocusHandle, FontWeight, Global, Hsla,
     InteractiveElement, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
     MouseUpEvent, ParentElement, RenderOnce, ScrollDelta, ScrollEvent, SharedString,
     StatefulInteractiveElement, Styled, Window, div, px, relative,
@@ -22,14 +22,22 @@ type IndexCallback = Rc<dyn Fn(usize, &mut Window, &mut App)>;
 type PathCallback = Rc<dyn Fn(Vec<usize>, &mut Window, &mut App)>;
 type ClickCallback = Rc<dyn Fn(&mut Window, &mut App)>;
 
-/// WinUI 3 `ListView` with Fluent accent selection indicator pill.
+/// WinUI 3 `ListBox` inline list control ported from `vendor/fluxent`
+/// (`flux_listbox_record`, `listbox_item_fill`, `list_item_apply_chrome`).
+///
+/// Unlike `ListView`, `ListBox` has no selection indicator pill: rows are
+/// flush full-width rectangles inside a rounded `list_box_bg` surface, and
+/// selection fills the row with `accent_default` at WinUI's 0.6 / 0.8 / 0.9
+/// opacities (`0x99` / `0xcc` / `0xe6`).
 #[derive(IntoElement)]
 pub struct ListBox {
     id: ElementId,
     items: Vec<SharedString>,
     selected: Option<usize>,
     bordered: bool,
+    height: Option<f32>,
     max_height: Option<f32>,
+    item_height: f32,
     on_select: Option<IndexCallback>,
 }
 
@@ -43,7 +51,9 @@ impl ListBox {
             items: items.into_iter().map(Into::into).collect(),
             selected: None,
             bordered: true,
+            height: None,
             max_height: None,
+            item_height: 40.0,
             on_select: None,
         }
     }
@@ -58,8 +68,18 @@ impl ListBox {
         self
     }
 
+    pub fn height(mut self, h: f32) -> Self {
+        self.height = Some(h.max(1.0));
+        self
+    }
+
     pub fn max_height(mut self, h: f32) -> Self {
-        self.max_height = Some(h);
+        self.max_height = Some(h.max(1.0));
+        self
+    }
+
+    pub fn item_height(mut self, h: f32) -> Self {
+        self.item_height = h.max(1.0);
         self
     }
 
@@ -69,49 +89,56 @@ impl ListBox {
     }
 }
 
+fn list_accent_alpha(accent: Hsla, alpha: u8) -> Hsla {
+    Hsla {
+        a: alpha as f32 / 255.0,
+        ..accent
+    }
+}
+
 impl RenderOnce for ListBox {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         let colors = &cx.fluent_theme().colors;
         let id_str = self.id.to_string();
         let hover_bg = colors.subtle_fill_secondary;
-        let accent = colors.accent_default;
+        let press_bg = colors.subtle_fill_tertiary;
+        let sel_rest_bg = list_accent_alpha(colors.accent_default, 0x99);
+        let sel_hover_bg = list_accent_alpha(colors.accent_default, 0xcc);
+        let sel_press_bg = list_accent_alpha(colors.accent_default, 0xe6);
         let text_primary = colors.text_primary;
         let selected = self.selected;
+        let item_height = self.item_height;
         let on_select = self.on_select;
 
-        let mut rows = div().w_full().p(px(4.0)).flex().flex_col().gap(px(2.0));
+        let mut rows = div().w_full().flex().flex_col();
 
         for (i, item) in self.items.into_iter().enumerate() {
             let is_sel = selected == Some(i);
             let cb = on_select.clone();
+            let (rest, hov, press) = if is_sel {
+                (sel_rest_bg, sel_hover_bg, sel_press_bg)
+            } else {
+                (gpui::transparent_black(), hover_bg, press_bg)
+            };
             let mut row = div()
                 .id(ElementId::Name(format!("{id_str}-li-{i}").into()))
-                .h(px(36.0))
-                .px(px(10.0))
-                .rounded(px(4.0))
+                .w_full()
+                .h(px(item_height))
+                .pl(px(12.0))
+                .pt(px(9.0))
+                .pr(px(12.0))
+                .pb(px(12.0))
                 .flex()
-                .items_center()
-                .gap(px(8.0))
+                .flex_col()
+                .justify_center()
                 .cursor_pointer()
-                .bg(if is_sel {
-                    hover_bg
-                } else {
-                    gpui::transparent_black()
-                })
-                .hover(move |s| s.bg(hover_bg))
-                .child(div().w(px(3.0)).h(px(16.0)).rounded_full().bg(if is_sel {
-                    accent
-                } else {
-                    gpui::transparent_black()
-                }))
+                .bg(rest)
+                .hover(move |s| s.bg(hov))
+                .active(move |s| s.bg(press))
                 .child(
                     div()
                         .text_size(px(14.0))
-                        .font_weight(if is_sel {
-                            FontWeight::SEMIBOLD
-                        } else {
-                            FontWeight::NORMAL
-                        })
+                        .font_weight(FontWeight::NORMAL)
                         .text_color(text_primary)
                         .child(item),
                 );
@@ -132,15 +159,16 @@ impl RenderOnce for ListBox {
             .relative()
             .w_full()
             .rounded(radius)
-            .overflow_hidden()
-            .child(inner_border_surface_layer(
-                bg,
-                colors.card_stroke_default,
-                Corners::all(radius),
-                Edges::all(true),
-            ));
+            .bg(bg)
+            .overflow_hidden();
 
-        if let Some(h) = self.max_height {
+        if let Some(h) = self.height {
+            shell.h(px(h)).child(
+                scroll_viewer(ElementId::Name(format!("{id_str}-scroll").into()))
+                    .h(h)
+                    .child(rows),
+            )
+        } else if let Some(h) = self.max_height {
             shell.child(
                 scroll_viewer(ElementId::Name(format!("{id_str}-scroll").into()))
                     .max_h(h)

@@ -408,12 +408,23 @@ pub fn render_listbox(
     _w: &mut Window,
     cx: &mut Context<GalleryApp>,
 ) -> AnyElement {
-    let items = ["Blue", "Green", "Red", "Yellow", "Purple"];
-    let sel = app
+    const FONTS: [&str; 10] = [
+        "Arial",
+        "Calibri",
+        "Cambria",
+        "Consolas",
+        "Courier New",
+        "Georgia",
+        "Segoe UI",
+        "Tahoma",
+        "Times New Roman",
+        "Verdana",
+    ];
+    let status = app
         .listbox_sel
-        .and_then(|i| items.get(i))
-        .copied()
-        .unwrap_or("None");
+        .and_then(|i| FONTS.get(i))
+        .map(|font| format!("Font: {font}"))
+        .unwrap_or_else(|| "Pick a font.".to_string());
     let v = cx.entity().clone();
 
     div()
@@ -423,21 +434,31 @@ pub fn render_listbox(
         .gap(px(20.0))
         .child(page_header(
             "ListBox",
-            "Bordered inline list control styled with the `list_box_bg` token.",
+            "The bordered list surface with accent-filled selection.",
         ))
         .child(example_section(
-            "Pick an item from ListBox.",
-            div().w(px(260.0)).child(
-                list_box("lb-main", items)
-                    .selected(app.listbox_sel)
-                    .on_select(move |i, _, cx| {
-                        v.update(cx, |a, cx| {
-                            a.listbox_sel = Some(i);
-                            cx.notify();
-                        });
-                    }),
-            ),
-            Some(format!("Selected: {sel}")),
+            "Selection fills the row with the accent at WinUI's 0.6/0.8/0.9 opacities.",
+            div()
+                .w_full()
+                .flex()
+                .flex_wrap()
+                .gap(px(16.0))
+                .child(
+                    div().w(px(260.0)).child(
+                        list_box("lb-main", FONTS)
+                            .height(320.0)
+                            .item_height(40.0)
+                            .selected(app.listbox_sel)
+                            .on_select(move |i, _, cx| {
+                                v.update(cx, |a, cx| {
+                                    a.listbox_sel = Some(i);
+                                    cx.notify();
+                                });
+                            }),
+                    ),
+                )
+                .child(fluent_text(status).size(13.0)),
+            None,
         ))
         .into_any_element()
 }
