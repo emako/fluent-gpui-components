@@ -9,8 +9,8 @@ use crate::theme::ActiveFluentTheme;
 pub const ICON_FONT_FAMILY: &str = "FluentSystemIcons-Regular";
 
 /// Named glyphs from Fluent System Icons Regular (`fonts/FluentSystemIcons-Regular.ttf`,
-/// commit `a3de63245b4fa49c30e20d9838593a105affe774`). Names match `flux_icon.h`;
-/// codepoints are `ic_fluent_*_20_regular`.
+/// commit `a3de63245b4fa49c30e20d9838593a105affe774`). Names match `flux_icon.h`.
+/// Codepoints are the `ic_fluent_*_20_regular` glyphs whose shapes match those Segoe icons.
 pub const FLUENT_ICONS: &[(&str, &str)] = &[
     ("Accept", "\u{F294}"),
     ("Add", "\u{F109}"),
@@ -31,7 +31,7 @@ pub const FLUENT_ICONS: &[(&str, &str)] = &[
     ("Close", "\u{F369}"),
     ("Copy", "\u{F32B}"),
     ("Cut", "\u{F33A}"),
-    ("DateTime", "\u{E24E}"),
+    ("DateTime", "\u{F21D}"),
     ("Delete", "\u{F34C}"),
     ("Download", "\u{F150}"),
     ("Edit", "\u{F3DD}"),
@@ -74,7 +74,7 @@ pub const FLUENT_ICONS: &[(&str, &str)] = &[
     ("Pin", "\u{F601}"),
     ("Play", "\u{F605}"),
     ("Plus", "\u{F109}"),
-    ("PreviewLink", "\u{F4E4}"),
+    ("PreviewLink", "\u{F625}"),
     ("Previous", "\u{F628}"),
     ("Print", "\u{F62A}"),
     ("RedEye", "\u{E5F2}"),
@@ -87,15 +87,15 @@ pub const FLUENT_ICONS: &[(&str, &str)] = &[
     ("Send", "\u{F699}"),
     ("Settings", "\u{F6A9}"),
     ("Share", "\u{F6AF}"),
-    ("SlideShow", "\u{F6E9}"),
+    ("SlideShow", "\u{F05D1}"),
     ("Sort", "\u{F18A}"),
     ("Sound", "\u{EB42}"),
     ("Star", "\u{F70F}"),
     ("StarFilled", "\u{F70F}"),
     ("Stop", "\u{F75A}"),
     ("Sync", "\u{F190}"),
-    ("TaskView", "\u{F8CB}"),
-    ("TiltDown", "\u{F148}"),
+    ("TaskView", "\u{EB96}"),
+    ("TiltDown", "\u{F462}"),
     ("Trash", "\u{F34C}"),
     ("Undo", "\u{F199}"),
     ("Unlock", "\u{E795}"),
