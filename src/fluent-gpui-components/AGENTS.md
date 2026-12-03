@@ -95,9 +95,9 @@ Pinned source: `https://github.com/microsoft/fluentui-system-icons` commit `a3de
 | File | Family name | Role |
 | --- | --- | --- |
 | `fonts/FluentSystemIcons-Regular.ttf` | `FluentSystemIcons-Regular` | `ICON_FONT_FAMILY` and `icon.rs` (`ic_fluent_*_20_regular`) |
-| `fonts/FluentSystemIcons-Filled.ttf` | `FluentSystemIcons-Filled` | Filled glyphs; fetch it on the next icon-font update if it is not in `fonts/` yet |
+| `fonts/FluentSystemIcons-Filled.ttf` | `FluentSystemIcons-Filled` | Solid glyphs, including the Details header sort mark |
 
-`fonts/caret_up_20_regular.path` is the `ic_fluent_caret_up_20_regular` outline taken from the Regular TTF (codepoint U+E2A9) so the Details header sort mark can rotate. Refresh that path when the Regular caret glyph changes.
+`details_header.rs` inlines the `ic_fluent_caret_up_20_filled` outline (U+E2BD) so the sort mark can rotate. Refresh those points in `paint_sort_caret` when the Filled caret glyph changes.
 
 When the user asks to update the fluentui-system-icons font, download **only** the Regular and Filled TTF files from the latest commit on `main`. Do not `git clone` the repository. Do not download the other files in `fonts/` (css, html, json, woff, woff2) unless codepoints must be remapped.
 

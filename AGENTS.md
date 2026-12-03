@@ -26,7 +26,7 @@ Pinned source: `https://github.com/microsoft/fluentui-system-icons` commit `a3de
 | `fonts/FluentSystemIcons-Regular.ttf` | `FluentSystemIcons-Regular` |
 | `fonts/FluentSystemIcons-Filled.ttf` | `FluentSystemIcons-Filled` |
 
-Regular is what `icon.rs` uses today (`ic_fluent_*_20_regular`). Filled is fetched on the next icon-font update if it is not already in `fonts/`.
+Regular is what `icon.rs` uses today (`ic_fluent_*_20_regular`). Filled is loaded alongside it; the Details header sort mark uses the filled caret.
 
 When the user asks to update the fluentui-system-icons font, download **only** the Regular and Filled TTF files from the latest commit on `main`. Do not `git clone` the repository, and do not download the rest of `fonts/` (css, html, json, woff, woff2).
 

@@ -692,36 +692,11 @@ fn button_box(
     )
 }
 
-/// `ic_fluent_caret_up_20_regular` outline from the bundled Fluent System Icons font.
-/// Coordinates are Y-up. At 8px the ink is `x=1.916 y=-5.200 w=4.168 h=2.768`.
+/// Ink of `ic_fluent_caret_up_20_filled` (U+E2BD) at 8px, Y-up.
 const SORT_CARET_INK_L: f32 = 1.916;
 const SORT_CARET_INK_T: f32 = -5.200;
 const SORT_CARET_INK_W: f32 = 4.168;
 const SORT_CARET_INK_H: f32 = 2.768;
-
-fn emit_caret_cmd(
-    cmd: u8,
-    args: &[f32],
-    path: &mut PathBuilder,
-    map: &impl Fn(f32, f32) -> gpui::Point<Pixels>,
-) {
-    match cmd {
-        b'M' | b'L' if args.len() == 2 => {
-            let p = map(args[0], args[1]);
-            if cmd == b'M' {
-                path.move_to(p);
-            } else {
-                path.line_to(p);
-            }
-        }
-        b'C' if args.len() == 6 => path.cubic_bezier_to(
-            map(args[4], args[5]),
-            map(args[0], args[1]),
-            map(args[2], args[3]),
-        ),
-        _ => {}
-    }
-}
 
 fn paint_sort_caret(bounds: Bounds<Pixels>, angle_deg: f32, color: Hsla, window: &mut Window) {
     let ox = f32::from(bounds.origin.x);
@@ -740,65 +715,22 @@ fn paint_sort_caret(bounds: Bounds<Pixels>, angle_deg: f32, color: Hsla, window:
         )
     };
 
-    let data = include_str!("../fonts/caret_up_20_regular.path").trim_start_matches('\u{feff}');
-    let bytes = data.as_bytes();
+    // Solid caret_up_20_filled outline from the bundled Filled TTF at 8px.
     let mut path = PathBuilder::fill();
-    let mut i = 0;
-    let mut cmd = b'M';
-    let mut args = Vec::new();
-    while i < bytes.len() {
-        let b = bytes[i];
-        if b.is_ascii_whitespace() || b == b',' {
-            i += 1;
-            continue;
-        }
-        if b.is_ascii_alphabetic() {
-            if !args.is_empty() {
-                emit_caret_cmd(cmd, &args, &mut path, &map);
-                args.clear();
-            }
-            cmd = b.to_ascii_uppercase();
-            i += 1;
-            if cmd == b'Z' {
-                path.close();
-            }
-            continue;
-        }
-        let start = i;
-        if bytes[i] == b'+' || bytes[i] == b'-' {
-            i += 1;
-        }
-        let mut saw = false;
-        while i < bytes.len() && bytes[i].is_ascii_digit() {
-            saw = true;
-            i += 1;
-        }
-        if i < bytes.len() && bytes[i] == b'.' {
-            saw = true;
-            i += 1;
-            while i < bytes.len() && bytes[i].is_ascii_digit() {
-                i += 1;
-            }
-        }
-        if !saw {
-            i = start + 1;
-            continue;
-        }
-        if let Ok(n) = std::str::from_utf8(&bytes[start..i])
-            .unwrap_or("")
-            .parse::<f32>()
-        {
-            args.push(n);
-            let need = if cmd == b'C' { 6 } else { 2 };
-            if args.len() == need {
-                emit_caret_cmd(cmd, &args, &mut path, &map);
-                if cmd == b'M' {
-                    cmd = b'L';
-                }
-                args.clear();
-            }
-        }
-    }
+    path.move_to(map(2.320, -2.432));
+    path.cubic_bezier_to(map(2.104, -2.496), map(2.245, -2.432), map(2.173, -2.453));
+    path.cubic_bezier_to(map(1.952, -2.664), map(2.035, -2.539), map(1.984, -2.595));
+    path.cubic_bezier_to(map(1.920, -2.880), map(1.920, -2.733), map(1.909, -2.805));
+    path.cubic_bezier_to(map(2.0, -3.088), map(1.931, -2.955), map(1.957, -3.024));
+    path.line_to(map(3.536, -4.976));
+    path.cubic_bezier_to(map(4.0, -5.200), map(3.653, -5.125), map(3.808, -5.200));
+    path.cubic_bezier_to(map(4.464, -4.976), map(4.192, -5.200), map(4.347, -5.125));
+    path.line_to(map(6.0, -3.088));
+    path.cubic_bezier_to(map(6.080, -2.880), map(6.043, -3.024), map(6.069, -2.955));
+    path.cubic_bezier_to(map(6.048, -2.664), map(6.091, -2.805), map(6.080, -2.733));
+    path.cubic_bezier_to(map(5.896, -2.496), map(6.016, -2.595), map(5.965, -2.539));
+    path.cubic_bezier_to(map(5.680, -2.432), map(5.827, -2.453), map(5.755, -2.432));
+    path.close();
     if let Ok(path) = path.build() {
         window.paint_path(path, color);
     }
