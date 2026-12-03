@@ -1,9 +1,9 @@
 use fluent_gpui_components::{
-    ActiveFluentTheme, DetailsColumn, GridTile, SortDir, TreeNode, TypeStyle, button,
-    details_header, flip_view, fluent_text, font_icon, grid_view, list_box, list_view,
-    refresh_container, rgb_bytes, tree_view,
+    ActiveFluentTheme, DetailsColumn, GridTile, PipsNavVisibility, SortDir, TreeNode, button, card,
+    details_header, flip_view, fluent_text, grid_view, list_box, list_view, pips_pager,
+    refresh_container, tree_view,
 };
-use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, Window, div, px};
+use gpui::{AnyElement, Context, FontWeight, IntoElement, ParentElement, Styled, Window, div, px};
 
 use crate::pages::home_settings::{example_section, page_header};
 use crate::state::GalleryApp;
@@ -13,52 +13,24 @@ pub fn render_flipview(
     _w: &mut Window,
     cx: &mut Context<GalleryApp>,
 ) -> AnyElement {
-    let slides = [
-        (
-            "Fluent Mica",
-            "Translucent desktop-sampled material",
-            rgb_bytes(0, 95, 184),
-            "SlideShow",
-        ),
-        (
-            "GPUI Rendering",
-            "GPU-accelerated pure-Rust UI",
-            rgb_bytes(0x03, 0x83, 0x87),
-            "TaskView",
-        ),
-        (
-            "WinUI 3 Tokens",
-            "Authentic light & dark color ramp",
-            rgb_bytes(0x88, 0x17, 0x98),
-            "Edit",
-        ),
-        (
-            "Zero FFI",
-            "Self-contained Rust components",
-            rgb_bytes(0x10, 0x7C, 0x10),
-            "Accept",
-        ),
-    ];
-    let (title, sub, tint, icon) = slides[app.flip_idx % slides.len()];
-    let v = cx.entity().clone();
+    const TITLES: [&str; 5] = ["Sunrise", "Forest", "Ocean", "Dunes", "Aurora"];
+    let v_flip = cx.entity().clone();
+    let v_pips = cx.entity().clone();
 
-    let slide_content = div()
-        .w_full()
-        .h(px(176.0))
-        .rounded(px(6.0))
-        .bg(tint)
-        .flex()
-        .flex_col()
-        .items_center()
-        .justify_center()
-        .gap(px(8.0))
-        .child(font_icon(icon).size(32.0).color(rgb_bytes(255, 255, 255)))
-        .child(
-            fluent_text(title)
-                .style(TypeStyle::Subtitle)
-                .color(rgb_bytes(255, 255, 255)),
-        )
-        .child(fluent_text(sub).size(13.0).color(rgb_bytes(235, 245, 255)));
+    let pages = TITLES.iter().enumerate().map(|(i, title)| {
+        card()
+            .w_full()
+            .h_full()
+            .gap(4.0)
+            .items_center()
+            .justify_center()
+            .child(
+                fluent_text(*title)
+                    .size(32.0)
+                    .weight(FontWeight::SEMIBOLD),
+            )
+            .child(fluent_text(format!("Page {} of {}", i + 1, TITLES.len())).size(13.0))
+    });
 
     div()
         .w_full()
@@ -66,25 +38,47 @@ pub fn render_flipview(
         .flex_col()
         .gap(px(20.0))
         .child(page_header(
-            "FlipView & PipsPager",
-            "Carousel container paired with interactive PipsPager dot indicators.",
+            "FlipView",
+            "One page at a time: hover for the nav arrows, use the wheel or arrow keys, or drive it from the PipsPager below — both post the same message.",
         ))
-        .child(example_section(
-            "Flip between slides with arrows or PipsPager dots.",
-            flip_view("fv-main", slides.len(), app.flip_idx)
-                .content(slide_content)
-                .on_change(move |idx, _, cx| {
-                    v.update(cx, |a, cx| {
-                        a.flip_idx = idx;
-                        cx.notify();
-                    });
-                }),
-            Some(format!(
-                "Slide {} / {}: {title}",
-                app.flip_idx + 1,
-                slides.len()
-            )),
-        ))
+        .child(
+            div()
+                .w_full()
+                .flex()
+                .flex_col()
+                .gap(px(8.0))
+                .child(fluent_text("FlipView + PipsPager sharing one selected index.").size(14.0))
+                .child(
+                    div()
+                        .w_full()
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .gap(px(12.0))
+                        .child(
+                            flip_view("fv-main", TITLES.len(), app.flip_idx)
+                                .width(560.0)
+                                .height(300.0)
+                                .pages(pages)
+                                .on_change(move |idx, _, cx| {
+                                    v_flip.update(cx, |a, cx| {
+                                        a.flip_idx = idx;
+                                        cx.notify();
+                                    });
+                                }),
+                        )
+                        .child(
+                            pips_pager("fv-pips", TITLES.len(), app.flip_idx)
+                                .nav_visibility(PipsNavVisibility::OnHover)
+                                .on_select(move |idx, _, cx| {
+                                    v_pips.update(cx, |a, cx| {
+                                        a.flip_idx = idx;
+                                        cx.notify();
+                                    });
+                                }),
+                        ),
+                ),
+        )
         .into_any_element()
 }
 

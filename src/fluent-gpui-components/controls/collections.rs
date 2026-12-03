@@ -1,8 +1,12 @@
+use std::collections::HashMap;
 use std::rc::Rc;
+use std::time::Duration;
 
 use gpui::{
-    AnyElement, App, Corners, Edges, ElementId, FontWeight, InteractiveElement, IntoElement,
-    ParentElement, RenderOnce, SharedString, StatefulInteractiveElement, Styled, Window, div, px,
+    AnyElement, App, Corners, Edges, ElementId, FocusHandle, FontWeight, Global,
+    InteractiveElement, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, ParentElement, RenderOnce, ScrollDelta, ScrollEvent, SharedString,
+    StatefulInteractiveElement, Styled, Window, div, px, relative,
 };
 
 use crate::controls::basic_input::Button;
@@ -11,6 +15,7 @@ use crate::controls::primitives::{
     hairline_px, inner_border_stroke_layer, inner_border_surface_layer,
 };
 use crate::icon::font_icon;
+use crate::motion::{FluentAnimator, anim_key, ease_out_cubic};
 use crate::theme::{ActiveFluentTheme, metrics};
 
 type IndexCallback = Rc<dyn Fn(usize, &mut Window, &mut App)>;
@@ -296,12 +301,59 @@ pub fn grid_view(id: impl Into<ElementId>, tiles: Vec<GridTile>) -> GridView {
     GridView::new(id, tiles)
 }
 
-/// WinUI 3 `PipsPager` dot indicator strip.
+/// Navigation button visibility for `PipsPager`, ported from `XtkPipsNavVis`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PipsNavVisibility {
+    Collapsed,
+    Visible,
+    #[default]
+    OnHover,
+}
+
+const PIP_MAIN: f32 = 24.0;
+const PIP_CROSS: f32 = 12.0;
+const PIP_NAV: f32 = 24.0;
+
+#[derive(Default)]
+struct PipsRuntimeState {
+    hovered: bool,
+    hover_pip: Option<usize>,
+    pressed_pip: Option<usize>,
+    hover_nav: u8,   // 0=none, 1=prev, 2=next
+    pressed_nav: u8, // 0=none, 1=prev, 2=next
+}
+
+#[derive(Default)]
+struct PipsPagerStore {
+    states: HashMap<u64, PipsRuntimeState>,
+}
+
+impl Global for PipsPagerStore {}
+
+impl PipsPagerStore {
+    fn ensure(cx: &mut App) {
+        if !cx.has_global::<Self>() {
+            cx.set_global(Self::default());
+        }
+    }
+
+    fn entry(key: u64, cx: &mut App) -> &mut PipsRuntimeState {
+        Self::ensure(cx);
+        cx.global_mut::<Self>().states.entry(key).or_default()
+    }
+}
+
+/// WinUI 3 `PipsPager` dot indicator strip ported from
+/// `vendor/fluxent/src/controls/behavior/flux_pips_pager.c` and
+/// `vendor/fluxent/src/controls/draw/flux_pager_record.c`.
 #[derive(IntoElement)]
 pub struct PipsPager {
     id: ElementId,
     count: usize,
     selected: usize,
+    max_visible: Option<usize>,
+    vertical: bool,
+    nav_visibility: PipsNavVisibility,
     on_select: Option<IndexCallback>,
 }
 
@@ -312,8 +364,26 @@ impl PipsPager {
             id: id.into(),
             count: n,
             selected: selected.min(n - 1),
+            max_visible: None,
+            vertical: false,
+            nav_visibility: PipsNavVisibility::OnHover,
             on_select: None,
         }
+    }
+
+    pub fn max_visible(mut self, max_visible: usize) -> Self {
+        self.max_visible = Some(max_visible.max(1));
+        self
+    }
+
+    pub fn vertical(mut self, vertical: bool) -> Self {
+        self.vertical = vertical;
+        self
+    }
+
+    pub fn nav_visibility(mut self, vis: PipsNavVisibility) -> Self {
+        self.nav_visibility = vis;
+        self
     }
 
     pub fn on_select(mut self, f: impl Fn(usize, &mut Window, &mut App) + 'static) -> Self {
@@ -324,78 +394,202 @@ impl PipsPager {
 
 impl RenderOnce for PipsPager {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let colors = &cx.fluent_theme().colors;
+        let colors = cx.fluent_theme().colors.clone();
         let id_str = self.id.to_string();
+        let key = anim_key(&self.id);
         let cur = self.selected;
         let n = self.count;
-        let hover_bg = colors.subtle_fill_secondary;
-        let accent = colors.accent_default;
-        let dot_idle = colors.ctrl_strong_fill_disabled;
+        let visible = self.max_visible.unwrap_or(n).min(n).max(1);
+        let window_start = cur.saturating_sub(visible / 2).min(n.saturating_sub(visible));
+        let vertical = self.vertical;
+        let nav_vis = self.nav_visibility;
         let on_select = self.on_select;
 
-        let mut prev = div()
-            .id(ElementId::Name(format!("{id_str}-prev").into()))
-            .size(px(24.0))
-            .rounded(px(4.0))
-            .flex()
-            .items_center()
-            .justify_center()
-            .cursor_pointer()
-            .hover(move |s| s.bg(hover_bg))
-            .child(
-                font_icon("ChevronLeft")
-                    .size(10.0)
-                    .color(colors.text_secondary),
-            );
-        if cur > 0 {
-            if let Some(ref cb) = on_select {
-                let cb = cb.clone();
-                prev = prev.on_click(move |_, w, cx| cb(cur - 1, w, cx));
-            }
-        }
+        PipsPagerStore::ensure(cx);
+        let (container_hovered, hover_pip, pressed_pip, hover_nav, pressed_nav) = {
+            let st = cx
+                .global::<PipsPagerStore>()
+                .states
+                .get(&key);
+            st.map(|s| {
+                (
+                    s.hovered,
+                    s.hover_pip,
+                    s.pressed_pip,
+                    s.hover_nav,
+                    s.pressed_nav,
+                )
+            })
+            .unwrap_or((false, None, None, 0, 0))
+        };
 
-        let mut next = div()
-            .id(ElementId::Name(format!("{id_str}-next").into()))
-            .size(px(24.0))
-            .rounded(px(4.0))
-            .flex()
-            .items_center()
-            .justify_center()
-            .cursor_pointer()
-            .hover(move |s| s.bg(hover_bg))
-            .child(
-                font_icon("ChevronRight")
-                    .size(10.0)
-                    .color(colors.text_secondary),
-            );
-        if cur + 1 < n {
-            if let Some(ref cb) = on_select {
-                let cb = cb.clone();
-                next = next.on_click(move |_, w, cx| cb(cur + 1, w, cx));
-            }
-        }
+        let nav_reserved = nav_vis != PipsNavVisibility::Collapsed;
+        let show_nav = nav_reserved
+            && n > 1
+            && (nav_vis == PipsNavVisibility::Visible || container_hovered);
+        let prev_enabled = cur > 0;
+        let next_enabled = cur + 1 < n;
 
-        let mut row = div()
+        let make_nav_btn = |is_next: bool| {
+            let nav_id: u8 = if is_next { 2 } else { 1 };
+            let enabled = if is_next { next_enabled } else { prev_enabled };
+            let visible_glyph = show_nav && (enabled || nav_vis == PipsNavVisibility::Visible);
+            let hovered = hover_nav == nav_id;
+            let pressed = hovered && pressed_nav == nav_id;
+            let glyph = match (vertical, is_next) {
+                (false, false) => "CaretSolidLeft",
+                (false, true) => "CaretSolidRight",
+                (true, false) => "CaretSolidUp",
+                (true, true) => "CaretSolidDown",
+            };
+            let fg = if !enabled {
+                colors.ctrl_strong_fill_disabled
+            } else if hovered || pressed {
+                colors.text_secondary
+            } else {
+                colors.ctrl_strong_fill_default
+            };
+            let size = if enabled && pressed { 7.0 } else { 8.0 };
+
+            let mut btn = div()
+                .id(ElementId::Name(
+                    format!("{id_str}-{}", if is_next { "next" } else { "prev" }).into(),
+                ))
+                .size(px(PIP_NAV))
+                .flex()
+                .items_center()
+                .justify_center()
+                .on_hover(move |h, w, cx| {
+                    let st = PipsPagerStore::entry(key, cx);
+                    if *h {
+                        st.hover_nav = nav_id;
+                    } else if st.hover_nav == nav_id {
+                        st.hover_nav = 0;
+                    }
+                    w.refresh();
+                })
+                .on_mouse_down(MouseButton::Left, move |_: &MouseDownEvent, w, cx| {
+                    PipsPagerStore::entry(key, cx).pressed_nav = nav_id;
+                    w.refresh();
+                })
+                .on_mouse_up(MouseButton::Left, move |_: &MouseUpEvent, w, cx| {
+                    let st = PipsPagerStore::entry(key, cx);
+                    if st.pressed_nav == nav_id {
+                        st.pressed_nav = 0;
+                        w.refresh();
+                    }
+                })
+                .on_mouse_up_out(MouseButton::Left, move |_: &MouseUpEvent, w, cx| {
+                    let st = PipsPagerStore::entry(key, cx);
+                    if st.pressed_nav == nav_id {
+                        st.pressed_nav = 0;
+                        w.refresh();
+                    }
+                });
+
+            if visible_glyph {
+                if enabled {
+                    btn = btn.cursor_pointer();
+                    if let Some(ref cb) = on_select {
+                        let cb = cb.clone();
+                        let target = if is_next { cur + 1 } else { cur - 1 };
+                        btn = btn.on_click(move |_, w, cx| cb(target, w, cx));
+                    }
+                }
+                btn = btn.child(font_icon(glyph).size(size).color(fg));
+            }
+            btn
+        };
+
+        let mut root = div()
             .id(self.id)
             .flex()
             .items_center()
-            .gap(px(6.0))
-            .child(prev);
-        for i in 0..n {
-            let is_sel = i == cur;
-            let cb = on_select.clone();
-            let mut pip = div()
-                .id(ElementId::Name(format!("{id_str}-pip-{i}").into()))
-                .size(px(if is_sel { 8.0 } else { 6.0 }))
-                .rounded_full()
-                .bg(if is_sel { accent } else { dot_idle })
-                .cursor_pointer();
-            if let Some(cb) = cb {
-                pip = pip.on_click(move |_, w, cx| cb(i, w, cx));
-            }
-            row = row.child(pip);
+            .justify_center()
+            .on_hover(move |h, w, cx| {
+                let st = PipsPagerStore::entry(key, cx);
+                st.hovered = *h;
+                if !*h {
+                    st.hover_pip = None;
+                    st.hover_nav = 0;
+                }
+                w.refresh();
+            });
+        root = if vertical {
+            root.flex_col().w(px(PIP_MAIN))
+        } else {
+            root.flex_row().h(px(PIP_MAIN))
+        };
+
+        if nav_reserved {
+            root = root.child(make_nav_btn(false));
         }
-        row.child(next)
+
+        for offset in 0..visible {
+            let idx = window_start + offset;
+            let is_sel = idx == cur;
+            let is_hov = hover_pip == Some(idx);
+            let is_press = is_hov && pressed_pip == Some(idx);
+            let dot_size = if !is_press && (is_sel || is_hov) {
+                6.0
+            } else {
+                4.0
+            };
+            let dot_color = if is_hov || is_press {
+                colors.text_secondary
+            } else {
+                colors.ctrl_strong_fill_default
+            };
+
+            let mut slot = div()
+                .id(ElementId::Name(format!("{id_str}-pip-{idx}").into()))
+                .w(px(if vertical { PIP_MAIN } else { PIP_CROSS }))
+                .h(px(if vertical { PIP_CROSS } else { PIP_MAIN }))
+                .flex()
+                .items_center()
+                .justify_center()
+                .cursor_pointer()
+                .on_hover(move |h, w, cx| {
+                    let st = PipsPagerStore::entry(key, cx);
+                    if *h {
+                        st.hover_pip = Some(idx);
+                    } else if st.hover_pip == Some(idx) {
+                        st.hover_pip = None;
+                    }
+                    w.refresh();
+                })
+                .on_mouse_down(MouseButton::Left, move |_: &MouseDownEvent, w, cx| {
+                    PipsPagerStore::entry(key, cx).pressed_pip = Some(idx);
+                    w.refresh();
+                })
+                .on_mouse_up(MouseButton::Left, move |_: &MouseUpEvent, w, cx| {
+                    let st = PipsPagerStore::entry(key, cx);
+                    if st.pressed_pip == Some(idx) {
+                        st.pressed_pip = None;
+                        w.refresh();
+                    }
+                })
+                .on_mouse_up_out(MouseButton::Left, move |_: &MouseUpEvent, w, cx| {
+                    let st = PipsPagerStore::entry(key, cx);
+                    if st.pressed_pip == Some(idx) {
+                        st.pressed_pip = None;
+                        w.refresh();
+                    }
+                })
+                .child(div().size(px(dot_size)).rounded_full().bg(dot_color));
+
+            if let Some(ref cb) = on_select {
+                let cb = cb.clone();
+                slot = slot.on_click(move |_, w, cx| cb(idx, w, cx));
+            }
+            root = root.child(slot);
+        }
+
+        if nav_reserved {
+            root = root.child(make_nav_btn(true));
+        }
+
+        root
     }
 }
 
@@ -403,13 +597,100 @@ pub fn pips_pager(id: impl Into<ElementId>, count: usize, selected: usize) -> Pi
     PipsPager::new(id, count, selected)
 }
 
-/// WinUI 3 `FlipView` carousel with previous/next Fluent overlay buttons and PipsPager.
+const FLIP_ANIM_SECS: f64 = 0.350;
+const FLIP_WHEEL_GATE_SECS: f64 = 0.200;
+const FLIP_BUTTONS_ALIVE_SECS: f64 = 3.0;
+const FLIP_BTN_W: f32 = 16.0;
+const FLIP_BTN_H: f32 = 38.0;
+const FLIP_BTN_MARGIN: f32 = 1.0;
+
+struct FlipViewRuntimeState {
+    selected: usize,
+    offset_pages: f32,
+    anim_from: f32,
+    anim_to: f32,
+    anim_start: f64,
+    anim: bool,
+    pointer_activity: f64,
+    hovered: bool,
+    hover_btn: u8,   // 0=none, 1=prev, 2=next
+    pressed_btn: u8, // 0=none, 1=prev, 2=next
+    last_wheel: f64,
+    wheel_sign: i32,
+    focus_handle: FocusHandle,
+}
+
+#[derive(Default)]
+struct FlipViewStore {
+    states: HashMap<u64, FlipViewRuntimeState>,
+}
+
+impl Global for FlipViewStore {}
+
+impl FlipViewStore {
+    fn ensure(cx: &mut App) {
+        if !cx.has_global::<Self>() {
+            cx.set_global(Self::default());
+        }
+    }
+
+    fn get_or_init(key: u64, selected: usize, cx: &mut App) -> &mut FlipViewRuntimeState {
+        Self::ensure(cx);
+        if !cx.global::<Self>().states.contains_key(&key) {
+            let focus_handle = cx.focus_handle();
+            cx.global_mut::<Self>().states.insert(
+                key,
+                FlipViewRuntimeState {
+                    selected,
+                    offset_pages: selected as f32,
+                    anim_from: selected as f32,
+                    anim_to: selected as f32,
+                    anim_start: 0.0,
+                    anim: false,
+                    pointer_activity: -1000.0,
+                    hovered: false,
+                    hover_btn: 0,
+                    pressed_btn: 0,
+                    last_wheel: -1000.0,
+                    wheel_sign: 0,
+                    focus_handle,
+                },
+            );
+        }
+        cx.global_mut::<Self>().states.get_mut(&key).unwrap()
+    }
+
+    fn schedule_hide_check(window: &mut Window, cx: &mut App) {
+        window
+            .spawn(cx, async move |cx| {
+                cx.background_executor()
+                    .timer(Duration::from_millis(3050))
+                    .await;
+                let _ = cx.update(|window, _cx| {
+                    window.refresh();
+                });
+            })
+            .detach();
+    }
+}
+
+/// WinUI 3 `FlipView` carousel ported 1:1 from
+/// `vendor/fluxent/src/controls/behavior/flux_flip_view.c` and
+/// `vendor/fluxent/src/controls/draw/flux_flip_view.c`:
+/// - 350ms cubic ease-out (`1 - (1 - t)^3`) sliding transition for adjacent pages,
+///   instant jump for non-adjacent pages (matching `flip_go`).
+/// - Hover / 3s-activity overlay navigation arrows (`16x38px`, `1px` edge margin,
+///   `CaretSolid` `8px`/`7px` pressed glyph, no border, hidden at boundary).
+/// - 200ms direction-gated mouse wheel flipping and keyboard arrow/Home/End navigation.
 #[derive(IntoElement)]
 pub struct FlipView {
     id: ElementId,
     slide_count: usize,
     selected: usize,
+    width: Option<f32>,
     height: f32,
+    vertical: bool,
+    pages: Vec<AnyElement>,
     content: Option<AnyElement>,
     on_change: Option<IndexCallback>,
 }
@@ -421,14 +702,41 @@ impl FlipView {
             id: id.into(),
             slide_count: n,
             selected: selected.min(n - 1),
-            height: 220.0,
+            width: None,
+            height: 300.0,
+            vertical: false,
+            pages: Vec::new(),
             content: None,
             on_change: None,
         }
     }
 
+    pub fn width(mut self, width: f32) -> Self {
+        self.width = Some(width);
+        self
+    }
+
     pub fn height(mut self, height: f32) -> Self {
         self.height = height;
+        self
+    }
+
+    pub fn vertical(mut self, vertical: bool) -> Self {
+        self.vertical = vertical;
+        self
+    }
+
+    pub fn page(mut self, page: impl IntoElement) -> Self {
+        self.pages.push(page.into_any_element());
+        self.slide_count = self.pages.len().max(1);
+        self.selected = self.selected.min(self.slide_count - 1);
+        self
+    }
+
+    pub fn pages(mut self, pages: impl IntoIterator<Item = impl IntoElement>) -> Self {
+        self.pages = pages.into_iter().map(IntoElement::into_any_element).collect();
+        self.slide_count = self.pages.len().max(1);
+        self.selected = self.selected.min(self.slide_count - 1);
         self
     }
 
@@ -444,95 +752,319 @@ impl FlipView {
 }
 
 impl RenderOnce for FlipView {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let colors = &cx.fluent_theme().colors;
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let colors = cx.fluent_theme().colors.clone();
         let id_str = self.id.to_string();
-        let cur = self.selected;
-        let n = self.slide_count;
-        let nav_bg = colors.flip_nav_bg_default;
-        let text_primary = colors.text_primary;
+        let key = anim_key(&self.id);
+        let n = if !self.pages.is_empty() {
+            self.pages.len()
+        } else {
+            self.slide_count.max(1)
+        };
+        let cur = self.selected.min(n - 1);
+        let vertical = self.vertical;
+        let height = self.height;
         let on_change = self.on_change;
 
-        let mut prev_btn = div()
-            .id(ElementId::Name(format!("{id_str}-prev").into()))
-            .w(px(28.0))
-            .h(px(40.0))
-            .rounded(px(4.0))
-            .bg(nav_bg)
-            .border_1()
-            .border_color(colors.ctrl_stroke_default)
-            .flex()
-            .items_center()
-            .justify_center()
-            .cursor_pointer()
-            .child(font_icon("ChevronLeft").size(12.0).color(text_primary));
-        if let Some(ref cb) = on_change {
-            let cb = cb.clone();
-            let target = if cur == 0 { n - 1 } else { cur - 1 };
-            prev_btn = prev_btn.on_click(move |_, w, cx| cb(target, w, cx));
+        let now = FluentAnimator::global(cx).now();
+        let animate = FluentAnimator::global(cx).animations_enabled();
+
+        let (offset_pages, show_nav, hover_btn, pressed_btn, focus_handle, need_frame) = {
+            let st = FlipViewStore::get_or_init(key, cur, cx);
+
+            // Sample ongoing animation before handling selection change so retargeting
+            // begins seamlessly from the current visual position.
+            if st.anim {
+                let t = ((now - st.anim_start) / FLIP_ANIM_SECS) as f32;
+                if t >= 1.0 {
+                    st.offset_pages = st.anim_to;
+                    st.anim = false;
+                } else {
+                    let e = ease_out_cubic(t);
+                    st.offset_pages = st.anim_from + (st.anim_to - st.anim_from) * e;
+                }
+            }
+
+            if st.selected != cur {
+                let adjacent = cur.abs_diff(st.selected) == 1;
+                st.selected = cur;
+                let target = cur as f32;
+                if adjacent && animate {
+                    st.anim_from = st.offset_pages;
+                    st.anim_to = target;
+                    st.anim_start = now;
+                    st.anim = true;
+                } else {
+                    st.offset_pages = target;
+                    st.anim = false;
+                }
+            }
+
+            let buttons_alive = (now - st.pointer_activity) < FLIP_BUTTONS_ALIVE_SECS;
+            (
+                st.offset_pages,
+                st.hovered || buttons_alive,
+                st.hover_btn,
+                st.pressed_btn,
+                st.focus_handle.clone(),
+                st.anim,
+            )
+        };
+
+        if need_frame {
+            FluentAnimator::schedule_frame(window, cx);
         }
 
-        let mut next_btn = div()
-            .id(ElementId::Name(format!("{id_str}-next").into()))
-            .w(px(28.0))
-            .h(px(40.0))
-            .rounded(px(4.0))
-            .bg(nav_bg)
-            .border_1()
-            .border_color(colors.ctrl_stroke_default)
-            .flex()
-            .items_center()
-            .justify_center()
-            .cursor_pointer()
-            .child(font_icon("ChevronRight").size(12.0).color(text_primary));
-        if let Some(ref cb) = on_change {
-            let cb = cb.clone();
-            let target = (cur + 1) % n;
-            next_btn = next_btn.on_click(move |_, w, cx| cb(target, w, cx));
-        }
+        let prev_enabled = cur > 0 && n > 1;
+        let next_enabled = cur + 1 < n && n > 1;
 
-        let mut pager = PipsPager::new(ElementId::Name(format!("{id_str}-pips").into()), n, cur);
-        if let Some(cb) = on_change {
-            pager = pager.on_select(move |i, w, cx| cb(i, w, cx));
-        }
+        let make_overlay_nav = |is_next: bool| {
+            let btn_id: u8 = if is_next { 2 } else { 1 };
+            let is_hov = hover_btn == btn_id;
+            let is_press = is_hov && pressed_btn == btn_id;
+            let fg = if is_hov || is_press {
+                colors.text_secondary
+            } else {
+                colors.ctrl_strong_fill_default
+            };
+            let glyph = match (vertical, is_next) {
+                (false, false) => "CaretSolidLeft",
+                (false, true) => "CaretSolidRight",
+                (true, false) => "CaretSolidUp",
+                (true, true) => "CaretSolidDown",
+            };
+            let glyph_size = if is_press { 7.0 } else { 8.0 };
 
-        div()
+            let mut btn = div()
+                .id(ElementId::Name(
+                    format!("{id_str}-{}", if is_next { "next" } else { "prev" }).into(),
+                ))
+                .absolute()
+                .rounded(px(metrics::CORNER_RADIUS))
+                .bg(colors.flip_nav_bg_default)
+                .flex()
+                .items_center()
+                .justify_center()
+                .cursor_pointer()
+                .on_hover(move |h, w, cx| {
+                    let now = FluentAnimator::global(cx).now();
+                    let st = FlipViewStore::get_or_init(key, cur, cx);
+                    if *h {
+                        st.hover_btn = btn_id;
+                        st.pointer_activity = now;
+                    } else if st.hover_btn == btn_id {
+                        st.hover_btn = 0;
+                    }
+                    w.refresh();
+                })
+                .on_mouse_down(MouseButton::Left, move |_: &MouseDownEvent, w, cx| {
+                    let now = FluentAnimator::global(cx).now();
+                    let st = FlipViewStore::get_or_init(key, cur, cx);
+                    st.pressed_btn = btn_id;
+                    st.pointer_activity = now;
+                    w.refresh();
+                })
+                .on_mouse_up(MouseButton::Left, move |_: &MouseUpEvent, w, cx| {
+                    let st = FlipViewStore::get_or_init(key, cur, cx);
+                    if st.pressed_btn == btn_id {
+                        st.pressed_btn = 0;
+                        w.refresh();
+                    }
+                })
+                .on_mouse_up_out(MouseButton::Left, move |_: &MouseUpEvent, w, cx| {
+                    let st = FlipViewStore::get_or_init(key, cur, cx);
+                    if st.pressed_btn == btn_id {
+                        st.pressed_btn = 0;
+                        w.refresh();
+                    }
+                })
+                .child(font_icon(glyph).size(glyph_size).color(fg));
+
+            btn = if !vertical {
+                let top_y = ((height - FLIP_BTN_H) * 0.5).max(0.0);
+                let b = btn.w(px(FLIP_BTN_W)).h(px(FLIP_BTN_H)).top(px(top_y));
+                if is_next {
+                    b.right(px(FLIP_BTN_MARGIN))
+                } else {
+                    b.left(px(FLIP_BTN_MARGIN))
+                }
+            } else {
+                let b = btn
+                    .w(px(FLIP_BTN_H))
+                    .h(px(FLIP_BTN_W))
+                    .left(relative(0.5))
+                    .ml(px(-FLIP_BTN_H * 0.5));
+                if is_next {
+                    b.bottom(px(FLIP_BTN_MARGIN))
+                } else {
+                    b.top(px(FLIP_BTN_MARGIN))
+                }
+            };
+
+            if let Some(ref cb) = on_change {
+                let cb = cb.clone();
+                let target = if is_next { cur + 1 } else { cur - 1 };
+                btn = btn.on_click(move |_, w, cx| {
+                    let now = FluentAnimator::global(cx).now();
+                    let st = FlipViewStore::get_or_init(key, cur, cx);
+                    st.pressed_btn = 0;
+                    st.pointer_activity = now;
+                    cb(target, w, cx);
+                });
+            }
+            btn
+        };
+
+        let mut root = div()
             .id(self.id)
-            .w_full()
-            .flex()
-            .flex_col()
-            .items_center()
-            .gap(px(10.0))
-            .child(
+            .relative()
+            .overflow_hidden()
+            .bg(colors.flip_view_bg)
+            .h(px(height))
+            .track_focus(&focus_handle)
+            .on_hover(move |h, w, cx| {
+                let now = FluentAnimator::global(cx).now();
+                let st = FlipViewStore::get_or_init(key, cur, cx);
+                st.hovered = *h;
+                if *h {
+                    st.pointer_activity = now;
+                } else {
+                    st.hover_btn = 0;
+                    st.pressed_btn = 0;
+                    FlipViewStore::schedule_hide_check(w, cx);
+                }
+                w.refresh();
+            })
+            .on_mouse_move(move |_: &MouseMoveEvent, w, cx| {
+                let now = FluentAnimator::global(cx).now();
+                let st = FlipViewStore::get_or_init(key, cur, cx);
+                let was_alive = (now - st.pointer_activity) < FLIP_BUTTONS_ALIVE_SECS;
+                st.pointer_activity = now;
+                if !was_alive {
+                    w.refresh();
+                }
+            });
+
+        root = if let Some(w) = self.width {
+            root.w(px(w))
+        } else {
+            root.w_full()
+        };
+
+        // Click to focus for keyboard arrow navigation.
+        {
+            let fh = focus_handle.clone();
+            root = root.on_mouse_down(MouseButton::Left, move |_: &MouseDownEvent, w, cx| {
+                w.focus(&fh, cx);
+            });
+        }
+
+        // Mouse wheel flipping with 200ms same-direction gate (flux_flip_handle_wheel).
+        if let Some(ref cb) = on_change {
+            let cb_wheel = cb.clone();
+            root = root.on_scroll(move |ev: &ScrollEvent, w, cx| {
+                let wheel_y = match ev.delta {
+                    ScrollDelta::Lines(pt) => pt.y,
+                    ScrollDelta::Pixels(pt) => f32::from(pt.y),
+                };
+                if wheel_y == 0.0 {
+                    return;
+                }
+                let now = FluentAnimator::global(cx).now();
+                let sign = if wheel_y < 0.0 { -1 } else { 1 };
+                let can_flip = {
+                    let st = FlipViewStore::get_or_init(key, cur, cx);
+                    let ok = sign != st.wheel_sign
+                        || (now - st.last_wheel) >= FLIP_WHEEL_GATE_SECS;
+                    st.wheel_sign = sign;
+                    st.last_wheel = now;
+                    ok
+                };
+                if !can_flip {
+                    cx.stop_propagation();
+                    return;
+                }
+                let target = if wheel_y < 0.0 {
+                    cur.checked_add(1).filter(|&i| i < n)
+                } else {
+                    cur.checked_sub(1)
+                };
+                if let Some(target) = target {
+                    cb_wheel(target, w, cx);
+                    cx.stop_propagation();
+                }
+            });
+
+            // Keyboard arrow / Home / End navigation (flip_key).
+            let cb_key = cb.clone();
+            root = root.on_key_down(move |ev: &KeyDownEvent, w, cx| {
+                let prev_key = if vertical { "up" } else { "left" };
+                let next_key = if vertical { "down" } else { "right" };
+                let target = match ev.keystroke.key.as_str() {
+                    k if k == prev_key => cur.checked_sub(1),
+                    k if k == next_key => cur.checked_add(1).filter(|&i| i < n),
+                    "home" => Some(0).filter(|&i| i != cur),
+                    "end" => Some(n - 1).filter(|&i| i != cur),
+                    _ => return,
+                };
+                let now = FluentAnimator::global(cx).now();
+                FlipViewStore::get_or_init(key, cur, cx).pointer_activity = now;
+                FlipViewStore::schedule_hide_check(w, cx);
+                if let Some(target) = target {
+                    cb_key(target, w, cx);
+                } else {
+                    w.refresh();
+                }
+                cx.stop_propagation();
+            });
+        }
+
+        // Sliding page strip
+        if !self.pages.is_empty() {
+            for (i, page) in self.pages.into_iter().enumerate() {
+                let rel_offset = i as f32 - offset_pages;
+                let slide = if vertical {
+                    div()
+                        .absolute()
+                        .left_0()
+                        .top(relative(rel_offset))
+                        .w_full()
+                        .h_full()
+                        .child(page)
+                } else {
+                    div()
+                        .absolute()
+                        .top_0()
+                        .left(relative(rel_offset))
+                        .w_full()
+                        .h_full()
+                        .child(page)
+                };
+                root = root.child(slide);
+            }
+        } else if let Some(content) = self.content {
+            root = root.child(
                 div()
-                    .relative()
                     .w_full()
-                    .h(px(self.height))
-                    .px(px(12.0))
-                    .rounded(px(metrics::CARD_CORNER_RADIUS))
+                    .h_full()
                     .flex()
                     .items_center()
-                    .justify_between()
-                    .gap(px(12.0))
-                    .child(inner_border_surface_layer(
-                        colors.flip_view_bg,
-                        colors.card_stroke_default,
-                        Corners::all(px(metrics::CARD_CORNER_RADIUS)),
-                        Edges::all(true),
-                    ))
-                    .child(prev_btn)
-                    .child(
-                        div()
-                            .flex_1()
-                            .h_full()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .children(self.content),
-                    )
-                    .child(next_btn),
-            )
-            .child(pager)
+                    .justify_center()
+                    .child(content),
+            );
+        }
+
+        // Hover / activity overlay navigation arrows
+        if show_nav {
+            if prev_enabled {
+                root = root.child(make_overlay_nav(false));
+            }
+            if next_enabled {
+                root = root.child(make_overlay_nav(true));
+            }
+        }
+
+        root
     }
 }
 
