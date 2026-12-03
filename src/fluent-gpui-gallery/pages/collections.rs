@@ -29,11 +29,7 @@ pub fn render_flipview(
             .gap(4.0)
             .items_center()
             .justify_center()
-            .child(
-                fluent_text(*title)
-                    .size(32.0)
-                    .weight(FontWeight::SEMIBOLD),
-            )
+            .child(fluent_text(*title).size(32.0).weight(FontWeight::SEMIBOLD))
             .child(fluent_text(format!("Page {} of {}", i + 1, TITLES.len())).size(13.0))
     });
 
@@ -222,7 +218,11 @@ pub fn render_items_view(
                         .size(14.0)
                         .weight(FontWeight::SEMIBOLD),
                 )
-                .child(fluent_text("Tap to invoke").size(11.0).color(text_secondary)),
+                .child(
+                    fluent_text("Tap to invoke")
+                        .size(11.0)
+                        .color(text_secondary),
+                ),
         );
     }
 
@@ -280,9 +280,28 @@ pub fn render_listview(
         "Xu",
     ];
     const WORDS: [&str; 22] = [
-        "layout", "measures", "every", "realized", "row", "while", "the", "rest", "of", "the",
-        "list", "uses", "an", "average", "so", "scrolling", "stays", "smooth", "even", "when",
-        "heights", "vary",
+        "layout",
+        "measures",
+        "every",
+        "realized",
+        "row",
+        "while",
+        "the",
+        "rest",
+        "of",
+        "the",
+        "list",
+        "uses",
+        "an",
+        "average",
+        "so",
+        "scrolling",
+        "stays",
+        "smooth",
+        "even",
+        "when",
+        "heights",
+        "vary",
     ];
 
     static CONTACT_GROUPS: LazyLock<Vec<i32>> = LazyLock::new(|| {
@@ -321,7 +340,11 @@ pub fn render_listview(
             .flex()
             .items_center()
             .gap(px(12.0))
-            .child(div().w(px(64.0)).child(fluent_text(i.to_string()).size(12.0)))
+            .child(
+                div()
+                    .w(px(64.0))
+                    .child(fluent_text(i.to_string()).size(12.0)),
+            )
             .child(fluent_text(format!("{first} {last}")).size(14.0))
     };
 

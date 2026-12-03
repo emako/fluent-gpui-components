@@ -82,6 +82,7 @@ Run from the repository root:
 cargo check --workspace
 cargo test --workspace
 cargo run -p fluent-gpui-gallery
+cargo fmt --all
 ```
 
 ## Guidelines for Future Syncs
@@ -90,5 +91,6 @@ When updating `fluent-gpui-components` against newer commits in `vendor/fluxent`
 
 1. Inspect `git -C vendor/fluxent log <old_sha>..HEAD` and `git -C vendor/oxent log <old_sha>..HEAD`.
 2. Port token, metric, icon, motion, or control behavior changes in pure Rust (keep zero C/FFI dependencies).
-3. Update corresponding pages in `fluent-gpui-gallery` and run `cargo test --workspace`.
-4. Update the commit SHAs recorded in the table above.
+3. Format with the workspace rustfmt defaults (`cargo fmt --all`). Do not adopt `vendor/oxent/rustfmt.toml`.
+4. Update corresponding pages in `fluent-gpui-gallery` and run `cargo test --workspace`.
+5. Update the commit SHAs recorded in the table above.

@@ -22,7 +22,21 @@ cargo check --workspace
 cargo test --workspace
 cargo build -p fluent-gpui-gallery
 cargo run -p fluent-gpui-gallery
+cargo fmt --all
 ```
+
+## Formatting
+
+Workspace crates use rustfmt's Rust Style Guide defaults, pinned in the root `rustfmt.toml`:
+
+- `max_width = 100`
+- `use_small_heuristics = "Default"` (chain and call width 60)
+- `newline_style = "Unix"`
+- 4 spaces, no tabs
+
+`edition = "2024"` in each crate's `Cargo.toml` selects style edition 2024. Do not copy `vendor/oxent/rustfmt.toml` (`max_width = 120`, `use_small_heuristics = "Max"`); that file applies only under `vendor/oxent`.
+
+After editing `.rs` files, run `cargo fmt --all` from the repository root. Do not hand-wrap to match upstream or vendor style.
 
 ## Agent Workflow
 

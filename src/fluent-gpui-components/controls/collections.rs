@@ -1404,17 +1404,16 @@ impl RenderOnce for PipsPager {
         let cur = self.selected;
         let n = self.count;
         let visible = self.max_visible.unwrap_or(n).min(n).max(1);
-        let window_start = cur.saturating_sub(visible / 2).min(n.saturating_sub(visible));
+        let window_start = cur
+            .saturating_sub(visible / 2)
+            .min(n.saturating_sub(visible));
         let vertical = self.vertical;
         let nav_vis = self.nav_visibility;
         let on_select = self.on_select;
 
         PipsPagerStore::ensure(cx);
         let (container_hovered, hover_pip, pressed_pip, hover_nav, pressed_nav) = {
-            let st = cx
-                .global::<PipsPagerStore>()
-                .states
-                .get(&key);
+            let st = cx.global::<PipsPagerStore>().states.get(&key);
             st.map(|s| {
                 (
                     s.hovered,
@@ -1428,9 +1427,8 @@ impl RenderOnce for PipsPager {
         };
 
         let nav_reserved = nav_vis != PipsNavVisibility::Collapsed;
-        let show_nav = nav_reserved
-            && n > 1
-            && (nav_vis == PipsNavVisibility::Visible || container_hovered);
+        let show_nav =
+            nav_reserved && n > 1 && (nav_vis == PipsNavVisibility::Visible || container_hovered);
         let prev_enabled = cur > 0;
         let next_enabled = cur + 1 < n;
 
@@ -1738,7 +1736,10 @@ impl FlipView {
     }
 
     pub fn pages(mut self, pages: impl IntoIterator<Item = impl IntoElement>) -> Self {
-        self.pages = pages.into_iter().map(IntoElement::into_any_element).collect();
+        self.pages = pages
+            .into_iter()
+            .map(IntoElement::into_any_element)
+            .collect();
         self.slide_count = self.pages.len().max(1);
         self.selected = self.selected.min(self.slide_count - 1);
         self
@@ -1978,8 +1979,7 @@ impl RenderOnce for FlipView {
                 let sign = if wheel_y < 0.0 { -1 } else { 1 };
                 let can_flip = {
                     let st = FlipViewStore::get_or_init(key, cur, cx);
-                    let ok = sign != st.wheel_sign
-                        || (now - st.last_wheel) >= FLIP_WHEEL_GATE_SECS;
+                    let ok = sign != st.wheel_sign || (now - st.last_wheel) >= FLIP_WHEEL_GATE_SECS;
                     st.wheel_sign = sign;
                     st.last_wheel = now;
                     ok

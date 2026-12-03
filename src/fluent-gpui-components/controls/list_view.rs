@@ -646,8 +646,7 @@ impl ListGeom {
         if y <= 0.0 {
             return 0;
         }
-        self.row_at_y(y, key, cx)
-            .unwrap_or(self.total_rows - 1)
+        self.row_at_y(y, key, cx).unwrap_or(self.total_rows - 1)
     }
 
     fn visible_range(&self, scroll_y: f32, viewport_h: f32, key: u64, cx: &App) -> (usize, usize) {
@@ -684,9 +683,7 @@ impl ListGeom {
         } else {
             self.extent(key, cx)
         };
-        let stuck_y = scroll_y
-            .min(next_group_y - LIST_GROUP_HEADER_H)
-            .max(hy);
+        let stuck_y = scroll_y.min(next_group_y - LIST_GROUP_HEADER_H).max(hy);
         Some(StickyHeader {
             row: hrow,
             group: g,
@@ -759,7 +756,11 @@ fn apply_selection(
         }
         ListSelectionMode::Multiple => {
             let lead = {
-                let st = cx.global_mut::<ListViewStore>().states.get_mut(&key).unwrap();
+                let st = cx
+                    .global_mut::<ListViewStore>()
+                    .states
+                    .get_mut(&key)
+                    .unwrap();
                 if shift {
                     let anchor = st
                         .anchor
@@ -790,7 +791,11 @@ fn apply_selection(
         }
         ListSelectionMode::Extended => {
             let lead = {
-                let st = cx.global_mut::<ListViewStore>().states.get_mut(&key).unwrap();
+                let st = cx
+                    .global_mut::<ListViewStore>()
+                    .states
+                    .get_mut(&key)
+                    .unwrap();
                 if shift {
                     let anchor = st
                         .anchor
@@ -836,7 +841,11 @@ fn select_all_toggle(
         return;
     }
     let lead = {
-        let st = cx.global_mut::<ListViewStore>().states.get_mut(&key).unwrap();
+        let st = cx
+            .global_mut::<ListViewStore>()
+            .states
+            .get_mut(&key)
+            .unwrap();
         let all = st.ranges.is_all(count);
         st.ranges.clear();
         if all {
@@ -1254,10 +1263,7 @@ impl ListView {
     }
 
     /// Called on selection change (`Some(lead)` or `None` when cleared).
-    pub fn on_select(
-        mut self,
-        f: impl Fn(Option<usize>, &mut Window, &mut App) + 'static,
-    ) -> Self {
+    pub fn on_select(mut self, f: impl Fn(Option<usize>, &mut Window, &mut App) + 'static) -> Self {
         self.on_select = Some(Rc::new(f));
         self
     }
@@ -1341,9 +1347,7 @@ impl RenderOnce for ListView {
                 }
                 let y = geom.row_y(row, key, cx);
                 let h = geom.row_h(row, key, cx);
-                let clip_top = sticky
-                    .map(|s| (s.bottom_y - y).max(0.0))
-                    .unwrap_or(0.0);
+                let clip_top = sticky.map(|s| (s.bottom_y - y).max(0.0)).unwrap_or(0.0);
 
                 if geom.is_header_row(row) {
                     let g = geom.group_of_row(row).unwrap_or(0);
@@ -1373,19 +1377,8 @@ impl RenderOnce for ListView {
                     let content = (self.render_item)(item_idx);
                     let fixed = !geom.is_variable();
                     let face = render_list_item(
-                        &id_str,
-                        item_idx,
-                        h,
-                        fixed,
-                        is_sel,
-                        multi,
-                        is_hov,
-                        is_prs,
-                        is_foc,
-                        &colors,
-                        content,
-                        window,
-                        cx,
+                        &id_str, item_idx, h, fixed, is_sel, multi, is_hov, is_prs, is_foc,
+                        &colors, content, window, cx,
                     );
                     if geom.is_variable() {
                         var_rows_rendered.push(row);
@@ -1528,7 +1521,11 @@ impl RenderOnce for ListView {
                     }
                     let mut activate = band == BandState::Active;
                     {
-                        let st = cx.global_mut::<ListViewStore>().states.get_mut(&key).unwrap();
+                        let st = cx
+                            .global_mut::<ListViewStore>()
+                            .states
+                            .get_mut(&key)
+                            .unwrap();
                         st.band_cur_x = local_x;
                         st.band_cur_viewport_y = local_y;
                         if st.band == BandState::Starting
@@ -1599,7 +1596,11 @@ impl RenderOnce for ListView {
                         }
 
                         let changed = {
-                            let st = cx.global_mut::<ListViewStore>().states.get_mut(&key).unwrap();
+                            let st = cx
+                                .global_mut::<ListViewStore>()
+                                .states
+                                .get_mut(&key)
+                                .unwrap();
                             if st.ranges != next_ranges {
                                 st.ranges = next_ranges;
                                 true
@@ -1686,7 +1687,11 @@ impl RenderOnce for ListView {
                         BandMode::Replace
                     };
                     let cleared = {
-                        let st = cx.global_mut::<ListViewStore>().states.get_mut(&key).unwrap();
+                        let st = cx
+                            .global_mut::<ListViewStore>()
+                            .states
+                            .get_mut(&key)
+                            .unwrap();
                         st.band_prev = st.ranges.clone();
                         st.band_mode = mode;
                         st.band = BandState::Starting;
@@ -1780,7 +1785,14 @@ impl RenderOnce for ListView {
 
                 // Ctrl+A selects all / clears all in multi modes
                 if ctrl && (k == "a" || k == "A") && spec_key.sel_mode.is_multi() {
-                    select_all_toggle(key, spec_key.sel_mode, geom.count, &on_select_key, window, cx);
+                    select_all_toggle(
+                        key,
+                        spec_key.sel_mode,
+                        geom.count,
+                        &on_select_key,
+                        window,
+                        cx,
+                    );
                     cx.stop_propagation();
                     window.refresh();
                     return;
@@ -1835,7 +1847,16 @@ impl RenderOnce for ListView {
 
                 if let Some(nr) = next_row {
                     ListViewStore::set_focused_row(key, nr as i32, true, cx);
-                    list_scroll_to_row(skey, &handle_key, &geom, nr, spec_key.height, key, window, cx);
+                    list_scroll_to_row(
+                        skey,
+                        &handle_key,
+                        &geom,
+                        nr,
+                        spec_key.height,
+                        key,
+                        window,
+                        cx,
+                    );
                     if !ctrl {
                         if let Some(item_idx) = geom.item_of_row(nr) {
                             apply_selection(
@@ -1863,7 +1884,11 @@ impl RenderOnce for ListView {
                         if ch.len() == 1 && !ch.chars().next().unwrap().is_control() {
                             let now = FluentAnimator::global(cx).now();
                             let query = {
-                                let st = cx.global_mut::<ListViewStore>().states.get_mut(&key).unwrap();
+                                let st = cx
+                                    .global_mut::<ListViewStore>()
+                                    .states
+                                    .get_mut(&key)
+                                    .unwrap();
                                 if now - st.type_time > TYPEAHEAD_WINDOW_SECS {
                                     st.type_buf.clear();
                                 }
