@@ -1,9 +1,10 @@
 use fluent_gpui_components::{
-    ButtonStyle, CheckState, FluentAnimator, MenuFlyoutEntry, PopupPlacement, SliderSnap,
-    TickPlacement, anchor_bounds_tracker, anim_key, button, checkbox, color_picker, combo_box,
-    compute_popup_position, dropdown_button, hyperlink_button, icon_button, menu_flyout,
-    radio_button, radio_buttons, rating_control, repeat_button, rgb_bytes, slider, split_button,
-    toggle_button, toggle_split_button, toggle_switch,
+    ButtonStyle, CheckState, FluentAnimator, MenuFlyout, MenuFlyoutEntry, PopupAnimStyle,
+    PopupPlacement, SliderSnap, TickPlacement, anchor_bounds_tracker, anim_key, button, checkbox,
+    color_picker, combo_box, compute_popup_position, dropdown_button,
+    eval_popup_menu_frame_directed, hyperlink_button, icon_button, menu_flyout, radio_button,
+    radio_buttons, rating_control, repeat_button, rgb_bytes, slider, split_button,
+    step_popup_open_progress, toggle_button, toggle_split_button, toggle_switch,
 };
 use gpui::{
     AnyElement, Context, ElementId, InteractiveElement, IntoElement, ParentElement, Styled, Window,
@@ -38,41 +39,60 @@ pub fn render_button(app: &GalleryApp, w: &mut Window, cx: &mut Context<GalleryA
             )
             .child(anchor_bounds_tracker(dd_key)),
     );
-    if app.dropdown_open {
+    let dd_fly_id = ElementId::Name("dd-flyout".into());
+    let dd_fly_key = anim_key(&dd_fly_id);
+    if let Some((eased, _)) =
+        step_popup_open_progress(dd_fly_key, app.dropdown_open, PopupAnimStyle::Menu, w, cx)
+    {
         if let Some(anchor) = FluentAnimator::anchor_bounds(dd_key, cx) {
             let choices = ["Send", "Reply", "Reply all", "Forward"];
-            let entries = choices.iter().map(|c| MenuFlyoutEntry::item(*c)).collect();
+            let entries: Vec<MenuFlyoutEntry> =
+                choices.iter().map(|c| MenuFlyoutEntry::item(*c)).collect();
+            let full_h = MenuFlyout::estimated_height(&entries);
             let pos = compute_popup_position(
                 anchor,
-                200.0,
-                10.0 + choices.len() as f32 * 34.0,
+                220.0,
+                full_h,
                 PopupPlacement::BottomEdgeLeft,
                 w.viewport_size(),
             );
+            let upward = pos.final_placement.is_top();
+            let reveal = eval_popup_menu_frame_directed(full_h, eased, upward);
+            let draw_y = if upward && eased < 0.999 {
+                pos.y + (full_h - reveal.visible_h)
+            } else {
+                pos.y
+            };
             let v_dismiss = cx.entity().clone();
             dd_col = dd_col.child(
                 deferred(
                     anchored()
-                        .position(point(px(pos.x), px(pos.y)))
+                        .position(point(px(pos.x), px(draw_y)))
                         .snap_to_window()
                         .child(
                             div()
-                                .on_mouse_down_out(move |_, _, cx| {
+                                .on_mouse_down_out(move |ev, _, cx| {
+                                    if anchor.contains(&ev.position) {
+                                        return;
+                                    }
                                     v_dismiss.update(cx, |a, cx| {
                                         a.dropdown_open = false;
                                         cx.notify();
                                     });
                                 })
-                                .child(menu_flyout("dd-flyout", entries).on_select(
-                                    move |idx, _, cx| {
-                                        let picked = choices[idx].to_string();
-                                        v7.update(cx, |a, cx| {
-                                            a.dropdown_choice = picked;
-                                            a.dropdown_open = false;
-                                            cx.notify();
-                                        });
-                                    },
-                                )),
+                                .child(
+                                    menu_flyout(dd_fly_id, entries)
+                                        .upward(upward)
+                                        .progress(eased)
+                                        .on_select(move |idx, _, cx| {
+                                            let picked = choices[idx].to_string();
+                                            v7.update(cx, |a, cx| {
+                                                a.dropdown_choice = picked;
+                                                a.dropdown_open = false;
+                                                cx.notify();
+                                            });
+                                        }),
+                                ),
                         ),
                 )
                 .with_priority(10),
@@ -198,42 +218,66 @@ pub fn render_split(app: &GalleryApp, w: &mut Window, cx: &mut Context<GalleryAp
             .child(anchor_bounds_tracker(sp_key)),
     );
 
-    if app.split_flyout_open {
+    let sp_fly_id = ElementId::Name("split-fly".into());
+    let sp_fly_key = anim_key(&sp_fly_id);
+    if let Some((eased, _)) = step_popup_open_progress(
+        sp_fly_key,
+        app.split_flyout_open,
+        PopupAnimStyle::Menu,
+        w,
+        cx,
+    ) {
         if let Some(anchor) = FluentAnimator::anchor_bounds(sp_key, cx) {
-            let entries = swatches
+            let entries: Vec<MenuFlyoutEntry> = swatches
                 .iter()
                 .map(|(n, _)| MenuFlyoutEntry::item(*n))
                 .collect();
+            let full_h = MenuFlyout::estimated_height(&entries);
             let pos = compute_popup_position(
                 anchor,
-                200.0,
-                10.0 + swatches.len() as f32 * 34.0,
+                220.0,
+                full_h,
                 PopupPlacement::BottomEdgeLeft,
                 w.viewport_size(),
             );
+            let upward = pos.final_placement.is_top();
+            let reveal = eval_popup_menu_frame_directed(full_h, eased, upward);
+            let draw_y = if upward && eased < 0.999 {
+                pos.y + (full_h - reveal.visible_h)
+            } else {
+                pos.y
+            };
             let v_dismiss = cx.entity().clone();
             col = col.child(
                 deferred(
                     anchored()
-                        .position(point(px(pos.x), px(pos.y)))
+                        .position(point(px(pos.x), px(draw_y)))
                         .snap_to_window()
                         .child(
                             div()
-                                .on_mouse_down_out(move |_, _, cx| {
+                                .on_mouse_down_out(move |ev, _, cx| {
+                                    if anchor.contains(&ev.position)
+                                        && ev.position.x >= anchor.right() - px(31.0)
+                                    {
+                                        return;
+                                    }
                                     v_dismiss.update(cx, |a, cx| {
                                         a.split_flyout_open = false;
                                         cx.notify();
                                     });
                                 })
-                                .child(menu_flyout("split-fly", entries).on_select(
-                                    move |idx, _, cx| {
-                                        v3.update(cx, |a, cx| {
-                                            a.split_swatch_idx = idx;
-                                            a.split_flyout_open = false;
-                                            cx.notify();
-                                        });
-                                    },
-                                )),
+                                .child(
+                                    menu_flyout(sp_fly_id, entries)
+                                        .upward(upward)
+                                        .progress(eased)
+                                        .on_select(move |idx, _, cx| {
+                                            v3.update(cx, |a, cx| {
+                                                a.split_swatch_idx = idx;
+                                                a.split_flyout_open = false;
+                                                cx.notify();
+                                            });
+                                        }),
+                                ),
                         ),
                 )
                 .with_priority(10),
@@ -295,40 +339,65 @@ pub fn render_toggle_split(
             .child(anchor_bounds_tracker(tsp_key)),
     );
 
-    if app.toggle_split_open {
+    let tsp_fly_id = ElementId::Name("tsplit-fly".into());
+    let tsp_fly_key = anim_key(&tsp_fly_id);
+    if let Some((eased, _)) = step_popup_open_progress(
+        tsp_fly_key,
+        app.toggle_split_open,
+        PopupAnimStyle::Menu,
+        w,
+        cx,
+    ) {
         if let Some(anchor) = FluentAnimator::anchor_bounds(tsp_key, cx) {
-            let entries = modes.iter().map(|m| MenuFlyoutEntry::item(*m)).collect();
+            let entries: Vec<MenuFlyoutEntry> =
+                modes.iter().map(|m| MenuFlyoutEntry::item(*m)).collect();
+            let full_h = MenuFlyout::estimated_height(&entries);
             let pos = compute_popup_position(
                 anchor,
-                200.0,
-                10.0 + modes.len() as f32 * 34.0,
+                220.0,
+                full_h,
                 PopupPlacement::BottomEdgeLeft,
                 w.viewport_size(),
             );
+            let upward = pos.final_placement.is_top();
+            let reveal = eval_popup_menu_frame_directed(full_h, eased, upward);
+            let draw_y = if upward && eased < 0.999 {
+                pos.y + (full_h - reveal.visible_h)
+            } else {
+                pos.y
+            };
             let v_dismiss = cx.entity().clone();
             col = col.child(
                 deferred(
                     anchored()
-                        .position(point(px(pos.x), px(pos.y)))
+                        .position(point(px(pos.x), px(draw_y)))
                         .snap_to_window()
                         .child(
                             div()
-                                .on_mouse_down_out(move |_, _, cx| {
+                                .on_mouse_down_out(move |ev, _, cx| {
+                                    if anchor.contains(&ev.position)
+                                        && ev.position.x >= anchor.right() - px(31.0)
+                                    {
+                                        return;
+                                    }
                                     v_dismiss.update(cx, |a, cx| {
                                         a.toggle_split_open = false;
                                         cx.notify();
                                     });
                                 })
-                                .child(menu_flyout("tsplit-fly", entries).on_select(
-                                    move |idx, _, cx| {
-                                        v3.update(cx, |a, cx| {
-                                            a.toggle_split_mode = idx;
-                                            a.toggle_split_on = true;
-                                            a.toggle_split_open = false;
-                                            cx.notify();
-                                        });
-                                    },
-                                )),
+                                .child(
+                                    menu_flyout(tsp_fly_id, entries)
+                                        .upward(upward)
+                                        .progress(eased)
+                                        .on_select(move |idx, _, cx| {
+                                            v3.update(cx, |a, cx| {
+                                                a.toggle_split_mode = idx;
+                                                a.toggle_split_on = true;
+                                                a.toggle_split_open = false;
+                                                cx.notify();
+                                            });
+                                        }),
+                                ),
                         ),
                 )
                 .with_priority(10),

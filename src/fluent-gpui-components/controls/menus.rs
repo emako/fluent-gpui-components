@@ -9,7 +9,7 @@ use gpui::{
 use crate::controls::basic_input::{Button, ButtonStyle};
 use crate::controls::primitives::{
     POPUP_FLYOUT_OFFSET_DIP, PopupAnimStyle, PopupPlacement, anchor_bounds_tracker,
-    compute_popup_position, eval_popup_menu_frame, hairline_px, inner_border_stroke_layer,
+    compute_popup_position, eval_popup_menu_frame_directed, hairline_px, inner_border_stroke_layer,
     inner_border_surface_layer, step_popup_open_progress,
 };
 use crate::icon::font_icon;
@@ -84,6 +84,8 @@ pub struct MenuFlyout {
     id: ElementId,
     entries: Vec<MenuFlyoutEntry>,
     width: f32,
+    upward: bool,
+    progress_override: Option<f32>,
     on_select: Option<IndexCallback>,
 }
 
@@ -93,12 +95,36 @@ impl MenuFlyout {
             id: id.into(),
             entries,
             width: 220.0,
+            upward: false,
+            progress_override: None,
             on_select: None,
         }
     }
 
+    pub fn estimated_height(entries: &[MenuFlyoutEntry]) -> f32 {
+        let items_h: f32 = entries
+            .iter()
+            .map(|e| match e {
+                MenuFlyoutEntry::Separator => 7.0,
+                MenuFlyoutEntry::Item { .. } => 32.0,
+            })
+            .sum();
+        let gaps_h = entries.len().saturating_sub(1) as f32 * 2.0;
+        (8.0 + items_h + gaps_h).max(36.0)
+    }
+
     pub fn width(mut self, width: f32) -> Self {
         self.width = width;
+        self
+    }
+
+    pub fn upward(mut self, upward: bool) -> Self {
+        self.upward = upward;
+        self
+    }
+
+    pub fn progress(mut self, eased: f32) -> Self {
+        self.progress_override = Some(eased);
         self
     }
 
@@ -111,19 +137,14 @@ impl MenuFlyout {
 impl RenderOnce for MenuFlyout {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let key = anim_key(&self.id);
-        let eased = step_popup_open_progress(key, true, PopupAnimStyle::Menu, window, cx)
-            .map(|(e, _)| e)
-            .unwrap_or(1.0);
-        let full_h: f32 = 10.0
-            + self
-                .entries
-                .iter()
-                .map(|e| match e {
-                    MenuFlyoutEntry::Separator => 7.0,
-                    MenuFlyoutEntry::Item { .. } => 34.0,
-                })
-                .sum::<f32>();
-        let reveal = eval_popup_menu_frame(full_h.max(36.0), eased);
+        let eased = match self.progress_override {
+            Some(p) => p,
+            None => step_popup_open_progress(key, true, PopupAnimStyle::Menu, window, cx)
+                .map(|(e, _)| e)
+                .unwrap_or(1.0),
+        };
+        let full_h = Self::estimated_height(&self.entries);
+        let reveal = eval_popup_menu_frame_directed(full_h, eased, self.upward);
         let colors = &cx.fluent_theme().colors;
         let id_str = self.id.to_string();
         let hover_bg = colors.subtle_fill_secondary;
@@ -139,6 +160,7 @@ impl RenderOnce for MenuFlyout {
             .p(px(4.0))
             .flex()
             .flex_col()
+            .flex_shrink_0()
             .gap(px(2.0));
 
         for (i, entry) in self.entries.into_iter().enumerate() {
@@ -305,7 +327,7 @@ impl RenderOnce for MenuBar {
         let on_select = self.on_select;
 
         let mut bar = div().flex().items_center().gap(px(4.0));
-        let mut open_flyout: Option<(u64, f32, MenuFlyout)> = None;
+        let mut open_flyout: Option<(u64, f32, f32, MenuFlyout)> = None;
 
         for (gi, group) in self.groups.into_iter().enumerate() {
             let is_open = open_group == Some(gi);
@@ -313,6 +335,10 @@ impl RenderOnce for MenuBar {
             let cb_tog = on_toggle.clone();
             let btn_id = ElementId::Name(format!("{id_str}-mb-{gi}").into());
             let btn_key = anim_key(&btn_id);
+            let mf_id = ElementId::Name(format!("{id_str}-mf-{gi}").into());
+            let mf_key = anim_key(&mf_id);
+            let popup_anim =
+                step_popup_open_progress(mf_key, is_open, PopupAnimStyle::Menu, window, cx);
             let mut btn = div()
                 .id(btn_id)
                 .relative()
@@ -337,25 +363,14 @@ impl RenderOnce for MenuBar {
             }
             bar = bar.child(btn);
 
-            if is_open {
-                let est_h: f32 = 10.0
-                    + group
-                        .items
-                        .iter()
-                        .map(|e| match e {
-                            MenuFlyoutEntry::Separator => 7.0,
-                            MenuFlyoutEntry::Item { .. } => 34.0,
-                        })
-                        .sum::<f32>();
+            if let Some((eased, _)) = popup_anim {
+                let est_h = MenuFlyout::estimated_height(&group.items);
                 let cb_sel = on_select.clone();
-                let mut mf = MenuFlyout::new(
-                    ElementId::Name(format!("{id_str}-mf-{gi}").into()),
-                    group.items,
-                );
+                let mut mf = MenuFlyout::new(mf_id, group.items).progress(eased);
                 if let Some(cb) = cb_sel {
                     mf = mf.on_select(move |ii, w, cx| cb(gi, ii, w, cx));
                 }
-                open_flyout = Some((btn_key, est_h.max(36.0), mf));
+                open_flyout = Some((btn_key, est_h, eased, mf));
             }
         }
 
@@ -366,24 +381,36 @@ impl RenderOnce for MenuBar {
             .flex_col()
             .gap(px(4.0))
             .child(bar);
-        if let Some((btn_key, est_h, flyout)) = open_flyout {
+        if let Some((btn_key, est_h, eased, flyout)) = open_flyout {
             if let Some(anchor) = FluentAnimator::anchor_bounds(btn_key, cx) {
                 let pos = compute_popup_position(
                     anchor,
-                    200.0,
+                    220.0,
                     est_h,
                     PopupPlacement::BottomEdgeLeft,
                     window.viewport_size(),
                 );
+                let upward = pos.final_placement.is_top();
+                let reveal = eval_popup_menu_frame_directed(est_h, eased, upward);
+                let draw_y = if upward && eased < 0.999 {
+                    pos.y + (est_h - reveal.visible_h)
+                } else {
+                    pos.y
+                };
                 let dismiss_cb = on_toggle;
-                let mut popup_wrap = div().child(flyout);
+                let mut popup_wrap = div().child(flyout.upward(upward));
                 if let Some(cb) = dismiss_cb {
-                    popup_wrap = popup_wrap.on_mouse_down_out(move |_, w, cx| cb(None, w, cx));
+                    popup_wrap = popup_wrap.on_mouse_down_out(move |ev, w, cx| {
+                        if anchor.contains(&ev.position) {
+                            return;
+                        }
+                        cb(None, w, cx);
+                    });
                 }
                 root = root.child(
                     deferred(
                         anchored()
-                            .position(point(px(pos.x), px(pos.y)))
+                            .position(point(px(pos.x), px(draw_y)))
                             .snap_to_window()
                             .child(popup_wrap),
                     )
@@ -475,7 +502,7 @@ impl CommandBar {
 }
 
 impl RenderOnce for CommandBar {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let colors = &cx.fluent_theme().colors;
         let id_str = self.id.to_string();
         let hover_bg = colors.subtle_fill_secondary;
@@ -599,14 +626,18 @@ impl RenderOnce for CommandBar {
             .flex_col()
             .gap(px(4.0))
             .child(bar);
-        if self.overflow_open && !self.secondary.is_empty() {
+        let ovf_id = ElementId::Name(format!("{id_str}-ovf").into());
+        let ovf_key = anim_key(&ovf_id);
+        let ovf_open = self.overflow_open && !self.secondary.is_empty();
+        let ovf_anim =
+            step_popup_open_progress(ovf_key, ovf_open, PopupAnimStyle::Menu, window, cx);
+        if let Some((eased, _)) = ovf_anim {
             let entries: Vec<MenuFlyoutEntry> = self
                 .secondary
                 .into_iter()
                 .map(MenuFlyoutEntry::item)
                 .collect();
-            let mut flyout =
-                MenuFlyout::new(ElementId::Name(format!("{id_str}-ovf").into()), entries);
+            let mut flyout = MenuFlyout::new(ovf_id, entries).progress(eased);
             if let Some(cb) = self.on_secondary {
                 flyout = flyout.on_select(move |i, w, cx| cb(i, w, cx));
             }

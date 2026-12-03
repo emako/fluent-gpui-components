@@ -138,16 +138,19 @@ pub fn eval_popup_menu_frame(full_h: f32, eased: f32) -> PopupMenuFrame {
     eval_popup_menu_frame_directed(full_h, eased, false)
 }
 
-/// Directed menu reveal transition (`flux_popup_menutransition`):
-/// - `upward = false` (placed below anchor): unfolds downward from top edge.
-/// - `upward = true` (flipped above anchor): unfolds upward from bottom edge.
+/// Directed menu reveal transition (`flux_popup_menutransition` + `flux_menu_flyout.c:560-567`):
+/// - `upward = false` (placed below anchor): shell unfolds downward from 50% to 100% height,
+///   content translates from `+remaining` to `0` with full opacity (matching C `fluxent`).
+/// - `upward = true` (flipped above anchor): shell unfolds upward from bottom edge
+///   (`draw_y = pos.y + remaining`), content translates from `-2 * remaining` to `0` relative
+///   to the shell's top edge (which equals `-remaining` in final popup coordinates).
 pub fn eval_popup_menu_frame_directed(full_h: f32, eased: f32, upward: bool) -> PopupMenuFrame {
     let e = eased.clamp(0.0, 1.0);
     let remaining = (full_h * POPUP_MENU_CLOSED_SCALE * (1.0 - e)).round();
     PopupMenuFrame {
         visible_h: (full_h - remaining).max(0.0),
-        content_offset_y: if upward { remaining } else { -remaining },
-        opacity: (0.2 + 0.8 * (e * 2.2).clamp(0.0, 1.0)).clamp(0.0, 1.0),
+        content_offset_y: if upward { -2.0 * remaining } else { remaining },
+        opacity: 1.0,
     }
 }
 
@@ -1250,13 +1253,25 @@ mod tests {
         assert!((end.visible_h - 200.0).abs() < 0.01);
         assert!((end.visible_top - 0.0).abs() < 0.01);
 
-        // Menu unfold: starts at 50% height with -50% content offset, ends at 100% / 0 offset
+        // Menu unfold (`flux_popup.c:871-893`): starts at 50% height with +50% content offset
+        // when opening downward (and -100% relative to the shifted top when opening upward),
+        // full opacity throughout, ending at 100% / 0 offset.
         let m0 = eval_popup_menu_frame(160.0, 0.0);
         let m1 = eval_popup_menu_frame(160.0, 1.0);
         assert!((m0.visible_h - 80.0).abs() < 0.01);
-        assert!((m0.content_offset_y + 80.0).abs() < 0.01);
+        assert!((m0.content_offset_y - 80.0).abs() < 0.01);
+        assert!((m0.opacity - 1.0).abs() < 0.01);
         assert!((m1.visible_h - 160.0).abs() < 0.01);
         assert!(m1.content_offset_y.abs() < 0.01);
+        assert!((m1.opacity - 1.0).abs() < 0.01);
+
+        let u0 = eval_popup_menu_frame_directed(160.0, 0.0, true);
+        let u1 = eval_popup_menu_frame_directed(160.0, 1.0, true);
+        assert!((u0.visible_h - 80.0).abs() < 0.01);
+        assert!((u0.content_offset_y + 160.0).abs() < 0.01);
+        assert!((u0.opacity - 1.0).abs() < 0.01);
+        assert!((u1.visible_h - 160.0).abs() < 0.01);
+        assert!(u1.content_offset_y.abs() < 0.01);
     }
 
     #[test]
