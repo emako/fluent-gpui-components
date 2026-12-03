@@ -254,7 +254,7 @@ impl GalleryApp {
             switch_bt: false,
 
             flip_idx: 0,
-            grid_sel: Some(0),
+            grid_sel: None,
             items_invoked: None,
             listview_sel: None,
             listview_multi_lead: None,

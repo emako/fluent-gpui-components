@@ -1,7 +1,7 @@
 use std::sync::LazyLock;
 
 use fluent_gpui_components::{
-    ActiveFluentTheme, DetailsColumn, GridTile, ListSelectionMode, PipsNavVisibility, SortDir, TreeNode, card,
+    ActiveFluentTheme, DetailsColumn, ListSelectionMode, PipsNavVisibility, SortDir, TreeNode, card,
     details_header, flip_view, fluent_text, grid_view, list_box, list_view, metrics, pips_pager,
     refresh_container, tree_view,
 };
@@ -87,24 +87,34 @@ pub fn render_flipview(
         .into_any_element()
 }
 
+const GRID_GROUPS: [i32; 10] = [7, 12, 3, 18, 5, 9, 14, 2, 11, 6];
+
+fn grid_cell(i: usize) -> impl IntoElement {
+    div()
+        .flex()
+        .flex_col()
+        .items_center()
+        .child(
+            fluent_text(i.to_string())
+                .size(20.0)
+                .weight(FontWeight::SEMIBOLD),
+        )
+        .child(fluent_text(format!("Item {i}")).size(11.0))
+}
+
+fn grid_header(group: usize) -> impl IntoElement {
+    fluent_text(format!("Group {}", group + 1)).size(20.0)
+}
+
 pub fn render_gridview(
     app: &GalleryApp,
     _w: &mut Window,
     cx: &mut Context<GalleryApp>,
 ) -> AnyElement {
-    let tiles = vec![
-        GridTile::new("Documents", "24 files", "OpenFile"),
-        GridTile::new("Pictures", "142 items", "SlideShow"),
-        GridTile::new("Downloads", "18 archives", "Download"),
-        GridTile::new("Music", "64 tracks", "Sound"),
-        GridTile::new("Videos", "9 clips", "Video"),
-        GridTile::new("Projects", "12 repos", "Folder"),
-    ];
-    let label = app
-        .grid_sel
-        .and_then(|i| tiles.get(i))
-        .map(|t| t.title.to_string())
-        .unwrap_or_else(|| "None".into());
+    let status = match app.grid_sel {
+        Some(i) => format!("Selected cell: {i}"),
+        None => "Nothing selected yet.".to_string(),
+    };
     let v = cx.entity().clone();
 
     div()
@@ -114,20 +124,52 @@ pub fn render_gridview(
         .gap(px(20.0))
         .child(page_header(
             "GridView",
-            "Responsive tile grid with WinUI 3 accent selection outline and check badge.",
+            "The same virtualized items host wrapping cells across auto-fit columns. Arrow keys navigate in 2D; the selection ring is the WinUI accent border.",
         ))
-        .child(example_section(
-            "Click any tile to select.",
-            grid_view("gv-main", tiles)
-                .selected(app.grid_sel)
-                .on_select(move |i, _, cx| {
-                    v.update(cx, |a, cx| {
-                        a.grid_sel = Some(i);
-                        cx.notify();
-                    });
-                }),
-            Some(format!("Selected tile: {label}")),
-        ))
+        .child(
+            div()
+                .w_full()
+                .flex()
+                .flex_col()
+                .gap(px(8.0))
+                .child(fluent_text("10,000 uniform cells; columns follow the width.").size(14.0))
+                .child(
+                    div()
+                        .w_full()
+                        .flex()
+                        .flex_col()
+                        .gap(px(12.0))
+                        .child(
+                            grid_view("gv-main", 10_000, grid_cell)
+                                .item_size(152.0, 104.0)
+                                .height(420.0)
+                                .selected(app.grid_sel)
+                                .on_select(move |i, _, cx| {
+                                    v.update(cx, |a, cx| {
+                                        a.grid_sel = i;
+                                        cx.notify();
+                                    });
+                                }),
+                        )
+                        .child(fluent_text(status).size(13.0)),
+                ),
+        )
+        .child(
+            div()
+                .w_full()
+                .flex()
+                .flex_col()
+                .gap(px(8.0))
+                .child(fluent_text(
+                    "Grouped: each group starts a new row under its header; headers stick while the group is in view.",
+                ).size(14.0))
+                .child(
+                    grid_view("gv-grouped", 0, grid_cell)
+                        .item_size(152.0, 104.0)
+                        .height(420.0)
+                        .groups(GRID_GROUPS, grid_header),
+                ),
+        )
         .into_any_element()
 }
 
