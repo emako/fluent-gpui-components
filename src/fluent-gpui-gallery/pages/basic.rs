@@ -756,6 +756,11 @@ pub fn render_rating(
     cx: &mut Context<GalleryApp>,
 ) -> AnyElement {
     let v = cx.entity().clone();
+    let out = if app.rating_val >= 0.0 {
+        format!("Value: {:.0}", app.rating_val)
+    } else {
+        "Unset (-1). Click a star to rate.".to_owned()
+    };
     div()
         .w_full()
         .flex()
@@ -763,28 +768,29 @@ pub fn render_rating(
         .gap(px(20.0))
         .child(page_header(
             "RatingControl",
-            "Interactive star rating control with clearable selection and read-only display.",
+            "A star strip: hovering previews the prospective rating under the pointer, a click commits, and re-clicking the current rating clears it back to unset (-1).",
         ))
         .child(example_section(
-            "Interactive clearable RatingControl.",
+            "An interactive RatingControl with a caption.",
             rating_control("rt-main")
                 .value(app.rating_val)
-                .caption(format!("{} / 5 stars", app.rating_val))
+                .clearable(true)
+                .caption("Your rating")
                 .on_change(move |val, _, cx| {
                     v.update(cx, |a, cx| {
                         a.rating_val = val;
                         cx.notify();
                     });
                 }),
-            Some(format!("Rating: {}", app.rating_val)),
+            Some(out),
         ))
         .child(example_section(
-            "Read-only RatingControl.",
+            "Read-only, displaying a fractional average as a partial fill.",
             rating_control("rt-ro")
-                .value(4)
+                .value(3.5)
                 .read_only(true)
-                .caption("Average: 4.0"),
-            None,
+                .caption("154 ratings"),
+            Some("Value: 3.5".to_owned()),
         ))
         .into_any_element()
 }
