@@ -108,6 +108,20 @@ pub fn lerpf(a: f32, b: f32, t: f32) -> f32 {
     a + (b - a) * t
 }
 
+/// Overlay scrollbar width target in `[0, 1]`.
+///
+/// `0` is the slim indicator (thin thumb, no arrows, no track). `1` is the
+/// standard bar. Scroll activity is intentionally not an input: it only changes
+/// indicator opacity, so the bar's first appearance stays slim.
+#[inline]
+pub(crate) fn overlay_expansion_target(pointer_active: bool, hover: f32) -> f32 {
+    if pointer_active {
+        1.0
+    } else {
+        hover.clamp(0.0, 1.0)
+    }
+}
+
 #[inline]
 pub fn ease_out_quad(t: f32) -> f32 {
     let t = clamp01(t);
@@ -2024,8 +2038,12 @@ impl ThemeTransitionListState {
 }
 
 /// Exact port of `FluxScrollData` wheel animation (`flux_scroll_viewer.c:35-58`),
-/// retargeting (`flux_input_scroll.c:615-652`), and overlay scrollbar expansion
+/// retargeting (`flux_input_scroll.c:615-652`), and overlay scrollbar motion
 /// (`flux_scroll.c:18-62`: 0.6s hold + 0.4s fade + `1 - exp(-dt * 16.0)` damping).
+///
+/// Activity only fades the slim indicator. Width expansion to the standard bar is
+/// pointer proximity, thumb drag, or a pressed arrow — the first time the bar
+/// appears it is slim.
 #[derive(Clone, Debug)]
 pub struct SmoothScrollState {
     pub handle: ScrollHandle,
@@ -2494,8 +2512,21 @@ impl FluentAnimator {
         }
     }
 
+    /// Current scroll-activity fade (`0.6s` hold + `0.4s` fade) for the slim indicator.
+    pub fn scroll_activity(key: u64, cx: &App) -> f32 {
+        let anim = Self::global(cx);
+        anim.scrolls
+            .get(&key)
+            .map(|s| s.activity_expansion(anim.now()))
+            .unwrap_or(0.0)
+    }
+
     /// Advance both smooth wheel interpolation (`flux_scroll_viewer.c:35-47`) and
-    /// overlay scrollbar expansion (`flux_scroll.c:47-62`), returning `expanded in [0.0, 1.0]`.
+    /// overlay scrollbar expansion, returning `expanded in [0.0, 1.0]`.
+    ///
+    /// The value starts at `0` (slim). It eases toward the standard bar only while
+    /// the pointer is on the bar, within the edge band, or while dragging / holding
+    /// an arrow. Wheel activity does not widen it.
     pub fn step_scroll(key: u64, window: &Window, cx: &mut App) -> f32 {
         let anim = Self::global_mut(cx);
         let now = anim.now();
@@ -2524,7 +2555,7 @@ impl FluentAnimator {
         } else {
             entry.edge_hover
         };
-        let target = if active { 1.0 } else { act_exp.max(hover_exp) };
+        let target = overlay_expansion_target(active, hover_exp);
 
         let dt = if entry.expansion_init {
             (now - entry.expansion_last_time).clamp(0.0, 0.05) as f32
@@ -2533,9 +2564,11 @@ impl FluentAnimator {
         };
         entry.expansion_last_time = now;
 
-        if !entry.expansion_init || !animate {
-            entry.expansion = target;
+        if !entry.expansion_init {
+            entry.expansion = 0.0;
             entry.expansion_init = true;
+        } else if !animate {
+            entry.expansion = target;
         } else {
             let k = (1.0 - (-dt * SCROLL_EXPANSION_RATE).exp()).min(1.0);
             entry.expansion += (target - entry.expansion) * k;
@@ -2571,9 +2604,12 @@ impl FluentAnimator {
         };
         ce.exp_expansion_last_time = now;
 
-        if !ce.exp_expansion_init || !animate {
-            ce.exp_expansion = target;
+        if !ce.exp_expansion_init {
+            // First paint is the slim thumb; hover eases into the standard bar.
+            ce.exp_expansion = 0.0;
             ce.exp_expansion_init = true;
+        } else if !animate {
+            ce.exp_expansion = target;
         } else {
             let k = (1.0 - (-dt * SCROLL_EXPANSION_RATE).exp()).min(1.0);
             ce.exp_expansion += (target - ce.exp_expansion) * k;
@@ -3015,10 +3051,18 @@ mod tests {
         assert!(!active_end);
         assert!((y_end - 96.0).abs() < 0.01);
 
-        // Activity expansion: 0.6s hold + 0.4s fade
+        // Activity expansion: 0.6s hold + 0.4s fade (opacity of the slim indicator only)
         assert_eq!(s.activity_expansion(1.50), 1.0);
         let fade_mid = s.activity_expansion(1.080 + 0.8);
         assert!((fade_mid - 0.5).abs() < 0.01);
         assert_eq!(s.activity_expansion(1.080 + 1.1), 0.0);
+    }
+
+    #[test]
+    fn overlay_scrollbar_stays_slim_until_pointer_expands_it() {
+        assert_eq!(overlay_expansion_target(false, 0.0), 0.0);
+        assert_eq!(overlay_expansion_target(false, 0.4), 0.4);
+        assert_eq!(overlay_expansion_target(true, 0.0), 1.0);
+        assert_eq!(overlay_expansion_target(false, 2.0), 1.0);
     }
 }

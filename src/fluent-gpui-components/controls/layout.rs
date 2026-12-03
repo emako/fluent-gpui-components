@@ -599,9 +599,11 @@ pub fn pager_control(
     PagerControl::new(id, number_of_pages, selected_page)
 }
 
-/// WinUI 3 `ScrollBar` ported 1:1 from `vendor/fluxent`:
+/// WinUI 3 `ScrollBar` ported from `vendor/fluxent`:
+/// - Slim indicator on first show; standard bar (arrows, track, thick thumb) only while
+///   hovered, dragged, or an arrow is held
 /// - Exponentially damped thumb/track expansion (`1 - exp(-dt * 16.0)`, `flux_scroll.c:56,270`)
-/// - Activity auto-expand (`0.6s` hold + `0.4s` fade, `flux_scroll.c:18-25`)
+/// - Scroll activity fades the slim indicator (`0.6s` hold + `0.4s` fade) without widening it
 /// - Smooth `160ms` cubic ease-out (`1 - (1 - t)^3`) arrow/page stepping (`flux_scroll_viewer.c:35-58`)
 /// - Exact relative-offset thumb dragging (`flux_input_scroll.c:192-214`, `flux_scroll_bar.c:121-143`)
 #[derive(IntoElement)]
@@ -744,10 +746,18 @@ impl RenderOnce for ScrollBar {
             let arrow_color = colors.text_secondary.opacity(expanded);
             let arrow_hover_bg = colors.subtle_fill_secondary.opacity(expanded);
             let thumb_w = lerpf(MINI_SIZE, OVERLAY_THUMB_MAX, expanded);
+            let activity = FluentAnimator::scroll_activity(skey, cx);
+            // Activity brightens the slim thumb. Only `expanded` (hover / drag) widens it.
             let thumb_alpha = if is_dragging || is_hovered {
                 1.0
             } else {
-                0.45 + 0.55 * expanded
+                0.45 + 0.55 * activity.max(expanded)
+            };
+            let btn_along = BTN_SIZE * expanded.clamp(0.0, 1.0);
+            let (btn_w, btn_h) = if horizontal {
+                (btn_along, BTN_SIZE)
+            } else {
+                (BTN_SIZE, btn_along)
             };
             let thumb_color = if is_dragging {
                 colors.text_tertiary
@@ -794,9 +804,13 @@ impl RenderOnce for ScrollBar {
             let (live_max, _, _) = resolve_metrics(&scroll_handle);
             let has_overflow = live_max > 0.5;
 
-            let dec = div()
+            let mut dec = div()
                 .id(ElementId::Name(format!("{id_str}-dec").into()))
-                .size(px(BTN_SIZE))
+                .w(px(btn_w))
+                .h(px(btn_h))
+                .min_w(px(0.0))
+                .min_h(px(0.0))
+                .overflow_hidden()
                 .rounded(px(3.0))
                 .flex()
                 .items_center()
@@ -836,12 +850,18 @@ impl RenderOnce for ScrollBar {
                 })
                 .on_mouse_up_out(MouseButton::Left, move |_, w, cx| {
                     FluentAnimator::scroll_set_button_pressed(skey, false, false, w, cx);
-                })
-                .child(font_icon(dec_glyph).size(8.0).color(arrow_color));
+                });
+            if btn_along >= 1.0 {
+                dec = dec.child(font_icon(dec_glyph).size(8.0).color(arrow_color));
+            }
 
-            let inc = div()
+            let mut inc = div()
                 .id(ElementId::Name(format!("{id_str}-inc").into()))
-                .size(px(BTN_SIZE))
+                .w(px(btn_w))
+                .h(px(btn_h))
+                .min_w(px(0.0))
+                .min_h(px(0.0))
+                .overflow_hidden()
                 .rounded(px(3.0))
                 .flex()
                 .items_center()
@@ -881,8 +901,10 @@ impl RenderOnce for ScrollBar {
                 })
                 .on_mouse_up_out(MouseButton::Left, move |_, w, cx| {
                     FluentAnimator::scroll_set_button_pressed(skey, false, false, w, cx);
-                })
-                .child(font_icon(inc_glyph).size(8.0).color(arrow_color));
+                });
+            if btn_along >= 1.0 {
+                inc = inc.child(font_icon(inc_glyph).size(8.0).color(arrow_color));
+            }
 
             let track_key = anim_key(&ElementId::Name(format!("{id_str}-track").into()));
             let track = div()
@@ -1134,7 +1156,13 @@ impl RenderOnce for ScrollBar {
                 cx,
             )
         };
-        let track_len = (self.length - 2.0 * BTN_SIZE).max(40.0);
+        let btn_along = BTN_SIZE * expanded.clamp(0.0, 1.0);
+        let (btn_w, btn_h) = if horizontal {
+            (btn_along, BTN_SIZE)
+        } else {
+            (BTN_SIZE, btn_along)
+        };
+        let track_len = (self.length - 2.0 * btn_along).max(40.0);
         let thumb_len = (track_len * self.viewport_ratio).clamp(MIN_THUMB, track_len);
         let travel = (track_len - thumb_len).max(0.0);
         let offset = smooth_val * travel;
@@ -1149,30 +1177,42 @@ impl RenderOnce for ScrollBar {
 
         let mut dec = div()
             .id(ElementId::Name(format!("{id_str}-dec").into()))
-            .size(px(BTN_SIZE))
+            .w(px(btn_w))
+            .h(px(btn_h))
+            .min_w(px(0.0))
+            .min_h(px(0.0))
+            .overflow_hidden()
             .rounded(px(3.0))
             .flex()
             .items_center()
             .justify_center()
             .flex_shrink_0()
             .cursor_pointer()
-            .hover(move |s| s.bg(arrow_hover_bg))
-            .child(font_icon(dec_glyph).size(8.0).color(arrow_color));
+            .hover(move |s| s.bg(arrow_hover_bg));
+        if btn_along >= 1.0 {
+            dec = dec.child(font_icon(dec_glyph).size(8.0).color(arrow_color));
+        }
         if let Some(cb) = cb_dec {
             dec = dec.on_click(move |_, w, cx| cb(step_dec, w, cx));
         }
 
         let mut inc = div()
             .id(ElementId::Name(format!("{id_str}-inc").into()))
-            .size(px(BTN_SIZE))
+            .w(px(btn_w))
+            .h(px(btn_h))
+            .min_w(px(0.0))
+            .min_h(px(0.0))
+            .overflow_hidden()
             .rounded(px(3.0))
             .flex()
             .items_center()
             .justify_center()
             .flex_shrink_0()
             .cursor_pointer()
-            .hover(move |s| s.bg(arrow_hover_bg))
-            .child(font_icon(inc_glyph).size(8.0).color(arrow_color));
+            .hover(move |s| s.bg(arrow_hover_bg));
+        if btn_along >= 1.0 {
+            inc = inc.child(font_icon(inc_glyph).size(8.0).color(arrow_color));
+        }
         if let Some(cb) = cb_inc {
             inc = inc.on_click(move |_, w, cx| cb(step_inc, w, cx));
         }
@@ -1316,8 +1356,10 @@ pub fn scroll_bar(id: impl Into<ElementId>) -> ScrollBar {
 ///   (`flux_scroll_viewer.c:35-58`, `flux_input_scroll.c:615-652`)
 /// - Immediate 1:1 tracking for precision touchpad pixel deltas (`ScrollDelta::Pixels`)
 /// - Nested scroll chaining when a child reaches its scroll bounds
-/// - Auto-hiding Fluent overlay scrollbars with edge-hover (`24px`), `0.6s` activity hold +
-///   `0.4s` fade, and `1 - exp(-dt * 16.0)` damped expansion (`flux_scroll.c:18-62`)
+/// - Auto-hiding Fluent overlay scrollbars: first show is the slim indicator; the standard
+///   bar opens on edge-hover (`24px`) or drag. Scroll activity holds the slim thumb for `0.6s`
+///   then fades it over `0.4s` (`flux_scroll.c:18-25`) without widening it. Width eases with
+///   `1 - exp(-dt * 16.0)`.
 #[derive(IntoElement)]
 pub struct ScrollViewer {
     id: ElementId,

@@ -477,7 +477,7 @@ pub fn render_scroll_bar(
                 );
             }
             example_section(
-                "ScrollViewer with 160ms cubic ease-out wheel smoothing & auto-expanding overlay ScrollBar.",
+                "ScrollViewer with 160ms cubic ease-out wheel smoothing. The overlay bar appears slim, then opens to the standard bar on hover.",
                 div()
                     .w(px(460.0))
                     .rounded(px(6.0))
@@ -491,7 +491,7 @@ pub fn render_scroll_bar(
                             .p(10.0)
                             .child(rows),
                     ),
-                Some("Wheel: 160ms OutCubic | Hold: 0.6s | Fade: 0.4s | Exp rate: 16/s".into()),
+                Some("First show: slim | Hover: standard | Wheel: 160ms OutCubic | Hold: 0.6s | Fade: 0.4s".into()),
             )
         })
         .into_any_element()
