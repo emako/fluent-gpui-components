@@ -67,6 +67,8 @@ pub struct GalleryApp {
     pub refresh_busy: bool,
     pub details_sort_col: usize,
     pub details_sort_dir: SortDir,
+    pub details_order: [usize; 4],
+    pub details_widths: [f32; 4],
     pub tree_nodes: Vec<TreeNode>,
     pub tree_sel: Option<Vec<usize>>,
 
@@ -264,6 +266,8 @@ impl GalleryApp {
             refresh_busy: false,
             details_sort_col: 0,
             details_sort_dir: SortDir::Ascending,
+            details_order: [0, 1, 2, 3],
+            details_widths: [260.0, 200.0, 160.0, 120.0],
             tree_nodes,
             tree_sel: Some(vec![0, 0]),
 

@@ -1,6 +1,7 @@
 pub mod basic_input;
 pub mod collections;
 pub mod datetime;
+pub mod details_header;
 pub mod layout;
 pub mod list_view;
 pub mod media;
@@ -14,6 +15,7 @@ pub mod windowing;
 pub use basic_input::*;
 pub use collections::*;
 pub use datetime::*;
+pub use details_header::*;
 pub use layout::*;
 pub use list_view::*;
 pub use media::*;

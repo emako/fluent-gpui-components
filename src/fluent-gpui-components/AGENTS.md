@@ -60,8 +60,8 @@ src/
 │       ├── layout.rs           # Expander, SplitView, PagerControl, ScrollBar
 │       ├── navigation.rs       # BreadcrumbBar, SelectorBar, TabView, NavigationView
 │       ├── menus.rs            # MenuBar, MenuFlyout, CommandBar, ContentDialog, TeachingTip
-│       ├── collections.rs      # ListView, ListBox, GridView, FlipView, PipsPager,
-│       │                       # TreeView, DetailsHeader, RefreshContainer
+│       ├── collections.rs      # ListBox, GridView, FlipView, PipsPager, TreeView, RefreshContainer
+│       ├── details_header.rs   # DetailsHeader (flux colheader / colitem)
 │       ├── datetime.rs         # CalendarDate, ClockTime, CalendarView, DatePicker,
 │       │                       # TimePicker, LoopingSelector
 │       ├── media.rs            # PersonPicture, FluentImage

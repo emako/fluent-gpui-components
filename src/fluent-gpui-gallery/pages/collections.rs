@@ -3,11 +3,11 @@ use std::sync::LazyLock;
 use fluent_gpui_components::{
     ActiveFluentTheme, Button, DetailsColumn, ListSelectionMode, PipsNavVisibility, SortDir,
     TreeNode, card, details_header, flip_view, fluent_text, grid_view, list_box, list_view,
-    metrics, pips_pager, refresh_container, tree_view,
+    metrics, pips_pager, refresh_container, reorder_column_slots, tree_view,
 };
 use gpui::{
     AnyElement, Context, ElementId, FontWeight, InteractiveElement, IntoElement, ParentElement,
-    StatefulInteractiveElement, Styled, Window, div, px,
+    SharedString, StatefulInteractiveElement, Styled, Window, div, px,
 };
 
 use crate::pages::home_settings::{example_section, page_header};
@@ -603,33 +603,138 @@ pub fn render_pull_refresh(
         .into_any_element()
 }
 
+const DET_HEADERS: [&str; 4] = ["Name", "Date modified", "Type", "Size"];
+
+struct DetRow {
+    cells: [&'static str; 4],
+    size: i64,
+}
+
+const DET_DATA: [DetRow; 12] = [
+    DetRow {
+        cells: ["Assets", "2026/10/02 14:21", "File folder", ""],
+        size: -1,
+    },
+    DetRow {
+        cells: ["Builds", "2026/11/12 09:03", "File folder", ""],
+        size: -1,
+    },
+    DetRow {
+        cells: [
+            "design-notes.md",
+            "2026/11/14 22:47",
+            "Markdown Source",
+            "18 KB",
+        ],
+        size: 18,
+    },
+    DetRow {
+        cells: ["gallery.png", "2026/09/30 11:15", "PNG File", "412 KB"],
+        size: 412,
+    },
+    DetRow {
+        cells: ["installer.exe", "2026/11/15 08:30", "Application", "818 KB"],
+        size: 818,
+    },
+    DetRow {
+        cells: ["LICENSE", "2026/08/14 10:00", "File", "1 KB"],
+        size: 1,
+    },
+    DetRow {
+        cells: ["notes.txt", "2026/07/21 16:42", "Text Document", "3 KB"],
+        size: 3,
+    },
+    DetRow {
+        cells: [
+            "palette.json",
+            "2026/10/18 13:05",
+            "JSON Source File",
+            "6 KB",
+        ],
+        size: 6,
+    },
+    DetRow {
+        cells: [
+            "release.zip",
+            "2026/11/14 23:59",
+            "Compressed Folder",
+            "1,154 KB",
+        ],
+        size: 1154,
+    },
+    DetRow {
+        cells: [
+            "roadmap.docx",
+            "2026/06/02 09:12",
+            "Microsoft Word Doc",
+            "54 KB",
+        ],
+        size: 54,
+    },
+    DetRow {
+        cells: ["screenshot-2.png", "2026/11/01 20:40", "PNG File", "980 KB"],
+        size: 980,
+    },
+    DetRow {
+        cells: ["theme.xaml", "2026/05/11 18:27", "XAML File", "22 KB"],
+        size: 22,
+    },
+];
+
+fn det_fit(col: usize) -> f32 {
+    let longest = DET_DATA
+        .iter()
+        .map(|row| row.cells[col].len())
+        .chain(std::iter::once(DET_HEADERS[col].len()))
+        .max()
+        .unwrap_or(0);
+    longest as f32 * 7.0 + 36.0 + 12.0
+}
+
 pub fn render_details(
     app: &GalleryApp,
     _w: &mut Window,
     cx: &mut Context<GalleryApp>,
 ) -> AnyElement {
-    let cols = vec![
-        DetailsColumn::new("Name", 220.0),
-        DetailsColumn::new("Type", 140.0),
-        DetailsColumn::new("Size", 100.0),
-    ];
-    let mut rows: Vec<[&str; 3]> = vec![
-        ["theme.rs", "Rust Source", "12 KB"],
-        ["icon.rs", "Rust Source", "6 KB"],
-        ["motion.rs", "Rust Source", "8 KB"],
-        ["navigation.rs", "Rust Source", "16 KB"],
-        ["datetime.rs", "Rust Source", "14 KB"],
-    ];
-    let col = app.details_sort_col.min(2);
-    rows.sort_by(|a, b| match app.details_sort_dir {
-        SortDir::Ascending => a[col].cmp(b[col]),
-        SortDir::Descending => b[col].cmp(a[col]),
+    let sort_col = app.details_sort_col.min(DET_HEADERS.len() - 1);
+    let mut order: Vec<usize> = (0..DET_DATA.len()).collect();
+    order.sort_by(|&a, &b| {
+        let cmp = if sort_col == 3 {
+            DET_DATA[a].size.cmp(&DET_DATA[b].size)
+        } else {
+            DET_DATA[a].cells[sort_col].cmp(DET_DATA[b].cells[sort_col])
+        };
+        if app.details_sort_dir == SortDir::Descending {
+            cmp.reverse()
+        } else {
+            cmp
+        }
     });
-    let row_strings = rows
-        .into_iter()
-        .map(|r| r.into_iter().map(Into::into).collect())
+    let columns: Vec<DetailsColumn> = app
+        .details_order
+        .iter()
+        .map(|&key| {
+            DetailsColumn::new(DET_HEADERS[key], app.details_widths[key])
+                .key(key)
+                .min_width(50.0)
+                .max_width(800.0)
+        })
         .collect();
-    let v = cx.entity().clone();
+    let rows: Vec<Vec<SharedString>> = order
+        .iter()
+        .map(|&index| {
+            DET_DATA[index]
+                .cells
+                .iter()
+                .copied()
+                .map(SharedString::from)
+                .collect()
+        })
+        .collect();
+    let v_sort = cx.entity().clone();
+    let v_resize = cx.entity().clone();
+    let v_fit = cx.entity().clone();
+    let v_reorder = cx.entity().clone();
 
     div()
         .w_full()
@@ -638,27 +743,59 @@ pub fn render_details(
         .gap(px(20.0))
         .child(page_header(
             "Details header",
-            "Sortable Explorer-style column header bar with ascending/descending indicators.",
+            "File Explorer's column header over a list, as Files builds it.",
         ))
-        .child(example_section(
-            "Click any column header to sort.",
-            details_header("dh-main", cols, row_strings)
-                .sort(app.details_sort_col, app.details_sort_dir)
-                .on_sort(move |ci, _, cx| {
-                    v.update(cx, |a, cx| {
-                        if a.details_sort_col == ci {
-                            a.details_sort_dir = match a.details_sort_dir {
-                                SortDir::Ascending => SortDir::Descending,
+        .child(
+            div()
+                .w_full()
+                .flex()
+                .flex_col()
+                .gap(px(8.0))
+                .child(
+                    fluent_text(
+                        "Click a header to sort, drag a divider to resize, double-click it to fit, drag a header to reorder.",
+                    )
+                    .size(14.0),
+                )
+                .child(details_header("dh-main", columns, rows)
+                .height(420.0)
+                .sort(sort_col, app.details_sort_dir)
+                .on_sort(move |key, _, cx| {
+                    v_sort.update(cx, |a, cx| {
+                        a.details_sort_dir = if a.details_sort_col == key {
+                            match a.details_sort_dir {
                                 SortDir::Descending => SortDir::Ascending,
-                            };
+                                SortDir::Ascending | SortDir::None => SortDir::Descending,
+                            }
                         } else {
-                            a.details_sort_col = ci;
-                            a.details_sort_dir = SortDir::Ascending;
+                            SortDir::Ascending
+                        };
+                        a.details_sort_col = key;
+                        cx.notify();
+                    });
+                })
+                .on_resize(move |key, width, _, cx| {
+                    v_resize.update(cx, |a, cx| {
+                        if let Some(slot) = a.details_widths.get_mut(key) {
+                            *slot = width;
+                            cx.notify();
                         }
+                    });
+                })
+                .on_fit(move |key, _, cx| {
+                    v_fit.update(cx, |a, cx| {
+                        if let Some(slot) = a.details_widths.get_mut(key) {
+                            *slot = det_fit(key);
+                            cx.notify();
+                        }
+                    });
+                })
+                .on_reorder(move |key, slot, _, cx| {
+                    v_reorder.update(cx, |a, cx| {
+                        reorder_column_slots(&mut a.details_order, key, slot);
                         cx.notify();
                     });
                 }),
-            None,
         ))
         .into_any_element()
 }
