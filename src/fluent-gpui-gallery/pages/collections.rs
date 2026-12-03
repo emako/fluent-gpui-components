@@ -1,9 +1,12 @@
 use fluent_gpui_components::{
-    ActiveFluentTheme, DetailsColumn, GridTile, PipsNavVisibility, SortDir, TreeNode, button, card,
-    details_header, flip_view, fluent_text, grid_view, list_box, list_view, pips_pager,
+    ActiveFluentTheme, DetailsColumn, GridTile, PipsNavVisibility, SortDir, TreeNode, card,
+    details_header, flip_view, fluent_text, grid_view, list_box, list_view, metrics, pips_pager,
     refresh_container, tree_view,
 };
-use gpui::{AnyElement, Context, FontWeight, IntoElement, ParentElement, Styled, Window, div, px};
+use gpui::{
+    AnyElement, Context, ElementId, FontWeight, InteractiveElement, IntoElement, ParentElement,
+    StatefulInteractiveElement, Styled, Window, div, px,
+};
 
 use crate::pages::home_settings::{example_section, page_header};
 use crate::state::GalleryApp;
@@ -131,42 +134,53 @@ pub fn render_items_view(
     _w: &mut Window,
     cx: &mut Context<GalleryApp>,
 ) -> AnyElement {
-    let items = [
-        ("Button", "Basic input", "CheckboxComposite"),
-        ("NavigationView", "Navigation", "GlobalNavButton"),
-        ("InfoBar", "Status & info", "Info"),
-        ("CalendarView", "Date & time", "DateTime"),
-    ];
-    let v_mode = cx.entity().clone();
-    let v_sel = cx.entity().clone();
-    let v_sel2 = cx.entity().clone();
+    let colors = &cx.fluent_theme().colors;
+    let hover_bg = colors.ctrl_fill_secondary;
+    let press_bg = colors.ctrl_fill_tertiary;
+    let card_bg = colors.card_bg_default;
+    let card_stroke = colors.card_stroke_default;
+    let text_secondary = colors.text_secondary;
 
-    let body: AnyElement = if app.items_layout_grid {
-        let tiles = items
-            .iter()
-            .map(|(t, s, i)| GridTile::new(*t, *s, *i))
-            .collect();
-        grid_view("iv-grid", tiles)
-            .selected(app.items_sel)
-            .on_select(move |i, _, cx| {
-                v_sel.update(cx, |a, cx| {
-                    a.items_sel = Some(i);
-                    cx.notify();
-                });
-            })
-            .into_any_element()
-    } else {
-        let labels = items.iter().map(|(t, s, _)| format!("{t} — {s}"));
-        list_view("iv-list", labels)
-            .selected(app.items_sel)
-            .on_select(move |i, _, cx| {
-                v_sel2.update(cx, |a, cx| {
-                    a.items_sel = Some(i);
-                    cx.notify();
-                });
-            })
-            .into_any_element()
+    let inv = match app.items_invoked {
+        Some(i) => format!("Invoked: {i}"),
+        None => "Tap a cell to invoke.".to_string(),
     };
+
+    let mut flow = div().w_full().flex().flex_wrap().gap(px(8.0));
+    for i in 0..24usize {
+        let v_inv = cx.entity().clone();
+        flow = flow.child(
+            div()
+                .id(ElementId::Name(format!("items-view-cell-{i}").into()))
+                .w(px(140.0))
+                .h(px(96.0))
+                .p(px(12.0))
+                .rounded(px(metrics::CARD_CORNER_RADIUS))
+                .bg(card_bg)
+                .border_1()
+                .border_color(card_stroke)
+                .cursor_pointer()
+                .hover(move |s| s.bg(hover_bg))
+                .active(move |s| s.bg(press_bg))
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .gap(px(4.0))
+                .on_click(move |_, _, cx| {
+                    v_inv.update(cx, |a, cx| {
+                        a.items_invoked = Some(i);
+                        cx.notify();
+                    });
+                })
+                .child(
+                    fluent_text(format!("Item {i}"))
+                        .size(14.0)
+                        .weight(FontWeight::SEMIBOLD),
+                )
+                .child(fluent_text("Tap to invoke").size(11.0).color(text_secondary)),
+        );
+    }
 
     div()
         .w_full()
@@ -175,32 +189,24 @@ pub fn render_items_view(
         .gap(px(20.0))
         .child(page_header(
             "ItemsView",
-            "Flexible collection view that switches seamlessly between grid and stack layouts.",
+            "ItemsRepeater + layout + ItemContainer chrome. Here: a wrapping flow of 24 cards.",
         ))
         .child(example_section(
-            "Toggle between UniformGrid and Stack layouts.",
+            "Flow layout with ItemInvoked (no selection chrome).",
             div()
                 .w_full()
                 .flex()
                 .flex_col()
                 .gap(px(12.0))
                 .child(
-                    button(
-                        "iv-toggle",
-                        if app.items_layout_grid {
-                            "Switch to Stack layout"
-                        } else {
-                            "Switch to Grid layout"
-                        },
-                    )
-                    .on_click(move |_, cx| {
-                        v_mode.update(cx, |a, cx| {
-                            a.items_layout_grid = !a.items_layout_grid;
-                            cx.notify();
-                        });
-                    }),
+                    div()
+                        .id("items-view-scroll")
+                        .w_full()
+                        .h(px(360.0))
+                        .overflow_y_scroll()
+                        .child(flow),
                 )
-                .child(body),
+                .child(fluent_text(inv).size(13.0)),
             None,
         ))
         .into_any_element()

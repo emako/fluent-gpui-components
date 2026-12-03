@@ -59,8 +59,7 @@ pub struct GalleryApp {
     // Collections
     pub flip_idx: usize,
     pub grid_sel: Option<usize>,
-    pub items_layout_grid: bool,
-    pub items_sel: Option<usize>,
+    pub items_invoked: Option<usize>,
     pub listview_sel: Option<usize>,
     pub listbox_sel: Option<usize>,
     pub refresh_count: usize,
@@ -255,8 +254,7 @@ impl GalleryApp {
 
             flip_idx: 0,
             grid_sel: Some(0),
-            items_layout_grid: true,
-            items_sel: Some(0),
+            items_invoked: None,
             listview_sel: Some(1),
             listbox_sel: Some(0),
             refresh_count: 0,
