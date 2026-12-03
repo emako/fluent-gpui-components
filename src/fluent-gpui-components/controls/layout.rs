@@ -731,7 +731,11 @@ impl RenderOnce for ScrollBar {
             // Overlay scrollbars use `expanded * 0.35` (`flux_scroll.c:180`),
             // standalone mouse scrollbars use `expanded` (`flux_scroll.c:352`).
             let track_alpha = if self.overlay {
-                if expanded > 0.05 { expanded * 0.35 } else { 0.0 }
+                if expanded > 0.05 {
+                    expanded * 0.35
+                } else {
+                    0.0
+                }
             } else if expanded > 0.005 {
                 expanded
             } else {
@@ -921,7 +925,10 @@ impl RenderOnce for ScrollBar {
                     }
                     if let Some(b) = FluentAnimator::anchor_bounds(track_key, cx) {
                         let (local, track_len) = if horizontal {
-                            (f32::from(ev.position.x - b.origin.x), f32::from(b.size.width))
+                            (
+                                f32::from(ev.position.x - b.origin.x),
+                                f32::from(b.size.width),
+                            )
                         } else {
                             (
                                 f32::from(ev.position.y - b.origin.y),
@@ -946,9 +953,13 @@ impl RenderOnce for ScrollBar {
                             // Hit track outside thumb -> smooth page jump (`flux_input_scroll.c:477`)
                             let delta = if local < thumb_start { -vp } else { vp };
                             if horizontal {
-                                FluentAnimator::scroll_wheel(skey, delta, 0.0, true, true, false, w, cx);
+                                FluentAnimator::scroll_wheel(
+                                    skey, delta, 0.0, true, true, false, w, cx,
+                                );
                             } else {
-                                FluentAnimator::scroll_wheel(skey, 0.0, delta, true, false, true, w, cx);
+                                FluentAnimator::scroll_wheel(
+                                    skey, 0.0, delta, true, false, true, w, cx,
+                                );
                             }
                         }
                     }
@@ -963,7 +974,10 @@ impl RenderOnce for ScrollBar {
                         }
                         if let Some(b) = FluentAnimator::anchor_bounds(track_key, cx) {
                             let (local, track_len) = if horizontal {
-                                (f32::from(ev.position.x - b.origin.x), f32::from(b.size.width))
+                                (
+                                    f32::from(ev.position.x - b.origin.x),
+                                    f32::from(b.size.width),
+                                )
                             } else {
                                 (
                                     f32::from(ev.position.y - b.origin.y),
@@ -977,9 +991,21 @@ impl RenderOnce for ScrollBar {
                             let target = (start_scroll + ((local - origin) / travel) * max_off)
                                 .clamp(0.0, max_off);
                             if horizontal {
-                                FluentAnimator::scroll_set_immediate(skey, Some(target), None, w, cx);
+                                FluentAnimator::scroll_set_immediate(
+                                    skey,
+                                    Some(target),
+                                    None,
+                                    w,
+                                    cx,
+                                );
                             } else {
-                                FluentAnimator::scroll_set_immediate(skey, None, Some(target), w, cx);
+                                FluentAnimator::scroll_set_immediate(
+                                    skey,
+                                    None,
+                                    Some(target),
+                                    w,
+                                    cx,
+                                );
                             }
                         }
                     }
@@ -1017,15 +1043,13 @@ impl RenderOnce for ScrollBar {
                                 if track_w <= 1.0 {
                                     return;
                                 }
-                                let base_len =
-                                    (track_w * (vp / content)).clamp(MIN_THUMB, track_w);
+                                let base_len = (track_w * (vp / content)).clamp(MIN_THUMB, track_w);
                                 let base_x =
                                     f32::from(bounds.origin.x) + ratio * (track_w - base_len);
                                 let x0 = base_x + mini_pad;
                                 let w = (base_len - 2.0 * mini_pad).max(4.0);
-                                let bottom_y = f32::from(bounds.origin.y + bounds.size.height)
-                                    - thumb_w
-                                    - 1.0;
+                                let bottom_y =
+                                    f32::from(bounds.origin.y + bounds.size.height) - thumb_w - 1.0;
                                 let center_y = f32::from(bounds.origin.y)
                                     + (f32::from(bounds.size.height) - thumb_w) * 0.5;
                                 let y0 = lerpf(bottom_y, center_y, expanded);
@@ -1038,15 +1062,13 @@ impl RenderOnce for ScrollBar {
                                 if track_h <= 1.0 {
                                     return;
                                 }
-                                let base_len =
-                                    (track_h * (vp / content)).clamp(MIN_THUMB, track_h);
+                                let base_len = (track_h * (vp / content)).clamp(MIN_THUMB, track_h);
                                 let base_y =
                                     f32::from(bounds.origin.y) + ratio * (track_h - base_len);
                                 let y0 = base_y + mini_pad;
                                 let h = (base_len - 2.0 * mini_pad).max(4.0);
-                                let right_x = f32::from(bounds.origin.x + bounds.size.width)
-                                    - thumb_w
-                                    - 1.0;
+                                let right_x =
+                                    f32::from(bounds.origin.x + bounds.size.width) - thumb_w - 1.0;
                                 let center_x = f32::from(bounds.origin.x)
                                     + (f32::from(bounds.size.width) - thumb_w) * 0.5;
                                 let x0 = lerpf(right_x, center_x, expanded);
@@ -1264,7 +1286,10 @@ impl RenderOnce for ScrollBar {
                 .on_mouse_down(MouseButton::Left, move |ev: &MouseDownEvent, w, cx| {
                     if let Some(b) = FluentAnimator::anchor_bounds(track_key, cx) {
                         let (local, len) = if horizontal {
-                            (f32::from(ev.position.x - b.origin.x), f32::from(b.size.width))
+                            (
+                                f32::from(ev.position.x - b.origin.x),
+                                f32::from(b.size.width),
+                            )
                         } else {
                             (
                                 f32::from(ev.position.y - b.origin.y),
@@ -1304,7 +1329,10 @@ impl RenderOnce for ScrollBar {
                     if pressed && ev.pressed_button == Some(MouseButton::Left) {
                         if let Some(b) = FluentAnimator::anchor_bounds(track_key, cx) {
                             let (local, len) = if horizontal {
-                                (f32::from(ev.position.x - b.origin.x), f32::from(b.size.width))
+                                (
+                                    f32::from(ev.position.x - b.origin.x),
+                                    f32::from(b.size.width),
+                                )
                             } else {
                                 (
                                     f32::from(ev.position.y - b.origin.y),
@@ -1491,16 +1519,18 @@ impl RenderOnce for ScrollViewer {
         let allow_x = self.horizontal;
         let allow_y = self.vertical;
 
-        let mut content_wrap = div()
-            .w_full()
-            .min_h_full()
-            .on_scroll(move |ev: &ScrollEvent, window, cx| {
-                let (dx, dy, smooth) = scroll_event_delta(ev, allow_x, allow_y);
-                if FluentAnimator::scroll_wheel(skey, dx, dy, smooth, allow_x, allow_y, window, cx)
-                {
-                    cx.stop_propagation();
-                }
-            });
+        let mut content_wrap =
+            div()
+                .w_full()
+                .min_h_full()
+                .on_scroll(move |ev: &ScrollEvent, window, cx| {
+                    let (dx, dy, smooth) = scroll_event_delta(ev, allow_x, allow_y);
+                    if FluentAnimator::scroll_wheel(
+                        skey, dx, dy, smooth, allow_x, allow_y, window, cx,
+                    ) {
+                        cx.stop_propagation();
+                    }
+                });
 
         if self.pad_x > 0.0 {
             content_wrap = content_wrap.px(px(self.pad_x));

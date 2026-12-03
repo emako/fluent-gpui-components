@@ -3866,12 +3866,8 @@ impl RenderOnce for RatingControl {
                             let state = RatingPointer::global_mut(cx);
                             if let Some(press) = state.pressed.as_mut().filter(|p| p.key == key) {
                                 let local_x = f32::from(event.position.x) - press.strip_left;
-                                let next_v = rating_value_at(
-                                    local_x,
-                                    press.strip_w,
-                                    press.max_rating,
-                                    true,
-                                );
+                                let next_v =
+                                    rating_value_at(local_x, press.strip_w, press.max_rating, true);
                                 if (press.hover_value - next_v).abs() > f64::EPSILON {
                                     press.hover_value = next_v;
                                     state.hovered.insert(key, next_v);
@@ -3931,9 +3927,7 @@ impl RenderOnce for RatingControl {
                     window.on_mouse_event({
                         let hitbox = hitbox.clone();
                         move |event: &MouseUpEvent, phase, window, cx| {
-                            if phase != DispatchPhase::Bubble
-                                || event.button != MouseButton::Left
-                            {
+                            if phase != DispatchPhase::Bubble || event.button != MouseButton::Left {
                                 return;
                             }
                             let taken = {
@@ -3973,41 +3967,50 @@ impl RenderOnce for RatingControl {
             strip = strip.cursor_pointer().child(pointer_layer);
         }
 
-        let mut row = div().id(self.id).h(px(32.0)).flex().items_center().child(strip);
+        let mut row = div()
+            .id(self.id)
+            .h(px(32.0))
+            .flex()
+            .items_center()
+            .child(strip);
 
         if let Some(fh) = focus_handle {
             let on_change_key = on_change.clone();
-            row = row.track_focus(&fh).on_key_down(move |ev: &KeyDownEvent, w, cx| {
-                let next = match ev.keystroke.key.as_str() {
-                    "left" | "down" => rating_next_for_delta(
-                        value,
-                        -1,
-                        initial_set_value,
-                        max_rating,
-                        is_clear_enabled,
-                    ),
-                    "right" | "up" => rating_next_for_delta(
-                        value,
-                        1,
-                        initial_set_value,
-                        max_rating,
-                        is_clear_enabled,
-                    ),
-                    "home" => rating_next_for_set(0.0, value, max_rating, is_clear_enabled, false),
-                    "end" => rating_next_for_set(
-                        max_rating as f64,
-                        value,
-                        max_rating,
-                        is_clear_enabled,
-                        false,
-                    ),
-                    _ => return,
-                };
-                cx.stop_propagation();
-                if let (Some(next), Some(cb)) = (next, on_change_key.as_ref()) {
-                    cb(next, w, cx);
-                }
-            });
+            row = row
+                .track_focus(&fh)
+                .on_key_down(move |ev: &KeyDownEvent, w, cx| {
+                    let next = match ev.keystroke.key.as_str() {
+                        "left" | "down" => rating_next_for_delta(
+                            value,
+                            -1,
+                            initial_set_value,
+                            max_rating,
+                            is_clear_enabled,
+                        ),
+                        "right" | "up" => rating_next_for_delta(
+                            value,
+                            1,
+                            initial_set_value,
+                            max_rating,
+                            is_clear_enabled,
+                        ),
+                        "home" => {
+                            rating_next_for_set(0.0, value, max_rating, is_clear_enabled, false)
+                        }
+                        "end" => rating_next_for_set(
+                            max_rating as f64,
+                            value,
+                            max_rating,
+                            is_clear_enabled,
+                            false,
+                        ),
+                        _ => return,
+                    };
+                    cx.stop_propagation();
+                    if let (Some(next), Some(cb)) = (next, on_change_key.as_ref()) {
+                        cb(next, w, cx);
+                    }
+                });
         }
 
         if let Some(caption) = self.caption {

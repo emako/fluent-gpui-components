@@ -968,11 +968,7 @@ pub fn paint_inner_border_surface(
     if stroke.a > 0.0 && (edges.top || edges.right || edges.bottom || edges.left) {
         let border_widths = Edges {
             top: if edges.top { stroke_logical } else { px(0.0) },
-            right: if edges.right {
-                stroke_logical
-            } else {
-                px(0.0)
-            },
+            right: if edges.right { stroke_logical } else { px(0.0) },
             bottom: if edges.bottom {
                 stroke_logical
             } else {
