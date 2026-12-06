@@ -951,11 +951,7 @@ impl RenderOnce for NavigationView {
                 left = left.child(
                     div()
                         .text_size(px(14.0))
-                        .font_weight(if is_sel {
-                            FontWeight::SEMIBOLD
-                        } else {
-                            FontWeight::NORMAL
-                        })
+                        .font_weight(FontWeight::NORMAL)
                         .text_color(text_primary)
                         .whitespace_nowrap()
                         .overflow_hidden()
