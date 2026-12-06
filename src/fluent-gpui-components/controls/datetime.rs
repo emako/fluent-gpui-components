@@ -1,26 +1,31 @@
-use std::rc::Rc;
+//! WinUI 3 Date & Time controls ported 1-to-1 from `vendor/fluxent`:
+//! - `CalendarView` (`flux_calendar.c`, `flux_calendar_geom.h`, `flux_calendar_record.c`)
+//! - `LoopingSelector` (`flux_looping_selector.c`, `flux_looping_geom.h`, `flux_looping_record.c`)
+//! - `DatePicker` & `TimePicker` & `PickerFlyout` (`flux_picker.c`, `flux_date_picker.c`,
+//!   `flux_time_picker.c`, `flux_picker_flyout.c`, `flux_picker_record.c`, `flux_picker_geom.h`)
+
+pub mod calendar;
+pub mod looping;
+pub mod picker;
+
+pub use calendar::{CalendarSelectionMode, CalendarView, calendar_view};
+pub use looping::{LoopingSelector, looping_selector};
+pub use picker::{ClockIdentifier, DatePicker, TimePicker, date_picker, time_picker};
+
+use std::f32::consts::PI;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use gpui::{
-    App, Corners, Edges, ElementId, FontWeight, InteractiveElement, IntoElement, ParentElement,
-    RenderOnce, SharedString, StatefulInteractiveElement, Styled, Window, anchored, deferred, div,
-    point, px,
+    App, BorderStyle, Bounds, ContentMask, Corners, Edges, Font, FontWeight, Hsla, PathBuilder,
+    Pixels, SharedString, TextAlign, TextRun, Window, point, px, quad,
 };
 
-use crate::controls::primitives::{
-    PopupAnimStyle, anchor_bounds_tracker, control_chrome_layer, eval_popup_split_frame,
-    inner_border_surface_layer, step_popup_open_progress,
-};
-use crate::icon::font_icon;
-use crate::motion::{FluentAnimator, anim_key};
-use crate::theme::{ActiveFluentTheme, metrics};
-
-type DateCallback = Rc<dyn Fn(CalendarDate, &mut Window, &mut App)>;
-type TimeCallback = Rc<dyn Fn(ClockTime, &mut Window, &mut App)>;
-type IndexCallback = Rc<dyn Fn(usize, &mut Window, &mut App)>;
-type BoolCallback = Rc<dyn Fn(bool, &mut Window, &mut App)>;
+use crate::theme::FluentThemeColors;
+use crate::typography::UI_FONT_FAMILY;
 
 /// Pure-Rust Gregorian calendar date (zero external date crates required).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// Algorithms match `vendor/fluxent/src/runtime/flux_date.c`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct CalendarDate {
     pub year: i32,
     pub month: u32, // 1..=12
@@ -29,49 +34,129 @@ pub struct CalendarDate {
 
 impl Default for CalendarDate {
     fn default() -> Self {
-        Self {
-            year: 2026,
-            month: 12,
-            day: 1,
-        }
+        Self::today()
     }
 }
 
 impl CalendarDate {
     pub fn new(year: i32, month: u32, day: u32) -> Self {
+        let y = year.max(1);
         let m = month.clamp(1, 12);
-        let d = day.clamp(1, days_in_month(year, m));
+        let d = day.clamp(1, days_in_month(y, m));
         Self {
-            year,
+            year: y,
             month: m,
             day: d,
         }
+    }
+
+    pub fn is_valid(year: i32, month: u32, day: u32) -> bool {
+        year >= 1 && (1..=12).contains(&month) && day >= 1 && day <= days_in_month(year, month)
+    }
+
+    /// Pack into `YYYYMMDD` integer matching `flux_date_pack`.
+    pub fn to_ymd(self) -> i32 {
+        self.year * 10_000 + (self.month as i32) * 100 + self.day as i32
+    }
+
+    /// Unpack from `YYYYMMDD` integer matching `flux_date_valid`.
+    pub fn from_ymd(ymd: i32) -> Option<Self> {
+        if ymd <= 0 {
+            return None;
+        }
+        let year = ymd / 10_000;
+        let month = ((ymd / 100) % 100) as u32;
+        let day = (ymd % 100) as u32;
+        if Self::is_valid(year, month, day) {
+            Some(Self { year, month, day })
+        } else {
+            None
+        }
+    }
+
+    /// Current date derived from `SystemTime::now()` (UTC civil date).
+    pub fn today() -> Self {
+        let secs = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs() as i64)
+            .unwrap_or(0);
+        let days = secs.div_euclid(86_400);
+        Self::from_serial(days)
+    }
+
+    /// Serial day count since 1970-01-01 (`date_serial` in `flux_date.c`).
+    pub fn serial(self) -> i64 {
+        let y = self.year;
+        let m = self.month as i32;
+        let d = self.day as i32;
+        let adj = y - if m <= 2 { 1 } else { 0 };
+        let era = if adj >= 0 { adj } else { adj - 399 } / 400;
+        let yoe = adj - era * 400;
+        let doy = (153 * (m + if m > 2 { -3 } else { 9 }) + 2) / 5 + d - 1;
+        let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+        (era as i64) * 146_097 + (doe as i64) - 719_468
+    }
+
+    /// Inverse of `serial` (`date_from_serial` in `flux_date.c`).
+    pub fn from_serial(serial: i64) -> Self {
+        let z = serial + 719_468;
+        let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+        let doe = (z - era * 146_097) as i32;
+        let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+        let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+        let mp = (5 * doy + 2) / 153;
+        let d = doy - (153 * mp + 2) / 5 + 1;
+        let m = mp + if mp < 10 { 3 } else { -9 };
+        let y = yoe + (era as i32) * 400 + if m <= 2 { 1 } else { 0 };
+        Self::new(y, m as u32, d as u32)
+    }
+
+    /// Weekday where `0 = Sunday .. 6 = Saturday` (`flux_date_weekday`).
+    pub fn weekday(self) -> u32 {
+        (self.serial() + 4).rem_euclid(7) as u32
+    }
+
+    /// Shift by signed day offset (`flux_date_shift`).
+    pub fn shift_days(self, days: i32) -> Self {
+        Self::from_serial(self.serial() + days as i64)
+    }
+
+    /// Signed number of days from `self` to `other` (`flux_date_between`).
+    pub fn days_between(self, other: Self) -> i32 {
+        (other.serial() - self.serial()) as i32
+    }
+
+    /// Shift by signed month offset, clamping day to last day of target month (`flux_date_shiftmonth`).
+    pub fn shift_months(self, months: i32) -> Self {
+        let index = self.year * 12 + (self.month as i32 - 1) + months;
+        let year = index.div_euclid(12).max(1);
+        let month = (index.rem_euclid(12) + 1) as u32;
+        let last = days_in_month(year, month);
+        Self::new(year, month, self.day.min(last))
     }
 
     pub fn month_name(self) -> &'static str {
         MONTH_NAMES[(self.month.clamp(1, 12) - 1) as usize]
     }
 
+    pub fn month_short_name(self) -> &'static str {
+        MONTH_SHORT_NAMES[(self.month.clamp(1, 12) - 1) as usize]
+    }
+
     pub fn format_long(self) -> String {
         format!("{} {}, {}", self.month_name(), self.day, self.year)
     }
 
+    pub fn format_iso(self) -> String {
+        format!("{:04}-{:02}-{:02}", self.year, self.month, self.day)
+    }
+
     pub fn prev_month(self) -> Self {
-        let (y, m) = if self.month <= 1 {
-            (self.year - 1, 12)
-        } else {
-            (self.year, self.month - 1)
-        };
-        Self::new(y, m, self.day)
+        self.shift_months(-1)
     }
 
     pub fn next_month(self) -> Self {
-        let (y, m) = if self.month >= 12 {
-            (self.year + 1, 1)
-        } else {
-            (self.year, self.month + 1)
-        };
-        Self::new(y, m, self.day)
+        self.shift_months(1)
     }
 }
 
@@ -88,6 +173,10 @@ pub const MONTH_NAMES: [&str; 12] = [
     "October",
     "November",
     "December",
+];
+
+pub const MONTH_SHORT_NAMES: [&str; 12] = [
+    "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
 ];
 
 pub const WEEKDAY_SHORT: [&str; 7] = ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"];
@@ -111,19 +200,13 @@ pub fn days_in_month(year: i32, month: u32) -> u32 {
     }
 }
 
-/// Sakamoto's algorithm: returns `0 = Sunday .. 6 = Saturday`.
+/// Returns `0 = Sunday .. 6 = Saturday`.
 pub fn weekday(year: i32, month: u32, day: u32) -> u32 {
-    const T: [i32; 12] = [0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4];
-    let mut y = year;
-    if month < 3 {
-        y -= 1;
-    }
-    ((y + y / 4 - y / 100 + y / 400 + T[(month.clamp(1, 12) - 1) as usize] + day as i32)
-        .rem_euclid(7)) as u32
+    CalendarDate::new(year, month, day).weekday()
 }
 
 /// Pure-Rust clock time value.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ClockTime {
     pub hour: u32,   // 0..24
     pub minute: u32, // 0..60
@@ -146,6 +229,30 @@ impl ClockTime {
         }
     }
 
+    pub fn from_minutes(minutes: i32) -> Self {
+        let m = minutes.rem_euclid(24 * 60) as u32;
+        Self {
+            hour: m / 60,
+            minute: m % 60,
+        }
+    }
+
+    pub fn to_minutes(self) -> i32 {
+        (self.hour * 60 + self.minute) as i32
+    }
+
+    pub fn now() -> Self {
+        let secs = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let mins = ((secs / 60) % (24 * 60)) as u32;
+        Self {
+            hour: mins / 60,
+            minute: mins % 60,
+        }
+    }
+
     pub fn format_12h(self) -> String {
         let pm = self.hour >= 12;
         let h12 = match self.hour % 12 {
@@ -160,798 +267,231 @@ impl ClockTime {
     }
 }
 
-/// WinUI 3 `CalendarView` interactive month grid.
-#[derive(IntoElement)]
-pub struct CalendarView {
-    id: ElementId,
-    selected: CalendarDate,
-    today: CalendarDate,
-    on_select: Option<DateCallback>,
+/// Simple float rect used by ported C geometry helpers.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct FRect {
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
 }
 
-impl CalendarView {
-    pub fn new(id: impl Into<ElementId>, selected: CalendarDate) -> Self {
+impl FRect {
+    #[inline]
+    pub fn new(x: f32, y: f32, w: f32, h: f32) -> Self {
+        Self { x, y, w, h }
+    }
+
+    #[inline]
+    pub fn contains(self, px_x: f32, px_y: f32) -> bool {
+        px_x >= self.x && px_x < self.x + self.w && px_y >= self.y && px_y < self.y + self.h
+    }
+
+    #[inline]
+    pub fn deflate(self, dx: f32, dy: f32) -> Self {
         Self {
-            id: id.into(),
-            selected,
-            today: CalendarDate::default(),
-            on_select: None,
+            x: self.x + dx,
+            y: self.y + dy,
+            w: (self.w - 2.0 * dx).max(0.0),
+            h: (self.h - 2.0 * dy).max(0.0),
         }
     }
 
-    pub fn today(mut self, today: CalendarDate) -> Self {
-        self.today = today;
-        self
-    }
-
-    pub fn on_select(mut self, f: impl Fn(CalendarDate, &mut Window, &mut App) + 'static) -> Self {
-        self.on_select = Some(Rc::new(f));
-        self
+    #[inline]
+    pub fn to_bounds(self, ox: f32, oy: f32) -> Bounds<Pixels> {
+        Bounds::from_corners(
+            point(px(ox + self.x), px(oy + self.y)),
+            point(px(ox + self.x + self.w), px(oy + self.y + self.h)),
+        )
     }
 }
 
-impl RenderOnce for CalendarView {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let colors = &cx.fluent_theme().colors;
-        let id_str = self.id.to_string();
-        let sel = self.selected;
-        let today = self.today;
-        let hover_bg = colors.subtle_fill_secondary;
-        let accent = colors.accent_default;
-        let on_accent = colors.text_on_accent_primary;
-        let text_primary = colors.text_primary;
-        let text_secondary = colors.text_secondary;
-        let on_select = self.on_select;
+#[inline]
+pub(crate) fn scale_alpha(mut c: Hsla, alpha: f32) -> Hsla {
+    c.a *= alpha.clamp(0.0, 1.0);
+    c
+}
 
-        let first_dow = weekday(sel.year, sel.month, 1) as usize;
-        let total_days = days_in_month(sel.year, sel.month);
+#[inline]
+pub(crate) fn paint_fill_rounded(
+    bounds: Bounds<Pixels>,
+    radius: f32,
+    color: Hsla,
+    window: &mut Window,
+) {
+    if color.a <= 0.0 || bounds.size.width <= px(0.0) || bounds.size.height <= px(0.0) {
+        return;
+    }
+    let mut transparent = color;
+    transparent.a = 0.0;
+    window.paint_quad(quad(
+        bounds,
+        Corners::all(px(radius.max(0.0))),
+        color,
+        Edges::default(),
+        transparent,
+        BorderStyle::Solid,
+    ));
+}
 
-        let mut prev_m = div()
-            .id(ElementId::Name(format!("{id_str}-pm").into()))
-            .size(px(28.0))
-            .rounded(px(4.0))
-            .flex()
-            .items_center()
-            .justify_center()
-            .cursor_pointer()
-            .hover(move |s| s.bg(hover_bg))
-            .child(font_icon("ChevronUp").size(10.0).color(text_primary));
-        if let Some(ref cb) = on_select {
-            let cb = cb.clone();
-            let target = sel.prev_month();
-            prev_m = prev_m.on_click(move |_, w, cx| cb(target, w, cx));
-        }
+#[inline]
+pub(crate) fn paint_stroke_rounded(
+    bounds: Bounds<Pixels>,
+    radius: f32,
+    color: Hsla,
+    thick: f32,
+    window: &mut Window,
+) {
+    if color.a <= 0.0
+        || thick <= 0.0
+        || bounds.size.width <= px(0.0)
+        || bounds.size.height <= px(0.0)
+    {
+        return;
+    }
+    let mut transparent = color;
+    transparent.a = 0.0;
+    window.paint_quad(quad(
+        bounds,
+        Corners::all(px(radius.max(0.0))),
+        transparent,
+        Edges::all(px(thick)),
+        color,
+        BorderStyle::Solid,
+    ));
+}
 
-        let mut next_m = div()
-            .id(ElementId::Name(format!("{id_str}-nm").into()))
-            .size(px(28.0))
-            .rounded(px(4.0))
-            .flex()
-            .items_center()
-            .justify_center()
-            .cursor_pointer()
-            .hover(move |s| s.bg(hover_bg))
-            .child(font_icon("ChevronDown").size(10.0).color(text_primary));
-        if let Some(ref cb) = on_select {
-            let cb = cb.clone();
-            let target = sel.next_month();
-            next_m = next_m.on_click(move |_, w, cx| cb(target, w, cx));
-        }
+/// Outset WinUI 3 keyboard focus visual matching `flux_rec_focus_rect`
+/// (`FLUX_FOCUS_OUTER_PAD = 2px`, `thick = 2px` outer; `1px` inner) — never obscures inner chrome.
+pub(crate) fn paint_focus_rect(
+    rect: FRect,
+    ox: f32,
+    oy: f32,
+    radius: f32,
+    colors: &FluentThemeColors,
+    window: &mut Window,
+) {
+    // GPUI borders stroke inward, so outset outer rect by 3px (2px outer + 1px inner)
+    // to sit strictly outside `rect`, matching `flux_rec_focus_rect`.
+    let outer = FRect::new(rect.x - 3.0, rect.y - 3.0, rect.w + 6.0, rect.h + 6.0);
+    let inner = FRect::new(rect.x - 1.0, rect.y - 1.0, rect.w + 2.0, rect.h + 2.0);
+    paint_stroke_rounded(
+        outer.to_bounds(ox, oy),
+        radius + 3.0,
+        colors.focus_stroke_outer,
+        2.0,
+        window,
+    );
+    paint_stroke_rounded(
+        inner.to_bounds(ox, oy),
+        radius + 1.0,
+        colors.focus_stroke_inner,
+        1.0,
+        window,
+    );
+}
 
-        let header = div()
-            .w_full()
-            .h(px(36.0))
-            .px(px(8.0))
-            .flex()
-            .items_center()
-            .justify_between()
-            .child(
-                div()
-                    .text_size(px(14.0))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(text_primary)
-                    .child(format!("{} {}", sel.month_name(), sel.year)),
-            )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(2.0))
-                    .child(prev_m)
-                    .child(next_m),
-            );
+/// Solid caret outline (`ic_fluent_caret_up_20_filled` U+E2BD at 8px, Y-up) matching `details_header.rs`
+/// and `L"\xEDDB"` (Up) / `L"\xEDDC"` (Down) in `flux_calendar_record.c` and `flux_looping_record.c`.
+const CARET_INK_L: f32 = 1.916;
+const CARET_INK_T: f32 = -5.200;
+const CARET_INK_W: f32 = 4.168;
+const CARET_INK_H: f32 = 2.768;
 
-        let mut dow_row = div().w_full().flex();
-        for wd in WEEKDAY_SHORT {
-            dow_row = dow_row.child(
-                div()
-                    .w(px(38.0))
-                    .h(px(28.0))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .text_size(px(12.0))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(text_secondary)
-                    .child(wd),
-            );
-        }
+pub(crate) fn paint_solid_caret(
+    rect: FRect,
+    ox: f32,
+    oy: f32,
+    size: f32,
+    down: bool,
+    color: Hsla,
+    window: &mut Window,
+) {
+    if color.a <= 0.0 || size <= 0.0 {
+        return;
+    }
+    let cx = ox + rect.x + rect.w * 0.5;
+    let cy = oy + rect.y + rect.h * 0.5;
+    let rad = if down { PI } else { 0.0 };
+    let (cs, sn) = (rad.cos(), rad.sin());
+    let fit = (size * 0.875) / CARET_INK_W.max(CARET_INK_H);
+    let map = |x: f32, y: f32| {
+        let sx = (size - CARET_INK_W * fit) * 0.5 + (x - CARET_INK_L) * fit;
+        let sy = (size - CARET_INK_H * fit) * 0.5 + (y - CARET_INK_T) * fit;
+        let dx = sx - size * 0.5;
+        let dy = sy - size * 0.5;
+        point(px(cx + cs * dx - sn * dy), px(cy + sn * dx + cs * dy))
+    };
 
-        let mut weeks = div().flex().flex_col().gap(px(2.0));
-        let mut day_cursor: i32 = 1 - first_dow as i32;
-        for row_idx in 0..6 {
-            let mut row = div().flex();
-            for col_idx in 0..7 {
-                let cell_idx = row_idx * 7 + col_idx;
-                if day_cursor >= 1 && day_cursor <= total_days as i32 {
-                    let d = day_cursor as u32;
-                    let date = CalendarDate::new(sel.year, sel.month, d);
-                    let is_sel = date == sel;
-                    let is_today = date == today;
-                    let cb = on_select.clone();
-                    let mut cell = div()
-                        .id(ElementId::Name(format!("{id_str}-d-{cell_idx}").into()))
-                        .size(px(36.0))
-                        .m(px(1.0))
-                        .rounded_full()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .cursor_pointer()
-                        .text_size(px(13.0))
-                        .bg(if is_sel {
-                            accent
-                        } else {
-                            gpui::transparent_black()
-                        })
-                        .border_1()
-                        .border_color(if is_today && !is_sel {
-                            accent
-                        } else {
-                            gpui::transparent_black()
-                        })
-                        .text_color(if is_sel { on_accent } else { text_primary })
-                        .child(d.to_string());
-                    if !is_sel {
-                        cell = cell.hover(move |s| s.bg(hover_bg));
-                    }
-                    if let Some(cb) = cb {
-                        cell = cell.on_click(move |_, w, cx| cb(date, w, cx));
-                    }
-                    row = row.child(cell);
-                } else {
-                    row = row.child(div().size(px(38.0)));
-                }
-                day_cursor += 1;
-            }
-            weeks = weeks.child(row);
-        }
-
-        div()
-            .id(self.id)
-            .relative()
-            .w(px(292.0))
-            .p(px(12.0))
-            .rounded(px(metrics::CARD_CORNER_RADIUS))
-            .flex()
-            .flex_col()
-            .gap(px(6.0))
-            .child(inner_border_surface_layer(
-                colors.flyout_background,
-                colors.flyout_border,
-                Corners::all(px(metrics::CARD_CORNER_RADIUS)),
-                Edges::all(true),
-            ))
-            .child(header)
-            .child(dow_row)
-            .child(weeks)
+    let mut path = PathBuilder::fill();
+    path.move_to(map(2.320, -2.432));
+    path.cubic_bezier_to(map(2.104, -2.496), map(2.245, -2.432), map(2.173, -2.453));
+    path.cubic_bezier_to(map(1.952, -2.664), map(2.035, -2.539), map(1.984, -2.595));
+    path.cubic_bezier_to(map(1.920, -2.880), map(1.920, -2.733), map(1.909, -2.805));
+    path.cubic_bezier_to(map(2.0, -3.088), map(1.931, -2.955), map(1.957, -3.024));
+    path.line_to(map(3.536, -4.976));
+    path.cubic_bezier_to(map(4.0, -5.200), map(3.653, -5.125), map(3.808, -5.200));
+    path.cubic_bezier_to(map(4.464, -4.976), map(4.192, -5.200), map(4.347, -5.125));
+    path.line_to(map(6.0, -3.088));
+    path.cubic_bezier_to(map(6.080, -2.880), map(6.043, -3.024), map(6.069, -2.955));
+    path.cubic_bezier_to(map(6.048, -2.664), map(6.091, -2.805), map(6.080, -2.733));
+    path.cubic_bezier_to(map(5.896, -2.496), map(6.016, -2.595), map(5.965, -2.539));
+    path.cubic_bezier_to(map(5.680, -2.432), map(5.827, -2.453), map(5.755, -2.432));
+    path.close();
+    if let Ok(path) = path.build() {
+        window.paint_path(path, color);
     }
 }
 
-pub fn calendar_view(id: impl Into<ElementId>, selected: CalendarDate) -> CalendarView {
-    CalendarView::new(id, selected)
-}
-
-/// WinUI 3 `LoopingSelector` vertical drum wheel beneath DatePicker/TimePicker.
-#[derive(IntoElement)]
-pub struct LoopingSelector {
-    id: ElementId,
-    items: Vec<SharedString>,
-    selected: usize,
-    width: f32,
-    on_select: Option<IndexCallback>,
-}
-
-impl LoopingSelector {
-    pub fn new(
-        id: impl Into<ElementId>,
-        items: impl IntoIterator<Item = impl Into<SharedString>>,
-        selected: usize,
-    ) -> Self {
-        let list: Vec<SharedString> = items.into_iter().map(Into::into).collect();
-        let sel = if list.is_empty() {
-            0
-        } else {
-            selected % list.len()
+/// Paint single-line text aligned inside `rect` (in canvas coordinates with origin `(ox, oy)`).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn paint_text_in_rect(
+    rect: FRect,
+    ox: f32,
+    oy: f32,
+    text: &str,
+    font_size: f32,
+    weight: FontWeight,
+    align: TextAlign,
+    color: Hsla,
+    clip: bool,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    if text.is_empty() || color.a <= 0.0 || font_size <= 0.5 || rect.w <= 0.0 || rect.h <= 0.0 {
+        return;
+    }
+    let font = Font {
+        family: SharedString::from(UI_FONT_FAMILY),
+        weight,
+        ..Default::default()
+    };
+    let run = TextRun {
+        len: text.len(),
+        font,
+        color,
+        background_color: None,
+        underline: None,
+        strikethrough: None,
+    };
+    let shaped = window.text_system().shape_line(
+        SharedString::from(text.to_string()),
+        px(font_size),
+        &[run],
+        None,
+    );
+    let origin = point(px(ox + rect.x), px(oy + rect.y));
+    let mut paint_fn = |w: &mut Window| {
+        let _ = shaped.paint(origin, px(rect.h), align, Some(px(rect.w)), w, cx);
+    };
+    if clip {
+        let mask = ContentMask {
+            bounds: rect.to_bounds(ox, oy),
         };
-        Self {
-            id: id.into(),
-            items: list,
-            selected: sel,
-            width: 110.0,
-            on_select: None,
-        }
+        window.with_content_mask(Some(mask), paint_fn);
+    } else {
+        paint_fn(window);
     }
-
-    pub fn width(mut self, width: f32) -> Self {
-        self.width = width;
-        self
-    }
-
-    pub fn on_select(mut self, f: impl Fn(usize, &mut Window, &mut App) + 'static) -> Self {
-        self.on_select = Some(Rc::new(f));
-        self
-    }
-}
-
-impl RenderOnce for LoopingSelector {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let colors = &cx.fluent_theme().colors;
-        let id_str = self.id.to_string();
-        let n = self.items.len();
-        if n == 0 {
-            return div().id(self.id);
-        }
-        let hover_bg = colors.subtle_fill_secondary;
-        let accent = colors.accent_default;
-        let on_accent = colors.text_on_accent_primary;
-        let text_secondary = colors.text_secondary;
-        let on_select = self.on_select;
-        let cur = self.selected;
-
-        let mut col = div()
-            .id(self.id)
-            .relative()
-            .w(px(self.width))
-            .p(px(4.0))
-            .rounded(px(metrics::CORNER_RADIUS))
-            .flex()
-            .flex_col()
-            .gap(px(2.0))
-            .child(inner_border_surface_layer(
-                colors.flyout_background,
-                colors.flyout_border,
-                Corners::all(px(metrics::CORNER_RADIUS)),
-                Edges::all(true),
-            ));
-
-        for delta in [-2isize, -1, 0, 1, 2] {
-            let idx = ((cur as isize + delta).rem_euclid(n as isize)) as usize;
-            let is_center = delta == 0;
-            let cb = on_select.clone();
-            let mut row = div()
-                .id(ElementId::Name(format!("{id_str}-lp-{}", delta + 2).into()))
-                .h(px(32.0))
-                .px(px(8.0))
-                .rounded(px(4.0))
-                .flex()
-                .items_center()
-                .justify_center()
-                .cursor_pointer()
-                .text_size(px(13.0))
-                .bg(if is_center {
-                    accent
-                } else {
-                    gpui::transparent_black()
-                })
-                .font_weight(if is_center {
-                    FontWeight::SEMIBOLD
-                } else {
-                    FontWeight::NORMAL
-                })
-                .text_color(if is_center { on_accent } else { text_secondary })
-                .child(self.items[idx].clone());
-            if !is_center {
-                row = row.hover(move |s| s.bg(hover_bg));
-            }
-            if let Some(cb) = cb {
-                row = row.on_click(move |_, w, cx| cb(idx, w, cx));
-            }
-            col = col.child(row);
-        }
-        col
-    }
-}
-
-pub fn looping_selector(
-    id: impl Into<ElementId>,
-    items: impl IntoIterator<Item = impl Into<SharedString>>,
-    selected: usize,
-) -> LoopingSelector {
-    LoopingSelector::new(id, items, selected)
-}
-
-/// WinUI 3 `DatePicker` segmented trigger + interactive LoopingSelector flyout.
-#[derive(IntoElement)]
-pub struct DatePicker {
-    id: ElementId,
-    header: Option<SharedString>,
-    date: CalendarDate,
-    open: bool,
-    on_toggle: Option<BoolCallback>,
-    on_change: Option<DateCallback>,
-}
-
-impl DatePicker {
-    pub fn new(id: impl Into<ElementId>, date: CalendarDate) -> Self {
-        Self {
-            id: id.into(),
-            header: None,
-            date,
-            open: false,
-            on_toggle: None,
-            on_change: None,
-        }
-    }
-
-    pub fn header(mut self, header: impl Into<SharedString>) -> Self {
-        self.header = Some(header.into());
-        self
-    }
-
-    pub fn open(mut self, open: bool) -> Self {
-        self.open = open;
-        self
-    }
-
-    pub fn on_toggle(mut self, f: impl Fn(bool, &mut Window, &mut App) + 'static) -> Self {
-        self.on_toggle = Some(Rc::new(f));
-        self
-    }
-
-    pub fn on_change(mut self, f: impl Fn(CalendarDate, &mut Window, &mut App) + 'static) -> Self {
-        self.on_change = Some(Rc::new(f));
-        self
-    }
-}
-
-impl RenderOnce for DatePicker {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let theme = cx.fluent_theme();
-        let is_dark = theme.is_dark();
-        let colors = theme.colors.clone();
-        let key = anim_key(&self.id);
-        let id_str = self.id.to_string();
-        let popup_key = anim_key(&ElementId::Name(format!("{id_str}-dp-popup").into()));
-        let popup_anim =
-            step_popup_open_progress(popup_key, self.open, PopupAnimStyle::Picker, window, cx);
-        let d = self.date;
-        let next_open = !self.open;
-        let sep = colors.ctrl_stroke_default;
-        let text_primary = colors.text_primary;
-        let on_toggle = self.on_toggle;
-
-        let mut trigger = div()
-            .id(ElementId::Name(format!("{id_str}-trg").into()))
-            .relative()
-            .w(px(296.0))
-            .h(px(32.0))
-            .rounded(px(metrics::CORNER_RADIUS))
-            .flex()
-            .items_center()
-            .cursor_pointer()
-            .child(control_chrome_layer(
-                colors.ctrl_fill_default,
-                colors.ctrl_stroke_default,
-                metrics::CORNER_RADIUS,
-                true,
-                false,
-                is_dark,
-                colors.clone(),
-            ))
-            .child(anchor_bounds_tracker(key))
-            .child(
-                div()
-                    .flex_1()
-                    .px(px(10.0))
-                    .text_size(px(14.0))
-                    .text_color(text_primary)
-                    .child(d.month_name()),
-            )
-            .child(div().w(px(1.0)).h_full().bg(sep))
-            .child(
-                div()
-                    .w(px(56.0))
-                    .flex()
-                    .justify_center()
-                    .text_size(px(14.0))
-                    .text_color(text_primary)
-                    .child(d.day.to_string()),
-            )
-            .child(div().w(px(1.0)).h_full().bg(sep))
-            .child(
-                div()
-                    .w(px(74.0))
-                    .flex()
-                    .justify_center()
-                    .text_size(px(14.0))
-                    .text_color(text_primary)
-                    .child(d.year.to_string()),
-            );
-
-        if let Some(ref cb) = on_toggle {
-            let cb = cb.clone();
-            trigger = trigger.on_click(move |_, w, cx| cb(next_open, w, cx));
-        }
-
-        let mut root = div().id(self.id).relative().flex().flex_col().gap(px(4.0));
-        if let Some(header) = self.header {
-            root = root.child(
-                div()
-                    .text_size(px(13.0))
-                    .text_color(text_primary)
-                    .child(header),
-            );
-        }
-
-        let mut anchor_wrap = div().relative().child(trigger);
-
-        if let Some((eased, closing)) = popup_anim {
-            if let Some(anchor) = FluentAnimator::anchor_bounds(key, cx) {
-                let viewport = window.viewport_size();
-                let full_w = 296.0;
-                let full_h = 180.0;
-                let win_w = f32::from(viewport.width).max(full_w + 16.0);
-                let win_h = f32::from(viewport.height).max(full_h + 16.0);
-                let ax = f32::from(anchor.origin.x);
-                let ay = f32::from(anchor.origin.y);
-                let ah = f32::from(anchor.size.height).max(32.0);
-                let popup_x = ax.clamp(8.0, (win_w - 8.0 - full_w).max(8.0)).round();
-                let popup_y = (ay + ah * 0.5 - full_h * 0.5)
-                    .clamp(8.0, (win_h - 8.0 - full_h).max(8.0))
-                    .round();
-                let offset_from_center = (ay + ah * 0.5) - (popup_y + full_h * 0.5);
-                let split =
-                    eval_popup_split_frame(full_h, ah, offset_from_center, eased, true, closing);
-                let days_list: Vec<String> = (1..=days_in_month(d.year, d.month))
-                    .map(|v| v.to_string())
-                    .collect();
-                let years_list: Vec<String> = (2020..=2035).map(|v| v.to_string()).collect();
-                let year_idx = (d.year - 2020).clamp(0, 15) as usize;
-                let on_m = self.on_change.clone();
-                let on_d = self.on_change.clone();
-                let on_y = self.on_change;
-
-                let mut m_sel = LoopingSelector::new(
-                    ElementId::Name(format!("{id_str}-m").into()),
-                    MONTH_NAMES,
-                    (d.month - 1) as usize,
-                )
-                .width(120.0);
-                if let Some(cb) = on_m {
-                    m_sel = m_sel.on_select(move |idx, w, cx| {
-                        cb(CalendarDate::new(d.year, idx as u32 + 1, d.day), w, cx);
-                    });
-                }
-
-                let mut d_sel = LoopingSelector::new(
-                    ElementId::Name(format!("{id_str}-d").into()),
-                    days_list,
-                    (d.day - 1) as usize,
-                )
-                .width(72.0);
-                if let Some(cb) = on_d {
-                    d_sel = d_sel.on_select(move |idx, w, cx| {
-                        cb(CalendarDate::new(d.year, d.month, idx as u32 + 1), w, cx);
-                    });
-                }
-
-                let mut y_sel = LoopingSelector::new(
-                    ElementId::Name(format!("{id_str}-y").into()),
-                    years_list,
-                    year_idx,
-                )
-                .width(88.0);
-                if let Some(cb) = on_y {
-                    y_sel = y_sel.on_select(move |idx, w, cx| {
-                        cb(CalendarDate::new(2020 + idx as i32, d.month, d.day), w, cx);
-                    });
-                }
-
-                let mut popup_shell = div()
-                    .relative()
-                    .w(px(full_w))
-                    .h(px(split.visible_h.max(1.0)))
-                    .opacity(split.opacity)
-                    .rounded(px(metrics::OVERLAY_CORNER_RADIUS))
-                    .shadow_lg()
-                    .overflow_hidden()
-                    .child(inner_border_surface_layer(
-                        colors.flyout_background,
-                        colors.flyout_border,
-                        Corners::all(px(metrics::OVERLAY_CORNER_RADIUS)),
-                        Edges::all(true),
-                    ))
-                    .child(
-                        div()
-                            .relative()
-                            .top(px(-split.visible_top))
-                            .p(px(4.0))
-                            .flex()
-                            .gap(px(4.0))
-                            .child(m_sel)
-                            .child(d_sel)
-                            .child(y_sel),
-                    );
-                if let Some(dismiss_cb) = on_toggle {
-                    popup_shell = popup_shell.on_mouse_down_out(move |_, w, cx| {
-                        dismiss_cb(false, w, cx);
-                    });
-                }
-
-                anchor_wrap = anchor_wrap.child(
-                    deferred(
-                        anchored()
-                            .position(point(px(popup_x), px(popup_y + split.visible_top)))
-                            .snap_to_window()
-                            .child(popup_shell),
-                    )
-                    .with_priority(10),
-                );
-            } else {
-                FluentAnimator::schedule_frame(window, cx);
-            }
-        }
-        root.child(anchor_wrap)
-    }
-}
-
-pub fn date_picker(id: impl Into<ElementId>, date: CalendarDate) -> DatePicker {
-    DatePicker::new(id, date)
-}
-
-/// WinUI 3 `TimePicker` segmented trigger + interactive LoopingSelector flyout.
-#[derive(IntoElement)]
-pub struct TimePicker {
-    id: ElementId,
-    header: Option<SharedString>,
-    time: ClockTime,
-    use_24h: bool,
-    open: bool,
-    on_toggle: Option<BoolCallback>,
-    on_change: Option<TimeCallback>,
-}
-
-impl TimePicker {
-    pub fn new(id: impl Into<ElementId>, time: ClockTime) -> Self {
-        Self {
-            id: id.into(),
-            header: None,
-            time,
-            use_24h: false,
-            open: false,
-            on_toggle: None,
-            on_change: None,
-        }
-    }
-
-    pub fn header(mut self, header: impl Into<SharedString>) -> Self {
-        self.header = Some(header.into());
-        self
-    }
-
-    pub fn use_24h(mut self, use_24h: bool) -> Self {
-        self.use_24h = use_24h;
-        self
-    }
-
-    pub fn open(mut self, open: bool) -> Self {
-        self.open = open;
-        self
-    }
-
-    pub fn on_toggle(mut self, f: impl Fn(bool, &mut Window, &mut App) + 'static) -> Self {
-        self.on_toggle = Some(Rc::new(f));
-        self
-    }
-
-    pub fn on_change(mut self, f: impl Fn(ClockTime, &mut Window, &mut App) + 'static) -> Self {
-        self.on_change = Some(Rc::new(f));
-        self
-    }
-}
-
-impl RenderOnce for TimePicker {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let theme = cx.fluent_theme();
-        let is_dark = theme.is_dark();
-        let colors = theme.colors.clone();
-        let key = anim_key(&self.id);
-        let id_str = self.id.to_string();
-        let popup_key = anim_key(&ElementId::Name(format!("{id_str}-tp-popup").into()));
-        let popup_anim =
-            step_popup_open_progress(popup_key, self.open, PopupAnimStyle::Picker, window, cx);
-        let t = self.time;
-        let next_open = !self.open;
-        let sep = colors.ctrl_stroke_default;
-        let text_primary = colors.text_primary;
-        let on_toggle = self.on_toggle;
-
-        let hour_text = if self.use_24h {
-            format!("{:02}", t.hour)
-        } else {
-            let h = match t.hour % 12 {
-                0 => 12,
-                v => v,
-            };
-            format!("{h}")
-        };
-        let min_text = format!("{:02}", t.minute);
-        let ampm = if t.hour >= 12 { "PM" } else { "AM" };
-
-        let mut trigger = div()
-            .id(ElementId::Name(format!("{id_str}-trg").into()))
-            .relative()
-            .w(px(240.0))
-            .h(px(32.0))
-            .rounded(px(metrics::CORNER_RADIUS))
-            .flex()
-            .items_center()
-            .cursor_pointer()
-            .child(control_chrome_layer(
-                colors.ctrl_fill_default,
-                colors.ctrl_stroke_default,
-                metrics::CORNER_RADIUS,
-                true,
-                false,
-                is_dark,
-                colors.clone(),
-            ))
-            .child(anchor_bounds_tracker(key))
-            .child(
-                div()
-                    .flex_1()
-                    .flex()
-                    .justify_center()
-                    .text_size(px(14.0))
-                    .text_color(text_primary)
-                    .child(hour_text),
-            )
-            .child(div().w(px(1.0)).h_full().bg(sep))
-            .child(
-                div()
-                    .flex_1()
-                    .flex()
-                    .justify_center()
-                    .text_size(px(14.0))
-                    .text_color(text_primary)
-                    .child(min_text),
-            );
-
-        if !self.use_24h {
-            trigger = trigger.child(div().w(px(1.0)).h_full().bg(sep)).child(
-                div()
-                    .w(px(64.0))
-                    .flex()
-                    .justify_center()
-                    .text_size(px(14.0))
-                    .text_color(text_primary)
-                    .child(ampm),
-            );
-        }
-
-        if let Some(ref cb) = on_toggle {
-            let cb = cb.clone();
-            trigger = trigger.on_click(move |_, w, cx| cb(next_open, w, cx));
-        }
-
-        let mut root = div().id(self.id).relative().flex().flex_col().gap(px(4.0));
-        if let Some(header) = self.header {
-            root = root.child(
-                div()
-                    .text_size(px(13.0))
-                    .text_color(text_primary)
-                    .child(header),
-            );
-        }
-
-        let mut anchor_wrap = div().relative().child(trigger);
-
-        if let Some((eased, closing)) = popup_anim {
-            if let Some(anchor) = FluentAnimator::anchor_bounds(key, cx) {
-                let viewport = window.viewport_size();
-                let full_w = 196.0;
-                let full_h = 180.0;
-                let win_w = f32::from(viewport.width).max(full_w + 16.0);
-                let win_h = f32::from(viewport.height).max(full_h + 16.0);
-                let ax = f32::from(anchor.origin.x);
-                let ay = f32::from(anchor.origin.y);
-                let ah = f32::from(anchor.size.height).max(32.0);
-                let popup_x = ax.clamp(8.0, (win_w - 8.0 - full_w).max(8.0)).round();
-                let popup_y = (ay + ah * 0.5 - full_h * 0.5)
-                    .clamp(8.0, (win_h - 8.0 - full_h).max(8.0))
-                    .round();
-                let offset_from_center = (ay + ah * 0.5) - (popup_y + full_h * 0.5);
-                let split =
-                    eval_popup_split_frame(full_h, ah, offset_from_center, eased, true, closing);
-                let hours: Vec<String> = (0..24).map(|h| format!("{h:02}")).collect();
-                let mins: Vec<String> = (0..12).map(|m| format!("{:02}", m * 5)).collect();
-                let on_h = self.on_change.clone();
-                let on_m = self.on_change;
-
-                let mut h_sel = LoopingSelector::new(
-                    ElementId::Name(format!("{id_str}-h").into()),
-                    hours,
-                    t.hour as usize,
-                )
-                .width(90.0);
-                if let Some(cb) = on_h {
-                    h_sel = h_sel.on_select(move |idx, w, cx| {
-                        cb(ClockTime::new(idx as u32, t.minute), w, cx);
-                    });
-                }
-
-                let mut m_sel = LoopingSelector::new(
-                    ElementId::Name(format!("{id_str}-m").into()),
-                    mins,
-                    (t.minute / 5) as usize,
-                )
-                .width(90.0);
-                if let Some(cb) = on_m {
-                    m_sel = m_sel.on_select(move |idx, w, cx| {
-                        cb(ClockTime::new(t.hour, (idx as u32) * 5), w, cx);
-                    });
-                }
-
-                let mut popup_shell = div()
-                    .relative()
-                    .w(px(full_w))
-                    .h(px(split.visible_h.max(1.0)))
-                    .opacity(split.opacity)
-                    .rounded(px(metrics::OVERLAY_CORNER_RADIUS))
-                    .shadow_lg()
-                    .overflow_hidden()
-                    .child(inner_border_surface_layer(
-                        colors.flyout_background,
-                        colors.flyout_border,
-                        Corners::all(px(metrics::OVERLAY_CORNER_RADIUS)),
-                        Edges::all(true),
-                    ))
-                    .child(
-                        div()
-                            .relative()
-                            .top(px(-split.visible_top))
-                            .p(px(4.0))
-                            .flex()
-                            .gap(px(4.0))
-                            .child(h_sel)
-                            .child(m_sel),
-                    );
-                if let Some(dismiss_cb) = on_toggle {
-                    popup_shell = popup_shell.on_mouse_down_out(move |_, w, cx| {
-                        dismiss_cb(false, w, cx);
-                    });
-                }
-
-                anchor_wrap = anchor_wrap.child(
-                    deferred(
-                        anchored()
-                            .position(point(px(popup_x), px(popup_y + split.visible_top)))
-                            .snap_to_window()
-                            .child(popup_shell),
-                    )
-                    .with_priority(10),
-                );
-            } else {
-                FluentAnimator::schedule_frame(window, cx);
-            }
-        }
-        root.child(anchor_wrap)
-    }
-}
-
-pub fn time_picker(id: impl Into<ElementId>, time: ClockTime) -> TimePicker {
-    TimePicker::new(id, time)
 }
 
 #[cfg(test)]
@@ -966,5 +506,36 @@ mod tests {
         assert_eq!(days_in_month(2026, 2), 28);
         // 2026-12-01 is Tuesday (2)
         assert_eq!(weekday(2026, 12, 1), 2);
+        // Serial round-trip and shift math match flux_date.c
+        let d = CalendarDate::new(2026, 10, 14);
+        assert_eq!(CalendarDate::from_serial(d.serial()), d);
+        assert_eq!(d.shift_days(18), CalendarDate::new(2026, 11, 1));
+        assert_eq!(
+            CalendarDate::new(2024, 1, 31).shift_months(1),
+            CalendarDate::new(2024, 2, 29)
+        );
+        assert_eq!(
+            CalendarDate::new(2026, 1, 31).shift_months(1),
+            CalendarDate::new(2026, 2, 28)
+        );
+        assert_eq!(
+            CalendarDate::from_ymd(20261014),
+            Some(CalendarDate::new(2026, 10, 14))
+        );
+        assert_eq!(CalendarDate::new(2026, 10, 14).to_ymd(), 20261014);
+        assert_eq!(CalendarDate::from_ymd(20260230), None);
+    }
+
+    #[test]
+    fn clock_time_formatting_and_minutes_round_trip() {
+        let t1 = ClockTime::from_minutes(14 * 60 + 30);
+        assert_eq!(t1, ClockTime::new(14, 30));
+        assert_eq!(t1.to_minutes(), 14 * 60 + 30);
+        assert_eq!(t1.format_12h(), "2:30 PM");
+        assert_eq!(t1.format_24h(), "14:30");
+
+        let midnight = ClockTime::new(0, 5);
+        assert_eq!(midnight.format_12h(), "12:05 AM");
+        assert_eq!(midnight.format_24h(), "00:05");
     }
 }

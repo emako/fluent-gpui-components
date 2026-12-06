@@ -75,12 +75,11 @@ pub struct GalleryApp {
     pub tree_multi_nodes: Vec<TreeNode>,
 
     // Date & time
-    pub calendar_date: CalendarDate,
-    pub date_picker_date: CalendarDate,
-    pub date_picker_open: bool,
-    pub time_picker_time: ClockTime,
-    pub time_picker_open: bool,
-    pub time_picker_24h: bool,
+    pub calendar_date: Option<CalendarDate>,
+    pub calendar_multi: HashSet<CalendarDate>,
+    pub date_picker_date: Option<CalendarDate>,
+    pub time_picker_12: ClockTime,
+    pub time_picker_24: ClockTime,
     pub looping_idx: usize,
 
     // Layout & scrolling
@@ -292,12 +291,11 @@ impl GalleryApp {
             tree_invoke: None,
             tree_multi_nodes,
 
-            calendar_date: CalendarDate::default(),
-            date_picker_date: CalendarDate::default(),
-            date_picker_open: false,
-            time_picker_time: ClockTime::default(),
-            time_picker_open: false,
-            time_picker_24h: false,
+            calendar_date: Some(CalendarDate::new(2026, 10, 14)),
+            calendar_multi: HashSet::new(),
+            date_picker_date: Some(CalendarDate::new(2026, 10, 12)),
+            time_picker_12: ClockTime::new(14, 30),
+            time_picker_24: ClockTime::new(9, 0),
             looping_idx: 3,
 
             exp_down_open: true,
