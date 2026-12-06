@@ -6,7 +6,11 @@ use gpui::{
 use crate::theme::ActiveFluentTheme;
 
 /// Default Fluent Design UI font family on Windows 11.
-pub const UI_FONT_FAMILY: &str = "Segoe UI Variable";
+///
+/// DirectWrite only exposes the weight/stretch/style family names of Segoe UI Variable
+/// (`Text`, `Display`, `Small`). The bare typographic name falls back to Segoe UI Regular
+/// and ignores every requested weight.
+pub const UI_FONT_FAMILY: &str = "Segoe UI Variable Text";
 
 /// WinUI 3 Type Ramp matching `vendor/oxent/oxent/examples/gallery/pages/typography.rs`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

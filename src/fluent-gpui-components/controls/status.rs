@@ -3,7 +3,7 @@ use std::rc::Rc;
 use gpui::{
     AnyElement, App, Corners, Edges, ElementId, FontWeight, Hsla, InteractiveElement, IntoElement,
     ParentElement, PathBuilder, RenderOnce, SharedString, StatefulInteractiveElement, Styled,
-    Window, canvas, div, point, px,
+    Window, canvas, div, point, px, relative,
 };
 
 use crate::controls::primitives::{
@@ -146,6 +146,20 @@ pub enum InfoBarSeverity {
 
 type CloseHandler = Rc<dyn Fn(&mut Window, &mut App)>;
 
+const IB_MIN_HEIGHT: f32 = 48.0;
+const IB_PAD_LEFT: f32 = 16.0;
+const IB_PAD_RIGHT_CLOSE: f32 = 55.0;
+const IB_ICON_TOP: f32 = 16.0;
+const IB_ICON_SIZE: f32 = 16.0;
+const IB_ICON_GAP: f32 = 14.0;
+const IB_TEXT_TOP: f32 = 14.0;
+const IB_MSG_GAP: f32 = 12.0;
+const IB_MSG_VERTICAL_GAP: f32 = 4.0;
+const IB_TEXT_FONT: f32 = 14.0;
+const IB_LINE_HEIGHT: f32 = 20.0;
+const IB_CLOSE_SIZE: f32 = 38.0;
+const IB_CLOSE_MARGIN: f32 = 5.0;
+
 /// WinUI 3 `InfoBar` ported from `vendor/fluxent/src/controls/draw/flux_info_bar_record.c`.
 #[derive(IntoElement)]
 pub struct InfoBar {
@@ -218,13 +232,18 @@ impl RenderOnce for InfoBar {
             .id(self.id)
             .relative()
             .w_full()
-            .min_h(px(48.0))
-            .px(px(16.0))
-            .py(px(12.0))
+            .min_h(px(IB_MIN_HEIGHT))
+            .pl(px(IB_PAD_LEFT))
+            .pr(px(if self.closable {
+                IB_PAD_RIGHT_CLOSE
+            } else {
+                IB_PAD_LEFT
+            }))
+            .py(px(IB_TEXT_TOP))
             .rounded(px(metrics::CORNER_RADIUS))
             .flex()
-            .items_center()
-            .gap(px(12.0))
+            .items_start()
+            .gap(px(IB_ICON_GAP))
             .child(inner_border_surface_layer(
                 pal.bg,
                 colors.card_stroke_default,
@@ -233,7 +252,8 @@ impl RenderOnce for InfoBar {
             ))
             .child(
                 div()
-                    .size(px(18.0))
+                    .mt(px(IB_ICON_TOP - IB_TEXT_TOP))
+                    .size(px(IB_ICON_SIZE))
                     .rounded_full()
                     .bg(pal.icon_bg)
                     .flex()
@@ -245,41 +265,47 @@ impl RenderOnce for InfoBar {
             .child(
                 div()
                     .flex_1()
+                    .min_w(px(0.0))
                     .flex()
                     .flex_wrap()
-                    .items_baseline()
-                    .gap_x(px(8.0))
-                    .gap_y(px(2.0))
+                    .items_start()
+                    .gap_x(px(IB_MSG_GAP))
+                    .gap_y(px(IB_MSG_VERTICAL_GAP))
+                    .text_size(px(IB_TEXT_FONT))
+                    .line_height(px(IB_LINE_HEIGHT))
+                    .text_color(text_primary)
                     .child(
                         div()
-                            .text_size(px(14.0))
+                            .min_w(px(0.0))
+                            .max_w(relative(1.0))
                             .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(text_primary)
                             .child(self.title),
                     )
                     .when(!self.message.is_empty(), |d| {
                         d.child(
                             div()
-                                .text_size(px(14.0))
-                                .text_color(text_primary)
+                                .min_w(px(0.0))
+                                .max_w(relative(1.0))
                                 .child(self.message),
                         )
                     }),
             );
 
         if let Some(action) = self.action {
-            row = row.child(action);
+            row = row.child(div().flex_shrink_0().child(action));
         }
 
         if self.closable {
             let mut close_btn = div()
                 .id(close_id)
-                .size(px(32.0))
+                .absolute()
+                .top(px(IB_CLOSE_MARGIN))
+                .right(px(IB_CLOSE_MARGIN))
+                .size(px(IB_CLOSE_SIZE))
                 .rounded(px(metrics::CORNER_RADIUS))
                 .flex()
                 .items_center()
                 .justify_center()
-                .flex_shrink_0()
                 .cursor_pointer()
                 .hover(move |s| s.bg(hover_bg))
                 .active(move |s| s.bg(active_bg))
