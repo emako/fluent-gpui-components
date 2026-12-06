@@ -240,7 +240,6 @@ impl RenderOnce for Button {
 
         if self.enabled {
             el = el
-                .cursor_pointer()
                 .on_hover(move |h, w, cx| FluentAnimator::set_hovered(key, *h, w, cx))
                 .on_mouse_down(MouseButton::Left, move |_: &MouseDownEvent, w, cx| {
                     FluentAnimator::set_pressed(key, true, w, cx);
@@ -537,7 +536,6 @@ impl RenderOnce for DropDownButton {
 
         if self.enabled {
             el = el
-                .cursor_pointer()
                 .on_hover(move |h, w, cx| FluentAnimator::set_hovered(key, *h, w, cx))
                 .on_mouse_down(MouseButton::Left, move |_: &MouseDownEvent, w, cx| {
                     FluentAnimator::set_pressed(key, true, w, cx);
@@ -682,7 +680,6 @@ impl RenderOnce for SplitButton {
             .text_color(fg);
         if self.enabled {
             primary = primary
-                .cursor_pointer()
                 .hover(move |s| s.bg(bg_hover))
                 .active(move |s| s.bg(bg_active));
             if let Some(cb) = self.on_primary {
@@ -721,7 +718,6 @@ impl RenderOnce for SplitButton {
             );
         if self.enabled {
             secondary = secondary
-                .cursor_pointer()
                 .hover(move |s| s.bg(bg_hover))
                 .active(move |s| s.bg(bg_active))
                 .on_hover(move |h, w, cx| FluentAnimator::set_hovered(sec_key, *h, w, cx))
@@ -1022,7 +1018,6 @@ impl RenderOnce for CheckBox {
 
         if self.enabled {
             root = root
-                .cursor_pointer()
                 .on_hover(move |h, w, cx| FluentAnimator::set_hovered(key, *h, w, cx))
                 .on_mouse_down(MouseButton::Left, move |_: &MouseDownEvent, w, cx| {
                     FluentAnimator::set_pressed(key, true, w, cx);
@@ -1178,7 +1173,6 @@ impl RenderOnce for RadioButton {
 
         if self.enabled {
             root = root
-                .cursor_pointer()
                 .on_hover(move |h, w, cx| FluentAnimator::set_hovered(key, *h, w, cx))
                 .on_mouse_down(MouseButton::Left, move |_: &MouseDownEvent, w, cx| {
                     FluentAnimator::set_pressed(key, true, w, cx);
@@ -1467,7 +1461,6 @@ impl RenderOnce for ToggleSwitch {
 
         if self.enabled {
             row = row
-                .cursor_pointer()
                 .on_hover(move |h, w, cx| FluentAnimator::set_hovered(key, *h, w, cx))
                 .on_mouse_down(MouseButton::Left, move |_: &MouseDownEvent, w, cx| {
                     FluentAnimator::set_pressed(key, true, w, cx);
@@ -2713,7 +2706,6 @@ impl RenderOnce for Slider {
             let on_change_key = on_change.clone();
             let on_range_key = on_range.clone();
             track = track
-                .cursor_pointer()
                 .tab_group()
                 .tab_index(0)
                 .track_focus(&focus_lo)
@@ -3171,7 +3163,6 @@ impl RenderOnce for ComboBox {
 
             if self.enabled {
                 chevron_btn = chevron_btn
-                    .cursor_pointer()
                     .hover(move |s| s.bg(subtle_hover))
                     .on_mouse_down(MouseButton::Left, move |_: &MouseDownEvent, w, cx| {
                         FluentAnimator::set_pressed(key, true, w, cx);
@@ -3221,7 +3212,6 @@ impl RenderOnce for ComboBox {
             if self.enabled {
                 let on_toggle_click = on_toggle.clone();
                 trigger = trigger
-                    .cursor_pointer()
                     .on_hover(move |h, w, cx| FluentAnimator::set_hovered(key, *h, w, cx))
                     .on_mouse_down(MouseButton::Left, move |_: &MouseDownEvent, w, cx| {
                         FluentAnimator::set_pressed(key, true, w, cx);
@@ -3354,7 +3344,6 @@ impl RenderOnce for ComboBox {
                         .items_center()
                         .gap(px(8.0))
                         .flex_shrink_0()
-                        .cursor_pointer()
                         .bg(if is_sel || is_match {
                             subtle_hover
                         } else {
@@ -3964,7 +3953,7 @@ impl RenderOnce for RatingControl {
             )
             .absolute()
             .inset_0();
-            strip = strip.cursor_pointer().child(pointer_layer);
+            strip = strip.child(pointer_layer);
         }
 
         let mut row = div()
@@ -4097,8 +4086,7 @@ impl RenderOnce for ColorPicker {
                     ))
                     .flex_1()
                     .h_full()
-                    .bg(cell_color)
-                    .cursor_pointer();
+                    .bg(cell_color);
                 if let Some(cb) = cb {
                     cell = cell.on_click(move |_, w, cx| cb(cell_color, w, cx));
                 }
@@ -4123,8 +4111,7 @@ impl RenderOnce for ColorPicker {
                 .id(ElementId::Name(format!("{id_str}-hue-{hi}").into()))
                 .flex_1()
                 .h_full()
-                .bg(hsla(h, 0.9, 0.5, 1.0))
-                .cursor_pointer();
+                .bg(hsla(h, 0.9, 0.5, 1.0));
             if let Some(cb) = cb {
                 stop = stop.on_click(move |_, w, cx| cb(target, w, cx));
             }
@@ -4219,8 +4206,7 @@ impl RenderOnce for ColorPicker {
                 .rounded(px(4.0))
                 .bg(sw)
                 .border_1()
-                .border_color(colors.ctrl_stroke_default)
-                .cursor_pointer();
+                .border_color(colors.ctrl_stroke_default);
             if let Some(cb) = cb {
                 dot = dot.on_click(move |_, w, cx| cb(sw, w, cx));
             }

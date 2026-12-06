@@ -866,7 +866,6 @@ pub fn render_drag_drop(
                 .flex()
                 .items_center()
                 .justify_between()
-                .cursor_pointer()
                 .hover(move |s| s.bg(hover_bg))
                 .on_click(move |_, _, cx| {
                     v_sel.update(cx, |a, cx| {

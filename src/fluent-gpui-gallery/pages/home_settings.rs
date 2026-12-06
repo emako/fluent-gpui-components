@@ -171,7 +171,6 @@ pub fn render_category(
             div()
                 .id(format!("cat-card-{name}"))
                 .w(px(210.0))
-                .cursor_pointer()
                 .on_click(move |_, _, cx| {
                     view.update(cx, |a, cx| a.navigate(child_page, cx));
                 })

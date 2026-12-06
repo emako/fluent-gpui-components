@@ -198,7 +198,7 @@ impl RenderOnce for MenuFlyout {
                         .gap(px(10.0));
 
                     if !disabled {
-                        row = row.cursor_pointer().hover(move |s| s.bg(hover_bg));
+                        row = row.hover(move |s| s.bg(hover_bg));
                         if let Some(cb) = cb {
                             row = row.on_click(move |_, w, cx| cb(i, w, cx));
                         }
@@ -347,7 +347,6 @@ impl RenderOnce for MenuBar {
                 .rounded(px(4.0))
                 .flex()
                 .items_center()
-                .cursor_pointer()
                 .bg(if is_open {
                     hover_bg
                 } else {
@@ -549,7 +548,6 @@ impl RenderOnce for CommandBar {
                         .flex()
                         .items_center()
                         .gap(px(6.0))
-                        .cursor_pointer()
                         .hover(move |s| s.bg(hover_bg))
                         .child(font_icon(icon).size(16.0).color(text_primary));
                     if self.show_labels {
@@ -585,7 +583,6 @@ impl RenderOnce for CommandBar {
                         .flex()
                         .items_center()
                         .gap(px(6.0))
-                        .cursor_pointer()
                         .child(font_icon(icon).size(16.0).color(fg));
                     if !checked {
                         btn = btn.hover(move |s| s.bg(hover_bg));
@@ -610,7 +607,6 @@ impl RenderOnce for CommandBar {
                 .flex()
                 .items_center()
                 .justify_center()
-                .cursor_pointer()
                 .hover(move |s| s.bg(hover_bg))
                 .child(font_icon("More").size(20.0).color(text_primary));
             if let Some(cb) = self.on_toggle_overflow {
@@ -916,7 +912,6 @@ impl RenderOnce for TeachingTip {
             .flex()
             .items_center()
             .justify_center()
-            .cursor_pointer()
             .hover(move |s| s.bg(hover_bg))
             .child(font_icon("Close").size(14.0).color(colors.text_secondary));
         if let Some(cb) = on_close_x {

@@ -139,7 +139,6 @@ impl RenderOnce for Expander {
             .items_center()
             .justify_between()
             .gap(px(12.0))
-            .cursor_pointer()
             .hover(move |s| s.bg(hover_bg))
             .on_hover(move |hovered, window, cx| {
                 FluentAnimator::set_hovered(key, *hovered, window, cx);
@@ -508,7 +507,7 @@ impl RenderOnce for PagerControl {
                     text_disabled
                 }));
             if enabled {
-                b = b.cursor_pointer().hover(move |s| s.bg(hover_bg));
+                b = b.hover(move |s| s.bg(hover_bg));
                 if let Some(cb) = cb {
                     b = b.on_click(move |_, w, cx| cb(target, w, cx));
                 }
@@ -545,7 +544,6 @@ impl RenderOnce for PagerControl {
                         .flex()
                         .items_center()
                         .justify_center()
-                        .cursor_pointer()
                         .text_size(px(13.0))
                         .bg(if is_cur {
                             accent
@@ -820,7 +818,6 @@ impl RenderOnce for ScrollBar {
                 .items_center()
                 .justify_center()
                 .flex_shrink_0()
-                .cursor_pointer()
                 .hover(move |s| s.bg(arrow_hover_bg))
                 .on_mouse_down(MouseButton::Left, move |_, w, cx| {
                     cx.stop_propagation();
@@ -871,7 +868,6 @@ impl RenderOnce for ScrollBar {
                 .items_center()
                 .justify_center()
                 .flex_shrink_0()
-                .cursor_pointer()
                 .hover(move |s| s.bg(arrow_hover_bg))
                 .on_mouse_down(MouseButton::Left, move |_, w, cx| {
                     cx.stop_propagation();
@@ -916,7 +912,6 @@ impl RenderOnce for ScrollBar {
                 .relative()
                 .flex_1()
                 .size_full()
-                .cursor_pointer()
                 .on_mouse_down(MouseButton::Left, move |ev: &MouseDownEvent, w, cx| {
                     cx.stop_propagation();
                     let (max_off, vp, content) = resolve_metrics(&sh_down);
@@ -1209,7 +1204,6 @@ impl RenderOnce for ScrollBar {
             .items_center()
             .justify_center()
             .flex_shrink_0()
-            .cursor_pointer()
             .hover(move |s| s.bg(arrow_hover_bg));
         if btn_along >= 1.0 {
             dec = dec.child(font_icon(dec_glyph).size(8.0).color(arrow_color));
@@ -1230,7 +1224,6 @@ impl RenderOnce for ScrollBar {
             .items_center()
             .justify_center()
             .flex_shrink_0()
-            .cursor_pointer()
             .hover(move |s| s.bg(arrow_hover_bg));
         if btn_along >= 1.0 {
             inc = inc.child(font_icon(inc_glyph).size(8.0).color(arrow_color));
@@ -1244,7 +1237,6 @@ impl RenderOnce for ScrollBar {
             .relative()
             .flex_1()
             .size_full()
-            .cursor_pointer()
             .child(
                 canvas(
                     move |bounds, _, cx| {

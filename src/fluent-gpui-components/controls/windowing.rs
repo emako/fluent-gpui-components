@@ -122,7 +122,6 @@ impl RenderOnce for TitleBar {
                 .flex()
                 .items_center()
                 .justify_center()
-                .cursor_pointer()
                 .hover(move |s| s.bg(hover_bg))
                 .active(move |s| s.bg(active_bg))
                 .child(font_icon("Back").size(16.0).color(text_primary));
@@ -140,7 +139,6 @@ impl RenderOnce for TitleBar {
                 .flex()
                 .items_center()
                 .justify_center()
-                .cursor_pointer()
                 .hover(move |s| s.bg(hover_bg))
                 .active(move |s| s.bg(active_bg))
                 .child(font_icon("GlobalNavButton").size(16.0).color(text_primary));
@@ -214,7 +212,6 @@ impl RenderOnce for TitleBar {
                 .items_center()
                 .justify_center()
                 .window_control_area(WindowControlArea::Min)
-                .cursor_pointer()
                 .hover(move |s| s.bg(hover_bg))
                 .active(move |s| s.bg(active_bg))
                 .on_click(|_, window, _| window.minimize_window())
@@ -233,7 +230,6 @@ impl RenderOnce for TitleBar {
                 .items_center()
                 .justify_center()
                 .window_control_area(WindowControlArea::Max)
-                .cursor_pointer()
                 .hover(move |s| s.bg(hover_bg))
                 .active(move |s| s.bg(active_bg))
                 .on_click(|_, window, _| window.zoom_window())
@@ -247,7 +243,6 @@ impl RenderOnce for TitleBar {
                 .items_center()
                 .justify_center()
                 .window_control_area(WindowControlArea::Close)
-                .cursor_pointer()
                 .hover(move |s| s.bg(close_hover).text_color(close_fg))
                 .on_click(|_, window, _| window.remove_window())
                 .child(font_icon("ChromeClose").size(10.5).color(text_primary));

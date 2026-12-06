@@ -199,7 +199,6 @@ pub fn render_items_view(
                 .bg(card_bg)
                 .border_1()
                 .border_color(card_stroke)
-                .cursor_pointer()
                 .hover(move |s| s.bg(hover_bg))
                 .active(move |s| s.bg(press_bg))
                 .flex()

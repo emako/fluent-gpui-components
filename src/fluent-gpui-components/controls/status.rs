@@ -306,7 +306,6 @@ impl RenderOnce for InfoBar {
                 .flex()
                 .items_center()
                 .justify_center()
-                .cursor_pointer()
                 .hover(move |s| s.bg(hover_bg))
                 .active(move |s| s.bg(active_bg))
                 .child(font_icon("Close").size(16.0).color(text_primary));

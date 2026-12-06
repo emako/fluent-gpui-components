@@ -127,7 +127,6 @@ impl RenderOnce for ListBox {
                 .flex()
                 .flex_col()
                 .justify_center()
-                .cursor_pointer()
                 .bg(rest)
                 .hover(move |s| s.bg(hov))
                 .active(move |s| s.bg(press))
@@ -1035,7 +1034,6 @@ impl RenderOnce for GridView {
             .text_color(colors.text_primary)
             .tab_index(0)
             .track_focus(&focus)
-            .cursor_pointer()
             .on_mouse_move(move |ev: &MouseMoveEvent, window, cx| {
                 let b = handle_move.bounds();
                 if f32::from(b.size.width) < 1.0 {
@@ -1489,7 +1487,6 @@ impl RenderOnce for PipsPager {
 
             if visible_glyph {
                 if enabled {
-                    btn = btn.cursor_pointer();
                     if let Some(ref cb) = on_select {
                         let cb = cb.clone();
                         let target = if is_next { cur + 1 } else { cur - 1 };
@@ -1548,7 +1545,6 @@ impl RenderOnce for PipsPager {
                 .flex()
                 .items_center()
                 .justify_center()
-                .cursor_pointer()
                 .on_hover(move |h, w, cx| {
                     let st = PipsPagerStore::entry(key, cx);
                     if *h {
@@ -1848,7 +1844,6 @@ impl RenderOnce for FlipView {
                 .flex()
                 .items_center()
                 .justify_center()
-                .cursor_pointer()
                 .on_hover(move |h, w, cx| {
                     let now = FluentAnimator::global(cx).now();
                     let st = FlipViewStore::get_or_init(key, cur, cx);

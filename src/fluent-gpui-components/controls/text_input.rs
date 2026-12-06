@@ -459,7 +459,6 @@ impl RenderOnce for TextBox {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .cursor_pointer()
                     .hover(move |s| s.bg(hover_bg))
                     .on_click(move |_, _, cx| {
                         state_for_reveal.update(cx, |s, cx| s.toggle_password_reveal(cx));
@@ -479,7 +478,6 @@ impl RenderOnce for TextBox {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .cursor_pointer()
                     .hover(move |s| s.bg(hover_bg))
                     .on_click(move |_, _, cx| {
                         state_for_clear.update(cx, |s, cx| s.clear(cx));
@@ -500,7 +498,7 @@ impl RenderOnce for TextBox {
                 .flex_shrink_0()
                 .child(font_icon(icon).size(12.0).color(text_secondary));
             if self.enabled {
-                trailing = trailing.cursor_pointer().hover(move |s| s.bg(hover_bg));
+                trailing = trailing.hover(move |s| s.bg(hover_bg));
             }
             field = field.child(trailing);
         }
@@ -643,11 +641,9 @@ impl RenderOnce for NumberBox {
 
         if self.enabled {
             dec_btn = dec_btn
-                .cursor_pointer()
                 .hover(move |s| s.bg(hover_bg))
                 .active(move |s| s.bg(active_bg));
             inc_btn = inc_btn
-                .cursor_pointer()
                 .hover(move |s| s.bg(hover_bg))
                 .active(move |s| s.bg(active_bg));
             if let Some(cb) = dec_cb {
@@ -818,7 +814,6 @@ impl RenderOnce for AutoSuggestBox {
                         .flex()
                         .items_center()
                         .flex_shrink_0()
-                        .cursor_pointer()
                         .hover(move |s| s.bg(hover_bg))
                         .text_size(px(13.0))
                         .text_color(text_primary)

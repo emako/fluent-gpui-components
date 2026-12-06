@@ -80,7 +80,7 @@ impl RenderOnce for BreadcrumbBar {
                 })
                 .child(label);
             if !is_last {
-                item = item.cursor_pointer().hover(move |s| s.bg(hover_bg));
+                item = item.hover(move |s| s.bg(hover_bg));
                 if let Some(cb) = cb {
                     item = item.on_click(move |_, w, cx| cb(i, w, cx));
                 }
@@ -182,7 +182,6 @@ impl RenderOnce for SelectorBar {
                 .flex()
                 .items_center()
                 .gap(px(8.0))
-                .cursor_pointer()
                 .hover(move |s| s.bg(hover_bg));
 
             if let Some(icon) = item.icon {
@@ -372,7 +371,6 @@ impl RenderOnce for TabView {
                 .items_center()
                 .justify_between()
                 .gap(px(6.0))
-                .cursor_pointer()
                 .bg(if is_sel {
                     active_tab_bg
                 } else {
@@ -486,7 +484,6 @@ impl RenderOnce for TabView {
                 .flex()
                 .items_center()
                 .justify_center()
-                .cursor_pointer()
                 .hover(move |s| s.bg(hover_bg))
                 .child(font_icon("Add").size(12.0).color(text_primary));
             if let Some(cb) = self.on_add {
@@ -723,7 +720,6 @@ impl RenderOnce for NavigationView {
                     .flex()
                     .items_center()
                     .gap(px(8.0))
-                    .cursor_pointer()
                     .bg(if is_sel {
                         hover_bg
                     } else {
@@ -920,7 +916,6 @@ impl RenderOnce for NavigationView {
                 .justify_between()
                 .gap(px(10.0))
                 .flex_shrink_0()
-                .cursor_pointer()
                 .bg(if is_sel {
                     hover_bg
                 } else {
