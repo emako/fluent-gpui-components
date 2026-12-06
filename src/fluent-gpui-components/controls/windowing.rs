@@ -150,12 +150,12 @@ impl RenderOnce for TitleBar {
             left = left.child(pane_btn);
         }
 
-        if let Some(icon) = self.icon {
+        if let Some(icon) = self.icon.filter(|icon| !icon.is_empty()) {
             left = left.child(
                 div()
                     .pl(px(6.0))
                     .pr(px(4.0))
-                    .child(font_icon(icon).size(15.0).color(colors.accent_default)),
+                    .child(font_icon(icon).size(16.0).color(text_primary)),
             );
         }
 
@@ -168,7 +168,7 @@ impl RenderOnce for TitleBar {
                 .child(
                     div()
                         .text_size(px(12.0))
-                        .font_weight(FontWeight::SEMIBOLD)
+                        .font_weight(FontWeight::NORMAL)
                         .text_color(text_primary)
                         .child(self.title),
                 )

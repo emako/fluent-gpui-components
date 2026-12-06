@@ -84,7 +84,6 @@ impl Render for GalleryApp {
 
         let tb = title_bar("gallery-titlebar", "Fluent GPUI Gallery")
             .subtitle("WinUI 3 Pure Rust")
-            .icon("CheckboxComposite")
             .tall(true)
             .show_back(!self.history.is_empty())
             .show_pane_toggle(true)
