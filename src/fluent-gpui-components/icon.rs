@@ -16,12 +16,17 @@ pub const ICON_FILLED_FONT_FAMILY: &str = "FluentSystemIcons-Filled";
 /// (`fonts/FluentSystemIcons-Filled.ttf`, commit
 /// `a3de63245b4fa49c30e20d9838593a105affe774`).
 ///
+/// `CaretSolid*` uses the `16_filled` variants (`0.508em × 0.376em`, aspect ratio
+/// `0.740`, centered at `(0.5, 0.5)`) rather than `20_filled` (`0.660` squashed
+/// aspect) so their triangle silhouette matches WinUI 3's `Segoe Fluent Icons`
+/// `CaretSolid*` (`0.750` aspect).
+///
 /// Names are sorted so [`resolve_icon`] can binary-search the table.
 pub const FLUENT_FILLED_ICONS: &[(&str, &str)] = &[
-    ("CaretSolidDown", "\u{F261}"),
-    ("CaretSolidLeft", "\u{F265}"),
-    ("CaretSolidRight", "\u{F269}"),
-    ("CaretSolidUp", "\u{E2BD}"),
+    ("CaretSolidDown", "\u{F260}"),
+    ("CaretSolidLeft", "\u{F264}"),
+    ("CaretSolidRight", "\u{F268}"),
+    ("CaretSolidUp", "\u{E2BC}"),
     ("StarFilled", "\u{F718}"),
 ];
 
@@ -3052,12 +3057,12 @@ impl FontIcon {
 /// DIP size.
 pub const ICON_OPTICAL_SCALE: f32 = 1.15;
 
-/// Optical scale for `CaretSolid*` (`ic_fluent_caret_*_20_filled`) glyphs.
-/// Their contour span is `0.524em × 0.346em` inside the 20px grid, whereas
-/// WinUI 3's `Segoe Fluent Icons` `CaretSolid*` (`U+EDD9..EDDC`) spans
-/// `1.000em × 0.750em`. Scaling by `1.90` makes `size(8.0)` render `7.96px`
-/// across, matching C `fluxent`'s `8.0px` ScrollBar / PipsPager / FlipView carets.
-const CARET_SOLID_OPTICAL_SCALE: f32 = 1.90;
+/// Optical scale for `CaretSolid*` (`ic_fluent_caret_*_16_filled`) glyphs.
+/// Their contour span is `0.508em × 0.376em` inside the em box, whereas WinUI 3's
+/// `Segoe Fluent Icons` `CaretSolid*` (`U+EDD9..EDDC`) spans `1.000em × 0.750em`.
+/// Scaling by `1.97` makes `size(8.0)` render `8.01 × 5.93 px`, matching C
+/// `fluxent`'s `8.0 × 6.0 px` ScrollBar / PipsPager / FlipView carets.
+const CARET_SOLID_OPTICAL_SCALE: f32 = 1.97;
 
 /// Converts a WinUI 3 / `fluxent` logical icon size (DIPs) to the font size
 /// needed for `FluentSystemIcons-Regular` to match `Segoe Fluent Icons` visually.
@@ -3085,6 +3090,12 @@ impl RenderOnce for FontIcon {
         } else {
             self.size
         };
+        // `ic_fluent_caret_right_16_filled` (U+F268) sits at x-center `0.563em` instead of `0.500em`.
+        let x_nudge = if use_default_font && self.glyph.as_ref() == "CaretSolidRight" {
+            -0.063 * render_size
+        } else {
+            0.0
+        };
         let (resolved, family) = if let Some(custom_family) = self.font_family {
             (self.glyph, custom_family)
         } else {
@@ -3093,7 +3104,7 @@ impl RenderOnce for FontIcon {
         };
         let fg = self.color.unwrap_or(theme.colors.text_primary);
 
-        div()
+        let mut el = div()
             .flex()
             .items_center()
             .justify_center()
@@ -3102,7 +3113,11 @@ impl RenderOnce for FontIcon {
             .text_size(px(render_size))
             .line_height(px(render_size))
             .text_color(fg)
-            .child(resolved)
+            .child(resolved);
+        if x_nudge != 0.0 {
+            el = el.relative().left(px(x_nudge));
+        }
+        el
     }
 }
 
@@ -3132,25 +3147,25 @@ mod tests {
         );
         assert_eq!(
             resolve_icon("CaretSolidUp"),
-            (SharedString::from("\u{E2BD}"), ICON_FILLED_FONT_FAMILY)
+            (SharedString::from("\u{E2BC}"), ICON_FILLED_FONT_FAMILY)
         );
         assert_eq!(
             resolve_icon("CaretSolidDown"),
-            (SharedString::from("\u{F261}"), ICON_FILLED_FONT_FAMILY)
+            (SharedString::from("\u{F260}"), ICON_FILLED_FONT_FAMILY)
         );
         assert_eq!(
             resolve_icon("CaretSolidLeft"),
-            (SharedString::from("\u{F265}"), ICON_FILLED_FONT_FAMILY)
+            (SharedString::from("\u{F264}"), ICON_FILLED_FONT_FAMILY)
         );
         assert_eq!(
             resolve_icon("CaretSolidRight"),
-            (SharedString::from("\u{F269}"), ICON_FILLED_FONT_FAMILY)
+            (SharedString::from("\u{F268}"), ICON_FILLED_FONT_FAMILY)
         );
         assert_eq!(
             resolve_icon("Star"),
             (SharedString::from("\u{F70F}"), ICON_FONT_FAMILY)
         );
-        // CaretSolid* uses 1.90x optical scale so 0.524em ink matches Segoe's 8.0px caret.
+        // CaretSolid* uses 1.97x optical scale so 0.508em × 0.376em ink matches Segoe's 8.0 × 6.0px caret.
         for name in [
             "CaretSolidUp",
             "CaretSolidDown",
@@ -3158,7 +3173,7 @@ mod tests {
             "CaretSolidRight",
         ] {
             let px_size = icon_optical_size_for(name, 8.0);
-            assert!((px_size - 15.2).abs() < 0.01);
+            assert!((px_size - 15.76).abs() < 0.01);
         }
         assert!((icon_optical_size_for("Home", 16.0) - 16.0 * ICON_OPTICAL_SCALE).abs() < 0.01);
     }
