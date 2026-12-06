@@ -1,12 +1,13 @@
 use fluent_gpui_components::{
-    ActiveFluentTheme, CalendarDate, CalendarSelectionMode, ClockIdentifier, ClockTime,
-    ExpandDirection, MONTH_NAMES, PagerDisplayMode, SplitViewDisplayMode, SplitViewPlacement,
-    button, calendar_view, checkbox, date_picker, expander, fluent_text, looping_selector,
-    pager_control, radio_buttons, scroll_bar, scroll_viewer, split_view, time_picker,
+    ButtonStyle, CalendarDate, CalendarSelectionMode, ClockIdentifier, ClockTime, MONTH_NAMES,
+    PagerButtonVisibility, PagerDisplayMode, SplitViewDisplayMode, SplitViewPlacement, button,
+    calendar_view, card, checkbox, combo_box, date_picker, expander, fluent_text, font_icon,
+    list_view, looping_selector, pager_control, scroll_bar, slider, split_view, time_picker,
+    toggle_switch,
 };
-use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, Window, div, px};
+use gpui::{AnyElement, Context, FontWeight, IntoElement, ParentElement, Styled, Window, div, px};
 
-use crate::pages::home_settings::{example_section, page_header};
+use crate::pages::home_settings::{example_plain, example_section, page_header};
 use crate::state::GalleryApp;
 
 fn calendar_date_text(date: Option<CalendarDate>) -> String {
@@ -268,8 +269,8 @@ pub fn render_expander(
     _w: &mut Window,
     cx: &mut Context<GalleryApp>,
 ) -> AnyElement {
-    let v1 = cx.entity().clone();
-    let v2 = cx.entity().clone();
+    let v_exp = cx.entity().clone();
+    let v_chk = cx.entity().clone();
     div()
         .w_full()
         .flex()
@@ -277,37 +278,33 @@ pub fn render_expander(
         .gap(px(20.0))
         .child(page_header(
             "Expander",
-            "Collapsible Fluent card supporting downward and upward expansion.",
+            "An Expander shows a header and reveals a content region when toggled.",
         ))
-        .child(
-            expander("exp-down", "Expand down")
-                .subtitle("Click the header to reveal details")
-                .icon("Info")
-                .expanded(app.exp_down_open)
-                .content(fluent_text(
-                    "Inside an Expander you can place forms, toggles, descriptions, or nested controls.",
+        .child(example_plain(
+            "An Expander with interactive content.",
+            expander("exp-main", "This Expander is bound to the model")
+                .expanded(app.exp_open)
+                .child(fluent_text(
+                    "Anything can live in here — it is a normal container.",
                 ))
+                .child(
+                    checkbox("exp-check", "Even this checkbox from the CheckBox page")
+                        .checked(app.checkbox_basic)
+                        .on_change(move |checked, _, cx| {
+                            v_chk.update(cx, |a, cx| {
+                                a.checkbox_basic = checked;
+                                cx.notify();
+                            });
+                        }),
+                )
                 .on_toggle(move |open, _, cx| {
-                    v1.update(cx, |a, cx| {
-                        a.exp_down_open = open;
+                    v_exp.update(cx, |a, cx| {
+                        a.exp_open = open;
                         cx.notify();
                     });
                 }),
-        )
-        .child(
-            expander("exp-up", "Expand up")
-                .subtitle("Opens content above the header")
-                .icon("ChevronUp")
-                .direction(ExpandDirection::Up)
-                .expanded(app.exp_up_open)
-                .content(fluent_text("Upward-expanding Fluent Expander body."))
-                .on_toggle(move |open, _, cx| {
-                    v2.update(cx, |a, cx| {
-                        a.exp_up_open = open;
-                        cx.notify();
-                    });
-                }),
-        )
+            None,
+        ))
         .into_any_element()
 }
 
@@ -316,42 +313,198 @@ pub fn render_split_view(
     _w: &mut Window,
     cx: &mut Context<GalleryApp>,
 ) -> AnyElement {
-    let v_open = cx.entity().clone();
-    let v_mode = cx.entity().clone();
-    let v_place = cx.entity().clone();
+    const MODES: [&str; 4] = ["Inline", "CompactInline", "Overlay", "CompactOverlay"];
+    const NAV: [&str; 4] = ["People", "Globe", "Message", "Mail"];
 
+    let v_toggle = cx.entity().clone();
+    let v_open = cx.entity().clone();
+    let v_place = cx.entity().clone();
+    let v_mode_toggle = cx.entity().clone();
+    let v_mode_sel = cx.entity().clone();
+    let v_open_len = cx.entity().clone();
+    let v_compact_len = cx.entity().clone();
+    let v_nav = cx.entity().clone();
+
+    let is_right = app.split_view_placement == SplitViewPlacement::Right;
     let mode_idx = match app.split_view_mode {
         SplitViewDisplayMode::Inline => 0,
-        SplitViewDisplayMode::Overlay => 1,
-        SplitViewDisplayMode::CompactInline => 2,
+        SplitViewDisplayMode::CompactInline => 1,
+        SplitViewDisplayMode::Overlay => 2,
         SplitViewDisplayMode::CompactOverlay => 3,
     };
 
     let pane = div()
-        .p(px(12.0))
+        .size_full()
+        .pt(px(12.0))
         .flex()
         .flex_col()
-        .gap(px(8.0))
-        .child(fluent_text("SplitView Pane").size(14.0))
+        .gap(px(12.0))
         .child(
-            fluent_text("Inline, Overlay, or Compact")
-                .size(12.0)
-                .secondary(),
+            div().ml(px(60.0)).child(
+                fluent_text("PANE CONTENT")
+                    .size(14.0)
+                    .weight(FontWeight::SEMIBOLD),
+            ),
+        )
+        .child(
+            list_view("sv-nav-list", NAV.len(), move |i| {
+                let icon = font_icon(NAV[i]).size(16.0);
+                let label = fluent_text(NAV[i]).size(14.0);
+                if is_right {
+                    div()
+                        .w_full()
+                        .pr(px(2.0))
+                        .flex()
+                        .items_center()
+                        .gap(px(24.0))
+                        .child(div().flex_1().child(label))
+                        .child(icon)
+                } else {
+                    div()
+                        .w_full()
+                        .pl(px(2.0))
+                        .flex()
+                        .items_center()
+                        .gap(px(24.0))
+                        .child(icon)
+                        .child(label)
+                }
+            })
+            .height(250.0)
+            .item_height(40.0)
+            .selected(app.split_view_nav)
+            .on_select(move |sel, _, cx| {
+                v_nav.update(cx, |a, cx| {
+                    a.split_view_nav = sel;
+                    cx.notify();
+                });
+            }),
         );
 
+    let page_label = app
+        .split_view_nav
+        .and_then(|i| NAV.get(i))
+        .map(|name| format!("{name} Page"))
+        .unwrap_or_default();
+
     let content = div()
+        .pl(px(12.0))
+        .pt(px(12.0))
         .flex()
         .flex_col()
-        .gap(px(8.0))
-        .child(fluent_text("Main Content Area").size(15.0))
+        .gap(px(12.0))
         .child(
-            fluent_text(format!(
-                "Mode: {:?} | Placement: {:?} | Open: {}",
-                app.split_view_mode, app.split_view_placement, app.split_view_open
-            ))
-            .size(13.0)
-            .secondary(),
-        );
+            fluent_text("SPLITVIEW CONTENT")
+                .size(14.0)
+                .weight(FontWeight::SEMIBOLD),
+        )
+        .child(fluent_text(page_label).size(14.0));
+
+    let option = |header: &'static str, control: AnyElement| {
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(4.0))
+            .child(fluent_text(header).size(14.0))
+            .child(control)
+    };
+
+    let options = div()
+        .flex()
+        .flex_col()
+        .items_start()
+        .gap(px(12.0))
+        .child(
+            button("sv-toggle", "IsPaneOpen")
+                .style(if app.split_view_open {
+                    ButtonStyle::Accent
+                } else {
+                    ButtonStyle::Default
+                })
+                .on_click(move |_, cx| {
+                    v_toggle.update(cx, |a, cx| {
+                        a.split_view_open = !a.split_view_open;
+                        cx.notify();
+                    });
+                }),
+        )
+        .child(option(
+            "Placement",
+            toggle_switch("sv-place")
+                .labels("Left", "Right")
+                .on(is_right)
+                .on_change(move |right, _, cx| {
+                    v_place.update(cx, |a, cx| {
+                        a.split_view_placement = if right {
+                            SplitViewPlacement::Right
+                        } else {
+                            SplitViewPlacement::Left
+                        };
+                        cx.notify();
+                    });
+                })
+                .into_any_element(),
+        ))
+        .child(option(
+            "DisplayMode",
+            combo_box("sv-mode", MODES)
+                .width(196.0)
+                .selected(Some(mode_idx))
+                .open(app.split_view_mode_open)
+                .on_toggle(move |open, _, cx| {
+                    v_mode_toggle.update(cx, |a, cx| {
+                        a.split_view_mode_open = open;
+                        cx.notify();
+                    });
+                })
+                .on_select(move |idx, _, cx| {
+                    v_mode_sel.update(cx, |a, cx| {
+                        a.split_view_mode = match idx {
+                            1 => SplitViewDisplayMode::CompactInline,
+                            2 => SplitViewDisplayMode::Overlay,
+                            3 => SplitViewDisplayMode::CompactOverlay,
+                            _ => SplitViewDisplayMode::Inline,
+                        };
+                        a.split_view_mode_open = false;
+                        cx.notify();
+                    });
+                })
+                .into_any_element(),
+        ))
+        .child(option(
+            "OpenPaneLength",
+            slider("sv-open-len")
+                .width(196.0)
+                .min(128.0)
+                .max(500.0)
+                .step(8.0)
+                .value(app.split_view_open_len)
+                .show_value(false)
+                .on_change(move |val, _, cx| {
+                    v_open_len.update(cx, |a, cx| {
+                        a.split_view_open_len = val;
+                        cx.notify();
+                    });
+                })
+                .into_any_element(),
+        ))
+        .child(option(
+            "CompactPaneLength",
+            slider("sv-compact-len")
+                .width(196.0)
+                .min(24.0)
+                .max(128.0)
+                .step(8.0)
+                .value(app.split_view_compact_len)
+                .show_value(false)
+                .on_change(move |val, _, cx| {
+                    v_compact_len.update(cx, |a, cx| {
+                        a.split_view_compact_len = val;
+                        cx.notify();
+                    });
+                })
+                .into_any_element(),
+        ));
 
     div()
         .w_full()
@@ -360,93 +513,42 @@ pub fn render_split_view(
         .gap(px(20.0))
         .child(page_header(
             "SplitView",
-            "Collapsible side pane + content layout ported from the WinUI 3 SplitView sample.",
+            "A collapsible side pane beside main content: Inline and CompactInline push the content; Overlay and CompactOverlay float the pane over it.",
         ))
-        .child(example_section(
-            "Configure SplitView pane open state, display mode, and placement.",
+        .child(example_plain(
+            "A basic SplitView.",
             div()
-                .w_full()
                 .flex()
-                .flex_col()
-                .gap(px(12.0))
-                .child(
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .items_center()
-                        .gap(px(16.0))
-                        .child(
-                            button(
-                                "sv-toggle",
-                                if app.split_view_open {
-                                    "Close pane"
-                                } else {
-                                    "Open pane"
-                                },
-                            )
-                            .on_click(move |_, cx| {
-                                v_open.update(cx, |a, cx| {
-                                    a.split_view_open = !a.split_view_open;
-                                    cx.notify();
-                                });
-                            }),
-                        )
-                        .child(
-                            checkbox("sv-right", "Right placement")
-                                .checked(app.split_view_placement == SplitViewPlacement::Right)
-                                .on_change(move |right, _, cx| {
-                                    v_place.update(cx, |a, cx| {
-                                        a.split_view_placement = if right {
-                                            SplitViewPlacement::Right
-                                        } else {
-                                            SplitViewPlacement::Left
-                                        };
-                                        cx.notify();
-                                    });
-                                }),
-                        ),
-                )
-                .child(
-                    radio_buttons(
-                        "sv-mode",
-                        ["Inline", "Overlay", "CompactInline", "CompactOverlay"],
-                    )
-                    .horizontal(true)
-                    .selected(mode_idx)
-                    .on_select(move |i, _, cx| {
-                        v_mode.update(cx, |a, cx| {
-                            a.split_view_mode = match i {
-                                1 => SplitViewDisplayMode::Overlay,
-                                2 => SplitViewDisplayMode::CompactInline,
-                                3 => SplitViewDisplayMode::CompactOverlay,
-                                _ => SplitViewDisplayMode::Inline,
-                            };
-                            cx.notify();
-                        });
-                    }),
-                )
+                .flex_wrap()
+                .gap(px(24.0))
                 .child(
                     split_view("sv-demo")
+                        .width(400.0)
+                        .height(300.0)
                         .pane_open(app.split_view_open)
+                        .on_open(move |open, _, cx| {
+                            v_open.update(cx, |a, cx| {
+                                a.split_view_open = open;
+                                cx.notify();
+                            });
+                        })
                         .display_mode(app.split_view_mode)
                         .placement(app.split_view_placement)
-                        .height(180.0)
+                        .open_pane_length(app.split_view_open_len)
+                        .compact_pane_length(app.split_view_compact_len)
                         .pane(pane)
                         .content(content),
-                ),
+                )
+                .child(options),
             None,
         ))
         .into_any_element()
 }
 
 pub fn render_pager(app: &GalleryApp, _w: &mut Window, cx: &mut Context<GalleryApp>) -> AnyElement {
-    let v1 = cx.entity().clone();
-    let v2 = cx.entity().clone();
-    let mode_idx = match app.pager_mode {
-        PagerDisplayMode::Auto | PagerDisplayMode::ButtonPanel => 0,
-        PagerDisplayMode::ComboBox => 1,
-        PagerDisplayMode::NumberBox => 2,
-    };
+    let v_panel = cx.entity().clone();
+    let v_number = cx.entity().clone();
+    let v_combo = cx.entity().clone();
 
     div()
         .w_full()
@@ -455,40 +557,52 @@ pub fn render_pager(app: &GalleryApp, _w: &mut Window, cx: &mut Context<GalleryA
         .gap(px(20.0))
         .child(page_header(
             "PagerControl",
-            "Pagination bar with first/previous/next/last navigation and display modes.",
+            "A numeric/arrow pager (distinct from the dot PipsPager): First/Previous/Next/Last buttons around a number panel with ellipses, a NumberBox, or a ComboBox.",
         ))
-        .child(example_section(
-            "Interactive 12-page PagerControl.",
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(12.0))
+        .child(example_plain(
+            "Number panel (32 pages) with First/Last buttons.",
+            card()
+                .w_full()
+                .gap(12.0)
+                .items_start()
                 .child(
-                    radio_buttons("pg-mode", ["ButtonPanel", "ComboBox", "NumberBox"])
-                        .horizontal(true)
-                        .selected(mode_idx)
-                        .on_select(move |i, _, cx| {
-                            v2.update(cx, |a, cx| {
-                                a.pager_mode = match i {
-                                    1 => PagerDisplayMode::ComboBox,
-                                    2 => PagerDisplayMode::NumberBox,
-                                    _ => PagerDisplayMode::ButtonPanel,
-                                };
-                                cx.notify();
-                            });
-                        }),
-                )
-                .child(
-                    pager_control("pg-main", 12, app.pager_page)
-                        .display_mode(app.pager_mode)
+                    pager_control("pg-panel", 32, app.pager_page)
+                        .display_mode(PagerDisplayMode::ButtonPanel)
+                        .first_button_visibility(PagerButtonVisibility::Visible)
+                        .last_button_visibility(PagerButtonVisibility::Visible)
                         .on_select(move |p, _, cx| {
-                            v1.update(cx, |a, cx| {
+                            v_panel.update(cx, |a, cx| {
                                 a.pager_page = p;
                                 cx.notify();
                             });
                         }),
-                ),
-            Some(format!("Page {} of 12", app.pager_page + 1)),
+                )
+                .child(fluent_text(format!("Page {} of 32", app.pager_page + 1)).size(13.0)),
+            None,
+        ))
+        .child(example_plain(
+            "NumberBox display.",
+            pager_control("pg-number", 32, app.pager_page)
+                .display_mode(PagerDisplayMode::NumberBox)
+                .on_select(move |p, _, cx| {
+                    v_number.update(cx, |a, cx| {
+                        a.pager_page = p;
+                        cx.notify();
+                    });
+                }),
+            None,
+        ))
+        .child(example_plain(
+            "ComboBox display.",
+            pager_control("pg-combo", 32, app.pager_page)
+                .display_mode(PagerDisplayMode::ComboBox)
+                .on_select(move |p, _, cx| {
+                    v_combo.update(cx, |a, cx| {
+                        a.pager_page = p;
+                        cx.notify();
+                    });
+                }),
+            None,
         ))
         .into_any_element()
 }
@@ -498,8 +612,9 @@ pub fn render_scroll_bar(
     _w: &mut Window,
     cx: &mut Context<GalleryApp>,
 ) -> AnyElement {
-    let v1 = cx.entity().clone();
-    let v2 = cx.entity().clone();
+    let v_vert = cx.entity().clone();
+    let v_horiz = cx.entity().clone();
+
     div()
         .w_full()
         .flex()
@@ -507,83 +622,52 @@ pub fn render_scroll_bar(
         .gap(px(20.0))
         .child(page_header(
             "ScrollBar",
-            "Fluent Design horizontal and vertical scrollbar indicators.",
+            "A ScrollBar reports where the user asked to scroll to; it moves nothing on its own. ViewportSize is in the same units as the range and decides how much of the track the thumb covers.",
         ))
         .child(example_section(
-            "Horizontal and vertical ScrollBar controls.",
-            div()
-                .flex()
-                .items_center()
-                .gap(px(28.0))
-                .child(
-                    scroll_bar("sb-h")
-                        .horizontal(true)
-                        .length(280.0)
-                        .value(app.scroll_h)
-                        .on_change(move |val, _, cx| {
-                            v1.update(cx, |a, cx| {
-                                a.scroll_h = val;
-                                cx.notify();
-                            });
-                        }),
-                )
-                .child(
-                    scroll_bar("sb-v")
-                        .horizontal(false)
-                        .length(160.0)
-                        .value(app.scroll_v)
-                        .on_change(move |val, _, cx| {
-                            v2.update(cx, |a, cx| {
-                                a.scroll_v = val;
-                                cx.notify();
-                            });
-                        }),
-                ),
-            Some(format!(
-                "H: {:.0}% | V: {:.0}%",
-                app.scroll_h * 100.0,
-                app.scroll_v * 100.0
-            )),
+            "A vertical ScrollBar over a range of 1000 with a viewport of 200.",
+            scroll_bar("sb-v")
+                .horizontal(false)
+                .length(200.0)
+                .max(1000.0)
+                .value(app.scroll_v)
+                .viewport_size(200.0)
+                .on_change(move |val, _, cx| {
+                    v_vert.update(cx, |a, cx| {
+                        a.scroll_v = val;
+                        cx.notify();
+                    });
+                }),
+            Some(format!("{:.0}", app.scroll_v)),
         ))
-        .child({
-            let colors = cx.fluent_theme().colors.clone();
-            let mut rows = div().w_full().flex().flex_col().gap(px(6.0));
-            for i in 1..=24 {
-                rows = rows.child(
-                    div()
-                        .w_full()
-                        .h(px(34.0))
-                        .px(px(12.0))
-                        .rounded(px(4.0))
-                        .bg(colors.ctrl_fill_default)
-                        .border_1()
-                        .border_color(colors.ctrl_stroke_default)
-                        .flex()
-                        .items_center()
-                        .text_size(px(13.0))
-                        .text_color(colors.text_primary)
-                        .child(format!(
-                            "Smooth ScrollViewer item #{i:02} — 160ms cubic ease-out + retargeting"
-                        )),
-                );
-            }
-            example_section(
-                "ScrollViewer with 160ms cubic ease-out wheel smoothing. The overlay bar appears slim, then opens to the standard bar on hover.",
-                div()
-                    .w(px(460.0))
-                    .rounded(px(6.0))
-                    .border_1()
-                    .border_color(colors.card_stroke_default)
-                    .bg(colors.layer_default)
-                    .overflow_hidden()
-                    .child(
-                        scroll_viewer("sb-demo-viewer")
-                            .h(220.0)
-                            .p(10.0)
-                            .child(rows),
-                    ),
-                Some("First show: slim | Hover: standard | Wheel: 160ms OutCubic | Hold: 0.6s | Fade: 0.4s".into()),
-            )
-        })
+        .child(example_section(
+            "A horizontal ScrollBar. Page steps come from LargeChange, the line buttons from SmallChange.",
+            scroll_bar("sb-h")
+                .horizontal(true)
+                .length(300.0)
+                .max(500.0)
+                .value(app.scroll_h)
+                .viewport_size(100.0)
+                .small_change(5.0)
+                .large_change(100.0)
+                .on_change(move |val, _, cx| {
+                    v_horiz.update(cx, |a, cx| {
+                        a.scroll_h = val;
+                        cx.notify();
+                    });
+                }),
+            Some(format!("{:.0}", app.scroll_h)),
+        ))
+        .child(example_section(
+            "A disabled ScrollBar.",
+            scroll_bar("sb-disabled")
+                .horizontal(false)
+                .length(200.0)
+                .max(1000.0)
+                .value(300.0)
+                .viewport_size(200.0)
+                .enabled(false),
+            None,
+        ))
         .into_any_element()
 }

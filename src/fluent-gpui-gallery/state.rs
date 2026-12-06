@@ -2,9 +2,9 @@ use std::collections::HashSet;
 
 use fluent_gpui_components::{
     CalendarDate, CheckState, ClockTime, ConnectedKind, ImageStretch, NavPaneMode,
-    NavTransitionKind, PagerDisplayMode, ProgressState, ReducedMotionOverride, SortDir,
-    SplitViewDisplayMode, SplitViewPlacement, TabItem, TextInputEvent, TextInputState,
-    ThemeTransitionKind, TreeNode, prop_mask, rgb_bytes,
+    NavTransitionKind, ProgressState, ReducedMotionOverride, SortDir, SplitViewDisplayMode,
+    SplitViewPlacement, TabItem, TextInputEvent, TextInputState, ThemeTransitionKind, TreeNode,
+    prop_mask, rgb_bytes,
 };
 use gpui::{AppContext, Context, Entity, Hsla, Subscription};
 
@@ -82,16 +82,18 @@ pub struct GalleryApp {
     pub time_picker_24: ClockTime,
     pub looping_idx: usize,
 
-    // Layout & scrolling
-    pub exp_down_open: bool,
-    pub exp_up_open: bool,
+    // Layout & scrolling (1:1 port of vendor/fluxent gallery_model.c)
+    pub exp_open: bool,
     pub split_view_open: bool,
     pub split_view_mode: SplitViewDisplayMode,
+    pub split_view_mode_open: bool,
     pub split_view_placement: SplitViewPlacement,
+    pub split_view_open_len: f32,
+    pub split_view_compact_len: f32,
+    pub split_view_nav: Option<usize>,
     pub pager_page: usize,
-    pub pager_mode: PagerDisplayMode,
-    pub scroll_h: f32,
-    pub scroll_v: f32,
+    pub scroll_h: f64,
+    pub scroll_v: f64,
 
     // Media & motion (1:1 port of vendor/oxent/oxent/examples/gallery/pages/motion.rs)
     pub image_stretch: ImageStretch,
@@ -298,15 +300,17 @@ impl GalleryApp {
             time_picker_24: ClockTime::new(9, 0),
             looping_idx: 3,
 
-            exp_down_open: true,
-            exp_up_open: false,
+            exp_open: false,
             split_view_open: true,
             split_view_mode: SplitViewDisplayMode::Inline,
+            split_view_mode_open: false,
             split_view_placement: SplitViewPlacement::Left,
+            split_view_open_len: 256.0,
+            split_view_compact_len: 48.0,
+            split_view_nav: None,
             pager_page: 0,
-            pager_mode: PagerDisplayMode::Auto,
-            scroll_h: 0.25,
-            scroll_v: 0.4,
+            scroll_h: 0.0,
+            scroll_v: 200.0,
 
             image_stretch: ImageStretch::Uniform,
             imp_mask: prop_mask::ALL,
