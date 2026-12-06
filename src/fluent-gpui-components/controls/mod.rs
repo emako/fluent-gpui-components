@@ -10,6 +10,7 @@ pub mod navigation;
 pub mod primitives;
 pub mod status;
 pub mod text_input;
+pub mod tree_view;
 pub mod windowing;
 
 pub use basic_input::*;
@@ -24,4 +25,5 @@ pub use navigation::*;
 pub use primitives::*;
 pub use status::*;
 pub use text_input::*;
+pub use tree_view::*;
 pub use windowing::*;

@@ -126,3 +126,8 @@ When updating `fluent-gpui-components` against newer commits in `vendor/fluxent`
 3. Format with the workspace rustfmt defaults (`cargo fmt --all`). Do not adopt `vendor/oxent/rustfmt.toml`.
 4. Update corresponding pages in `fluent-gpui-gallery` and run `cargo test --workspace`.
 5. Update the commit SHAs recorded in the table above.
+
+## Focus Visual Rules (Do Not Regress)
+
+- **Keyboard-only focus visual**: Never render `focus_stroke_outer` / `focus_stroke_inner` solely from `focus.is_focused(window)`. Pointer clicks call `window.focus(...)` so keyboard shortcuts work, which otherwise draws a white focus box in Dark mode after every click. Gate focus visuals on `focus.is_focused(window) && keyboard_focus`, resetting `keyboard_focus = false` on mouse down/up and setting `keyboard_focus = true` only on keyboard navigation.
+- **Outset focus rects outside `ib`**: GPUI borders stroke inward, whereas `flux_rec_focus_rect` strokes outside `ib`. A 2px outer + 1px inner border placed at `ib.x` is 3px wide and completely hides a 3px selection pill at `ib.x`. Always expand the focus overlay outward around `ib` (`ib.x - 3.0`) so it never covers selection pills.

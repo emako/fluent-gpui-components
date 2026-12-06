@@ -70,7 +70,9 @@ pub struct GalleryApp {
     pub details_order: [usize; 4],
     pub details_widths: [f32; 4],
     pub tree_nodes: Vec<TreeNode>,
-    pub tree_sel: Option<Vec<usize>>,
+    pub tree_sel: Option<usize>,
+    pub tree_invoke: Option<usize>,
+    pub tree_multi_nodes: Vec<TreeNode>,
 
     // Date & time
     pub calendar_date: CalendarDate,
@@ -190,25 +192,42 @@ impl GalleryApp {
         ];
 
         let tree_nodes = vec![
-            TreeNode::new("QuickLook v5")
+            TreeNode::new("Documents")
                 .icon("Folder")
                 .expanded(true)
                 .children(vec![
-                    TreeNode::new("src")
-                        .icon("Folder")
-                        .expanded(true)
-                        .children(vec![
-                            TreeNode::new("fluent-gpui-components").icon("Edit"),
-                            TreeNode::new("fluent-gpui-gallery").icon("SlideShow"),
-                        ]),
-                    TreeNode::new("AGENTS.md").icon("OpenFile"),
+                    TreeNode::new("Proposal.docx"),
+                    TreeNode::new("Budget.xlsx"),
                 ]),
-            TreeNode::new("Plugins")
+            TreeNode::new("Pictures")
+                .icon("Pictures")
+                .expanded(false)
+                .children(vec![
+                    TreeNode::new("Vacation"),
+                    TreeNode::new("Screenshots"),
+                ]),
+            TreeNode::new("Music").icon("MusicNote"),
+        ];
+
+        let tree_multi_nodes = vec![
+            TreeNode::new("Work Documents")
+                .icon("Folder")
+                .expanded(true)
+                .children(vec![
+                    TreeNode::new("XYZ Functional Spec").checked(true),
+                    TreeNode::new("Feature Schedule"),
+                    TreeNode::new("Overall Project Plan"),
+                ]),
+            TreeNode::new("Personal Documents")
                 .icon("Folder")
                 .expanded(false)
                 .children(vec![
-                    TreeNode::new("ImageViewer").icon("SlideShow"),
-                    TreeNode::new("MarkdownViewer").icon("Font"),
+                    TreeNode::new("Home Remodel").expanded(true).children(vec![
+                        TreeNode::new("Contractor Contact Info"),
+                        TreeNode::new("Paint Color Scheme"),
+                        TreeNode::new("Flooring Woodgrain Type"),
+                    ]),
+                    TreeNode::new("Tax Returns"),
                 ]),
         ];
 
@@ -269,7 +288,9 @@ impl GalleryApp {
             details_order: [0, 1, 2, 3],
             details_widths: [260.0, 200.0, 160.0, 120.0],
             tree_nodes,
-            tree_sel: Some(vec![0, 0]),
+            tree_sel: None,
+            tree_invoke: None,
+            tree_multi_nodes,
 
             calendar_date: CalendarDate::default(),
             date_picker_date: CalendarDate::default(),

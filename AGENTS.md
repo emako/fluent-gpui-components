@@ -98,3 +98,13 @@ After editing `.rs` files, run `cargo fmt --all` from the repository root. Do no
   2. Build: `cargo build -p fluent-gpui-gallery`
   3. When the build succeeds, start it in the background and do not wait for the GUI process to exit: `Start-Process -FilePath "target\debug\fluent-gpui-gallery.exe"`
 - If linking still fails with `Access is denied` because the binary stayed locked, stop the process again, rebuild, then launch.
+
+## Focus Visual Rules (Do Not Regress)
+
+- **Never draw focus rects on pointer/mouse click** ("white box after clicking" bug):
+  - In WinUI 3 and `vendor/fluxent` (`flux_input_setfocus(..., show_focus_rect)`), `focus_stroke_outer` is pure white (`#FFFFFF`) in Dark mode and dark ink in Light mode, and the focus visual is **keyboard-only** (`focus_visible` / `keyboard_focus`).
+  - Calling `window.focus(&focus_handle, cx)` on mouse down and then gating the focus border only on `focus.is_focused(window)` causes a white/black border to appear around clicked items.
+  - Every focusable collection/item control MUST track a separate `keyboard_focus: bool` flag (like `ListViewStore` and `TreeStore`): clear it to `false` on every mouse down/up, set it to `true` only on keyboard navigation, and render the focus visual only when `focus.is_focused(window) && keyboard_focus`.
+- **GPUI borders stroke inward — expand focus rects outward so they never cover inner chrome (like the 3px selection pill)**:
+  - In `vendor/fluxent` (`flux_rec_focus_rect`), `FLUX_FOCUS_OUTER_PAD = 2px` (`thick = 2px`) and `FLUX_FOCUS_INNER_PAD = 1px` (`thick = 1px`) stroke *outside* the item background `ib`.
+  - In GPUI, `.border_2()` + inner `.border_1()` stroke *inward* (total 3px). Placing that overlay at `ib.x` covers a `3px`-wide selection pill at `ib.x` completely. Always outset the focus overlay by `3px` outside `ib` so it sits around `ib` and never obscures the pill or content.

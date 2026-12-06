@@ -2,8 +2,8 @@ use std::sync::LazyLock;
 
 use fluent_gpui_components::{
     ActiveFluentTheme, Button, DetailsColumn, ListSelectionMode, PipsNavVisibility, SortDir,
-    TreeNode, card, details_header, flip_view, fluent_text, grid_view, list_box, list_view,
-    metrics, pips_pager, refresh_container, reorder_column_slots, tree_view,
+    TreeNode, TreeSelectionMode, card, details_header, flip_view, fluent_text, grid_view, list_box,
+    list_view, metrics, pips_pager, refresh_container, reorder_column_slots, tree_view,
 };
 use gpui::{
     AnyElement, Context, ElementId, FontWeight, InteractiveElement, IntoElement, ParentElement,
@@ -807,11 +807,17 @@ pub fn render_tree_view(
 ) -> AnyElement {
     let v_tog = cx.entity().clone();
     let v_sel = cx.entity().clone();
-    let sel_str = app
-        .tree_sel
-        .as_ref()
-        .map(|p| format!("{p:?}"))
-        .unwrap_or_else(|| "None".into());
+    let v_inv = cx.entity().clone();
+    let v_multi_tog = cx.entity().clone();
+
+    let sel = match app.tree_sel {
+        Some(i) => format!("Selected flat row: {i}"),
+        None => "Nothing selected.".to_string(),
+    };
+    let inv = match app.tree_invoke {
+        Some(i) => format!("Last invoked: {i}"),
+        None => "Click a row to invoke.".to_string(),
+    };
 
     div()
         .w_full()
@@ -820,25 +826,54 @@ pub fn render_tree_view(
         .gap(px(20.0))
         .child(page_header(
             "TreeView",
-            "Hierarchical tree control matching `oxent::TreeNode` with expand/collapse chevrons.",
+            "Hierarchical data flattened into a virtualized list. Chevron toggles expand; row selects and invokes.",
         ))
         .child(example_plain(
-            "Workspace folder tree.",
-            tree_view("tv-main", app.tree_nodes.clone())
-                .selected_path(app.tree_sel.clone())
+            "Sample folder tree.",
+            div()
+                .w_full()
+                .flex()
+                .flex_col()
+                .gap(px(12.0))
+                .child(
+                    tree_view("tv-main", app.tree_nodes.clone())
+                        .height(280.0)
+                        .selected_flat(app.tree_sel)
+                        .on_toggle(move |path, _, cx| {
+                            v_tog.update(cx, |a, cx| {
+                                TreeNode::toggle_at_path(&mut a.tree_nodes, &path);
+                                cx.notify();
+                            });
+                        })
+                        .on_select_flat(move |flat, _selected, _, cx| {
+                            v_sel.update(cx, |a, cx| {
+                                a.tree_sel = Some(flat);
+                                cx.notify();
+                            });
+                        })
+                        .on_invoke(move |flat, _, cx| {
+                            v_inv.update(cx, |a, cx| {
+                                a.tree_invoke = Some(flat);
+                                cx.notify();
+                            });
+                        }),
+                )
+                .child(fluent_text(sel).size(13.0))
+                .child(fluent_text(inv).size(13.0)),
+            None,
+        ))
+        .child(example_plain(
+            "Multiple selection with cascading tri-state checkboxes.",
+            tree_view("tv-multi", app.tree_multi_nodes.clone())
+                .height(260.0)
+                .selection_mode(TreeSelectionMode::Multiple)
                 .on_toggle(move |path, _, cx| {
-                    v_tog.update(cx, |a, cx| {
-                        TreeNode::toggle_at_path(&mut a.tree_nodes, &path);
-                        cx.notify();
-                    });
-                })
-                .on_select(move |path, _, cx| {
-                    v_sel.update(cx, |a, cx| {
-                        a.tree_sel = Some(path);
+                    v_multi_tog.update(cx, |a, cx| {
+                        TreeNode::toggle_at_path(&mut a.tree_multi_nodes, &path);
                         cx.notify();
                     });
                 }),
-            Some(format!("Selected path: {sel_str}")),
+            None,
         ))
         .into_any_element()
 }
