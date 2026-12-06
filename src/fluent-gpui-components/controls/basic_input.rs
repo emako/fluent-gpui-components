@@ -17,7 +17,7 @@ use crate::controls::primitives::{
     textbox_chrome_layer,
 };
 use crate::controls::text_input::TextInputState;
-use crate::icon::{ICON_FONT_FAMILY, font_icon, resolve_icon_glyph};
+use crate::icon::{ICON_FONT_FAMILY, font_icon, icon_optical_size, resolve_icon_glyph};
 use crate::motion::{
     ANIM_FAST_SECS, Easing, FluentAnimator, anim_key, clamp01, ease_out_quad, lerp_color, lerpf,
 };
@@ -257,7 +257,7 @@ impl RenderOnce for Button {
         }
 
         if let Some(icon) = self.icon {
-            el = el.child(font_icon(icon).size(14.0).color(fg));
+            el = el.child(font_icon(icon).size(16.0).color(fg));
         }
         if !self.label.is_empty() {
             el = el.child(self.label);
@@ -553,13 +553,13 @@ impl RenderOnce for DropDownButton {
             }
         }
         if let Some(icon) = self.icon {
-            el = el.child(font_icon(icon).size(14.0).color(fg));
+            el = el.child(font_icon(icon).size(16.0).color(fg));
         }
         el.child(self.label).child(
             div()
                 .relative()
                 .top(px(bounce_y))
-                .child(font_icon("ChevronDown").size(10.0).color(fg)),
+                .child(font_icon("ChevronDown").size(12.0).color(fg)),
         )
     }
 }
@@ -700,7 +700,7 @@ impl RenderOnce for SplitButton {
             );
         }
         if let Some(icon) = self.icon {
-            primary = primary.child(font_icon(icon).size(14.0).color(fg));
+            primary = primary.child(font_icon(icon).size(16.0).color(fg));
         }
         if !self.label.is_empty() {
             primary = primary.child(self.label);
@@ -717,7 +717,7 @@ impl RenderOnce for SplitButton {
                 div()
                     .relative()
                     .top(px(bounce_y))
-                    .child(font_icon("ChevronDown").size(10.0).color(fg)),
+                    .child(font_icon("ChevronDown").size(12.0).color(fg)),
             );
         if self.enabled {
             secondary = secondary
@@ -3166,7 +3166,7 @@ impl RenderOnce for ComboBox {
                     div()
                         .relative()
                         .top(px(bounce_y))
-                        .child(font_icon("ChevronDown").size(10.0).color(chevron_fg)),
+                        .child(font_icon("ChevronDown").size(12.0).color(chevron_fg)),
                 );
 
             if self.enabled {
@@ -3215,7 +3215,7 @@ impl RenderOnce for ComboBox {
                         .items_center()
                         .justify_center()
                         .flex_shrink_0()
-                        .child(font_icon("ChevronDown").size(10.0).color(chevron_fg)),
+                        .child(font_icon("ChevronDown").size(12.0).color(chevron_fg)),
                 );
 
             if self.enabled {
@@ -3791,8 +3791,8 @@ impl RenderOnce for RatingControl {
                         .items_center()
                         .justify_center()
                         .font_family(ICON_FONT_FAMILY)
-                        .text_size(px(star_size))
-                        .line_height(px(star_size))
+                        .text_size(px(icon_optical_size(star_size)))
+                        .line_height(px(icon_optical_size(star_size)))
                         .text_color(unselected_color)
                         .child(unset_glyph.clone()),
                 );
@@ -3808,8 +3808,8 @@ impl RenderOnce for RatingControl {
                             .items_center()
                             .justify_center()
                             .font_family(ICON_FONT_FAMILY)
-                            .text_size(px(star_size))
-                            .line_height(px(star_size))
+                            .text_size(px(icon_optical_size(star_size)))
+                            .line_height(px(icon_optical_size(star_size)))
                             .text_color(fill_color)
                             .child(set_glyph.clone()),
                     );
@@ -3831,8 +3831,8 @@ impl RenderOnce for RatingControl {
                                     .items_center()
                                     .justify_center()
                                     .font_family(ICON_FONT_FAMILY)
-                                    .text_size(px(star_size))
-                                    .line_height(px(star_size))
+                                    .text_size(px(icon_optical_size(star_size)))
+                                    .line_height(px(icon_optical_size(star_size)))
                                     .text_color(fill_color)
                                     .child(set_glyph.clone()),
                             ),

@@ -21,7 +21,7 @@ use gpui::{
 };
 
 use crate::controls::layout::{scroll_bar, scroll_event_delta};
-use crate::icon::{ICON_FONT_FAMILY, resolve_icon_glyph};
+use crate::icon::{ICON_FONT_FAMILY, icon_optical_size, resolve_icon_glyph};
 use crate::motion::{
     ANIM_FAST_SECS, ANIM_PRESS_SECS, Easing, FluentAnimator, SCROLL_EDGE_HOVER_PX, anim_key,
 };
@@ -1140,8 +1140,8 @@ fn render_list_item(
             box_el = box_el.child(
                 div()
                     .font_family(ICON_FONT_FAMILY)
-                    .text_size(px(13.0))
-                    .line_height(px(13.0))
+                    .text_size(px(icon_optical_size(12.0)))
+                    .line_height(px(icon_optical_size(12.0)))
                     .text_color(target_cb_glyph)
                     .child(resolve_icon_glyph("CheckMark")),
             );

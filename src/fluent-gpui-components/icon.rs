@@ -3013,13 +3013,31 @@ impl FontIcon {
     }
 }
 
+/// Optical scale applied when rendering `FluentSystemIcons-Regular` glyphs so
+/// their 20px-grid (2px inset, ~0.82–0.88em ink) matches the visual size of
+/// WinUI 3's full-em `Segoe Fluent Icons` (~0.95–1.00em ink) at the same logical
+/// DIP size.
+pub const ICON_OPTICAL_SCALE: f32 = 1.15;
+
+/// Converts a WinUI 3 / `fluxent` logical icon size (DIPs) to the font size
+/// needed for `FluentSystemIcons-Regular` to match `Segoe Fluent Icons` visually.
+pub fn icon_optical_size(size: f32) -> f32 {
+    size * ICON_OPTICAL_SCALE
+}
+
 impl RenderOnce for FontIcon {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = cx.fluent_theme();
-        let resolved = if self.font_family.is_none() {
+        let use_default_font = self.font_family.is_none();
+        let resolved = if use_default_font {
             resolve_icon_glyph(&self.glyph)
         } else {
             self.glyph
+        };
+        let render_size = if use_default_font {
+            icon_optical_size(self.size)
+        } else {
+            self.size
         };
         let family = self
             .font_family
@@ -3032,8 +3050,8 @@ impl RenderOnce for FontIcon {
             .justify_center()
             .flex_shrink_0()
             .font_family(family)
-            .text_size(px(self.size))
-            .line_height(px(self.size))
+            .text_size(px(render_size))
+            .line_height(px(render_size))
             .text_color(fg)
             .child(resolved)
     }

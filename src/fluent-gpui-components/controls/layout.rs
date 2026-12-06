@@ -502,7 +502,7 @@ impl RenderOnce for PagerControl {
                 .flex()
                 .items_center()
                 .justify_center()
-                .child(font_icon(glyph).size(11.0).color(if enabled {
+                .child(font_icon(glyph).size(16.0).color(if enabled {
                     text_primary
                 } else {
                     text_disabled

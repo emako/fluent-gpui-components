@@ -309,7 +309,7 @@ impl RenderOnce for InfoBar {
                 .cursor_pointer()
                 .hover(move |s| s.bg(hover_bg))
                 .active(move |s| s.bg(active_bg))
-                .child(font_icon("Close").size(12.0).color(text_primary));
+                .child(font_icon("Close").size(16.0).color(text_primary));
             if let Some(handler) = on_close {
                 close_btn = close_btn.on_click(move |_, window, cx| handler(window, cx));
             }

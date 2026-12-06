@@ -20,7 +20,7 @@ use gpui::{
 };
 
 use crate::controls::layout::{scroll_bar, scroll_event_delta};
-use crate::icon::{FLUENT_ICONS, ICON_FONT_FAMILY, resolve_icon_glyph};
+use crate::icon::{FLUENT_ICONS, ICON_FONT_FAMILY, icon_optical_size, resolve_icon_glyph};
 use crate::motion::{
     FluentAnimator, SCROLL_EDGE_HOVER_PX, anim_key, cubic_bezier, lerp_color, lerpf,
 };
@@ -883,8 +883,8 @@ fn render_tree_row(
                     .items_center()
                     .justify_center()
                     .font_family(ICON_FONT_FAMILY)
-                    .text_size(px(TREE_CHEVRON_FONT))
-                    .line_height(px(TREE_CHEVRON_FONT))
+                    .text_size(px(icon_optical_size(TREE_CHEVRON_FONT)))
+                    .line_height(px(icon_optical_size(TREE_CHEVRON_FONT)))
                     .text_color(fg)
                     .child(chev_glyph),
             );
@@ -918,8 +918,8 @@ fn render_tree_row(
                     .items_center()
                     .justify_center()
                     .font_family(ICON_FONT_FAMILY)
-                    .text_size(px(TREE_ICON_GLYPH))
-                    .line_height(px(TREE_ICON_GLYPH))
+                    .text_size(px(icon_optical_size(TREE_ICON_GLYPH)))
+                    .line_height(px(icon_optical_size(TREE_ICON_GLYPH)))
                     .text_color(fg)
                     .child(glyph),
             );

@@ -445,7 +445,7 @@ impl RenderOnce for TextBox {
         }
 
         if let Some(icon) = self.leading_icon {
-            field = field.child(font_icon(icon).size(13.0).color(text_secondary));
+            field = field.child(font_icon(icon).size(14.0).color(text_secondary));
         }
 
         field = field.child(content_el);
@@ -484,7 +484,7 @@ impl RenderOnce for TextBox {
                     .on_click(move |_, _, cx| {
                         state_for_clear.update(cx, |s, cx| s.clear(cx));
                     })
-                    .child(font_icon("Close").size(10.0).color(text_secondary)),
+                    .child(font_icon("Close").size(12.0).color(text_secondary)),
             );
         }
 
@@ -630,7 +630,7 @@ impl RenderOnce for NumberBox {
             .flex()
             .items_center()
             .justify_center()
-            .child(font_icon("ChevronDown").size(10.0).color(fg));
+            .child(font_icon("ChevronDown").size(14.0).color(fg));
 
         let mut inc_btn = div()
             .id(ElementId::Name(format!("{id_str}-inc").into()))
@@ -639,7 +639,7 @@ impl RenderOnce for NumberBox {
             .flex()
             .items_center()
             .justify_center()
-            .child(font_icon("ChevronUp").size(10.0).color(fg));
+            .child(font_icon("ChevronUp").size(14.0).color(fg));
 
         if self.enabled {
             dec_btn = dec_btn

@@ -87,7 +87,7 @@ impl RenderOnce for BreadcrumbBar {
             }
             row = row.child(item);
             if !is_last {
-                row = row.child(font_icon("ChevronRight").size(10.0).color(text_secondary));
+                row = row.child(font_icon("ChevronRight").size(12.0).color(text_secondary));
             }
         }
         row
@@ -186,7 +186,7 @@ impl RenderOnce for SelectorBar {
                 .hover(move |s| s.bg(hover_bg));
 
             if let Some(icon) = item.icon {
-                btn = btn.child(font_icon(icon).size(14.0).color(fg));
+                btn = btn.child(font_icon(icon).size(16.0).color(fg));
             }
             btn = btn.child(
                 div()
@@ -394,7 +394,7 @@ impl RenderOnce for TabView {
 
             let mut left = div().flex().items_center().gap(px(6.0)).overflow_hidden();
             if let Some(icon) = tab.icon {
-                left = left.child(font_icon(icon).size(13.0).color(text_primary));
+                left = left.child(font_icon(icon).size(16.0).color(text_primary));
             }
             left = left.child(
                 div()
@@ -423,7 +423,7 @@ impl RenderOnce for TabView {
                         .items_center()
                         .justify_center()
                         .hover(move |s| s.bg(hover_bg))
-                        .child(font_icon("ChevronLeft").size(9.0).color(text_secondary));
+                        .child(font_icon("ChevronLeft").size(8.0).color(text_secondary));
                     if let Some(cb) = mv {
                         mv_l = mv_l.on_click(move |_, w, cx| {
                             cx.stop_propagation();
@@ -442,7 +442,7 @@ impl RenderOnce for TabView {
                         .items_center()
                         .justify_center()
                         .hover(move |s| s.bg(hover_bg))
-                        .child(font_icon("ChevronRight").size(9.0).color(text_secondary));
+                        .child(font_icon("ChevronRight").size(8.0).color(text_secondary));
                     if let Some(cb) = mv {
                         mv_r = mv_r.on_click(move |_, w, cx| {
                             cx.stop_propagation();
@@ -462,7 +462,7 @@ impl RenderOnce for TabView {
                     .items_center()
                     .justify_center()
                     .hover(move |s| s.bg(hover_bg))
-                    .child(font_icon("Close").size(9.0).color(text_secondary));
+                    .child(font_icon("Close").size(12.0).color(text_secondary));
                 if let Some(cb) = on_cls {
                     close = close.on_click(move |_, w, cx| {
                         cx.stop_propagation();
@@ -731,7 +731,7 @@ impl RenderOnce for NavigationView {
                     })
                     .hover(move |s| s.bg(hover_bg));
                 if let Some(icon) = item.icon {
-                    btn = btn.child(font_icon(icon).size(14.0).color(text_primary));
+                    btn = btn.child(font_icon(icon).size(16.0).color(text_primary));
                 }
                 btn = btn.child(
                     div()
@@ -945,7 +945,7 @@ impl RenderOnce for NavigationView {
 
             let mut left = div().flex().items_center().gap(px(12.0)).overflow_hidden();
             if let Some(icon) = item.icon {
-                left = left.child(font_icon(icon).size(15.0).color(text_primary));
+                left = left.child(font_icon(icon).size(16.0).color(text_primary));
             }
             if pane_w > 90.0 {
                 left = left.child(
@@ -963,7 +963,7 @@ impl RenderOnce for NavigationView {
             if has_children && pane_w > 90.0 {
                 row = row.child(
                     font_icon(if expanded { "ChevronUp" } else { "ChevronDown" })
-                        .size(10.0)
+                        .size(12.0)
                         .color(text_secondary),
                 );
                 if let Some(cb) = cb_grp {

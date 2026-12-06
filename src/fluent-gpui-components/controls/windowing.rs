@@ -125,7 +125,7 @@ impl RenderOnce for TitleBar {
                 .cursor_pointer()
                 .hover(move |s| s.bg(hover_bg))
                 .active(move |s| s.bg(active_bg))
-                .child(font_icon("Back").size(12.0).color(text_primary));
+                .child(font_icon("Back").size(16.0).color(text_primary));
             if let Some(cb) = self.on_back {
                 back_btn = back_btn.on_click(move |_, w, cx| cb(w, cx));
             }
@@ -143,7 +143,7 @@ impl RenderOnce for TitleBar {
                 .cursor_pointer()
                 .hover(move |s| s.bg(hover_bg))
                 .active(move |s| s.bg(active_bg))
-                .child(font_icon("GlobalNavButton").size(14.0).color(text_primary));
+                .child(font_icon("GlobalNavButton").size(16.0).color(text_primary));
             if let Some(cb) = self.on_pane_toggle {
                 pane_btn = pane_btn.on_click(move |_, w, cx| cb(w, cx));
             }
@@ -218,7 +218,7 @@ impl RenderOnce for TitleBar {
                 .hover(move |s| s.bg(hover_bg))
                 .active(move |s| s.bg(active_bg))
                 .on_click(|_, window, _| window.minimize_window())
-                .child(font_icon("ChromeMinimize").size(10.0).color(text_primary));
+                .child(font_icon("ChromeMinimize").size(10.5).color(text_primary));
 
             let max_glyph = if maximized {
                 "ChromeRestore"
@@ -237,7 +237,7 @@ impl RenderOnce for TitleBar {
                 .hover(move |s| s.bg(hover_bg))
                 .active(move |s| s.bg(active_bg))
                 .on_click(|_, window, _| window.zoom_window())
-                .child(font_icon(max_glyph).size(10.0).color(text_primary));
+                .child(font_icon(max_glyph).size(10.5).color(text_primary));
 
             let close_btn = div()
                 .id(ElementId::Name(format!("{id_str}-close").into()))
@@ -250,7 +250,7 @@ impl RenderOnce for TitleBar {
                 .cursor_pointer()
                 .hover(move |s| s.bg(close_hover).text_color(close_fg))
                 .on_click(|_, window, _| window.remove_window())
-                .child(font_icon("ChromeClose").size(10.0).color(text_primary));
+                .child(font_icon("ChromeClose").size(10.5).color(text_primary));
 
             right = right.child(min_btn).child(max_btn).child(close_btn);
         }

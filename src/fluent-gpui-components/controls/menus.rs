@@ -223,7 +223,7 @@ impl RenderOnce for MenuFlyout {
                                 .flex()
                                 .items_center()
                                 .justify_center()
-                                .child(font_icon(icon).size(13.0).color(fg)),
+                                .child(font_icon(icon).size(16.0).color(fg)),
                         );
                     }
                     left = left.child(div().text_size(px(13.0)).text_color(fg).child(label));
@@ -551,7 +551,7 @@ impl RenderOnce for CommandBar {
                         .gap(px(6.0))
                         .cursor_pointer()
                         .hover(move |s| s.bg(hover_bg))
-                        .child(font_icon(icon).size(14.0).color(text_primary));
+                        .child(font_icon(icon).size(16.0).color(text_primary));
                     if self.show_labels {
                         btn = btn.child(
                             div()
@@ -586,7 +586,7 @@ impl RenderOnce for CommandBar {
                         .items_center()
                         .gap(px(6.0))
                         .cursor_pointer()
-                        .child(font_icon(icon).size(14.0).color(fg));
+                        .child(font_icon(icon).size(16.0).color(fg));
                     if !checked {
                         btn = btn.hover(move |s| s.bg(hover_bg));
                     }
@@ -612,7 +612,7 @@ impl RenderOnce for CommandBar {
                 .justify_center()
                 .cursor_pointer()
                 .hover(move |s| s.bg(hover_bg))
-                .child(font_icon("More").size(14.0).color(text_primary));
+                .child(font_icon("More").size(20.0).color(text_primary));
             if let Some(cb) = self.on_toggle_overflow {
                 more = more.on_click(move |_, w, cx| cb(w, cx));
             }
@@ -911,14 +911,14 @@ impl RenderOnce for TeachingTip {
 
         let mut close_x = div()
             .id(ElementId::Name(format!("{id_str}-x").into()))
-            .size(px(24.0))
+            .size(px(28.0))
             .rounded(px(4.0))
             .flex()
             .items_center()
             .justify_center()
             .cursor_pointer()
             .hover(move |s| s.bg(hover_bg))
-            .child(font_icon("Close").size(10.0).color(colors.text_secondary));
+            .child(font_icon("Close").size(14.0).color(colors.text_secondary));
         if let Some(cb) = on_close_x {
             close_x = close_x.on_click(move |_, w, cx| cb(w, cx));
         }

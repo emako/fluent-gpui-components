@@ -10,7 +10,10 @@ pub mod theme;
 pub mod typography;
 
 pub use controls::*;
-pub use icon::{FLUENT_ICONS, FontIcon, ICON_FONT_FAMILY, font_icon, resolve_icon_glyph};
+pub use icon::{
+    FLUENT_ICONS, FontIcon, ICON_FONT_FAMILY, ICON_OPTICAL_SCALE, font_icon, icon_optical_size,
+    resolve_icon_glyph,
+};
 pub use motion::{
     ANIM_EPS, ANIM_FAST_SECS, ANIM_NORMAL_SECS, ANIM_PRESS_SECS, ANIM_SLOW_SECS, ColorTween,
     ConnectedFlightSample, ConnectedKind, ConnectedRect, Easing, FluentAnimator, FramePose,
