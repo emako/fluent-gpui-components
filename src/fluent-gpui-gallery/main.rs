@@ -5,9 +5,9 @@ mod pages;
 mod state;
 
 use fluent_gpui_components::{
-    ActiveFluentTheme, Backdrop, Button, ButtonStyle, FluentAnimator, FluentTheme, NavItem,
-    NavKind, NavPaneMode, ThemeMode, UI_FONT_FAMILY, anim_key, auto_suggest_box, nav_transition,
-    navigation_view, scroll_viewer, title_bar,
+    ActiveFluentTheme, Backdrop, ButtonStyle, FluentAnimator, FluentTheme, NavItem, NavKind,
+    NavPaneMode, ThemeMode, UI_FONT_FAMILY, anim_key, auto_suggest_box, icon_button,
+    nav_transition, navigation_view, scroll_viewer, title_bar,
 };
 use gpui::{
     App, AppContext, Bounds, Context, ElementId, IntoElement, ParentElement, Render, Styled,
@@ -72,15 +72,17 @@ impl Render for GalleryApp {
         } else {
             ThemeMode::Dark
         };
-        let theme_toggle_btn = Button::new(
-            "tb-theme-toggle",
-            if theme.is_dark() { "Light" } else { "Dark" },
-        )
-        .style(ButtonStyle::Subtle)
-        .on_click(move |_, cx| {
-            FluentTheme::set_mode(next_mode, cx);
-            view_theme.update(cx, |_, cx| cx.notify());
-        });
+        let theme_icon = if theme.is_dark() {
+            "WeatherSunny"
+        } else {
+            "WeatherMoon"
+        };
+        let theme_toggle_btn = icon_button("tb-theme-toggle", theme_icon)
+            .style(ButtonStyle::Subtle)
+            .on_click(move |_, cx| {
+                FluentTheme::set_mode(next_mode, cx);
+                view_theme.update(cx, |_, cx| cx.notify());
+            });
 
         let tb = title_bar("gallery-titlebar", "Fluent GPUI Gallery")
             .subtitle("WinUI 3 Pure Rust")

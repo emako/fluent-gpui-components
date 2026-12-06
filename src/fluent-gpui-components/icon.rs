@@ -104,6 +104,8 @@ pub const FLUENT_ICONS: &[(&str, &str)] = &[
     ("View", "\u{E5F2}"),
     ("Volume", "\u{EB42}"),
     ("Warning", "\u{F869}"),
+    ("WeatherMoon", "\u{F87D}"),
+    ("WeatherSunny", "\u{F8A1}"),
     ("ZoomIn", "\u{F8C4}"),
     ("ZoomOut", "\u{F8C6}"),
     ("ChromeMinimize", "\u{EBD0}"),
@@ -203,6 +205,8 @@ mod tests {
     fn icon_lookup_resolves_named_and_raw_glyphs() {
         assert_eq!(resolve_icon_glyph("Home").as_ref(), "\u{F480}");
         assert_eq!(resolve_icon_glyph("Settings").as_ref(), "\u{F6A9}");
+        assert_eq!(resolve_icon_glyph("WeatherSunny").as_ref(), "\u{F8A1}");
+        assert_eq!(resolve_icon_glyph("WeatherMoon").as_ref(), "\u{F87D}");
         assert_eq!(resolve_icon_glyph("\u{E734}").as_ref(), "\u{E734}");
     }
 }
