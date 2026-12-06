@@ -3052,26 +3052,44 @@ impl FontIcon {
 /// DIP size.
 pub const ICON_OPTICAL_SCALE: f32 = 1.15;
 
+/// Optical scale for `CaretSolid*` (`ic_fluent_caret_*_20_filled`) glyphs.
+/// Their contour span is `0.524em × 0.346em` inside the 20px grid, whereas
+/// WinUI 3's `Segoe Fluent Icons` `CaretSolid*` (`U+EDD9..EDDC`) spans
+/// `1.000em × 0.750em`. Scaling by `1.90` makes `size(8.0)` render `7.96px`
+/// across, matching C `fluxent`'s `8.0px` ScrollBar / PipsPager / FlipView carets.
+const CARET_SOLID_OPTICAL_SCALE: f32 = 1.90;
+
 /// Converts a WinUI 3 / `fluxent` logical icon size (DIPs) to the font size
 /// needed for `FluentSystemIcons-Regular` to match `Segoe Fluent Icons` visually.
 pub fn icon_optical_size(size: f32) -> f32 {
     size * ICON_OPTICAL_SCALE
 }
 
+fn icon_optical_size_for(name_or_glyph: &str, size: f32) -> f32 {
+    if matches!(
+        name_or_glyph,
+        "CaretSolidUp" | "CaretSolidDown" | "CaretSolidLeft" | "CaretSolidRight"
+    ) {
+        size * CARET_SOLID_OPTICAL_SCALE
+    } else {
+        icon_optical_size(size)
+    }
+}
+
 impl RenderOnce for FontIcon {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = cx.fluent_theme();
         let use_default_font = self.font_family.is_none();
+        let render_size = if use_default_font {
+            icon_optical_size_for(&self.glyph, self.size)
+        } else {
+            self.size
+        };
         let (resolved, family) = if let Some(custom_family) = self.font_family {
             (self.glyph, custom_family)
         } else {
             let (glyph, default_family) = resolve_icon(&self.glyph);
             (glyph, SharedString::from(default_family))
-        };
-        let render_size = if use_default_font {
-            icon_optical_size(self.size)
-        } else {
-            self.size
         };
         let fg = self.color.unwrap_or(theme.colors.text_primary);
 
@@ -3132,6 +3150,17 @@ mod tests {
             resolve_icon("Star"),
             (SharedString::from("\u{F70F}"), ICON_FONT_FAMILY)
         );
+        // CaretSolid* uses 1.90x optical scale so 0.524em ink matches Segoe's 8.0px caret.
+        for name in [
+            "CaretSolidUp",
+            "CaretSolidDown",
+            "CaretSolidLeft",
+            "CaretSolidRight",
+        ] {
+            let px_size = icon_optical_size_for(name, 8.0);
+            assert!((px_size - 15.2).abs() < 0.01);
+        }
+        assert!((icon_optical_size_for("Home", 16.0) - 16.0 * ICON_OPTICAL_SCALE).abs() < 0.01);
     }
 
     #[test]
