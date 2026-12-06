@@ -8,6 +8,23 @@ use crate::theme::ActiveFluentTheme;
 /// Loaded by [`crate::init`] from `fonts/FluentSystemIcons-Regular.ttf`.
 pub const ICON_FONT_FAMILY: &str = "FluentSystemIcons-Regular";
 
+/// Family name inside the bundled Fluent System Icons Filled file.
+/// Loaded by [`crate::init`] from `fonts/FluentSystemIcons-Filled.ttf`.
+pub const ICON_FILLED_FONT_FAMILY: &str = "FluentSystemIcons-Filled";
+
+/// Solid/filled icon aliases resolved against [`ICON_FILLED_FONT_FAMILY`]
+/// (`fonts/FluentSystemIcons-Filled.ttf`, commit
+/// `a3de63245b4fa49c30e20d9838593a105affe774`).
+///
+/// Names are sorted so [`resolve_icon`] can binary-search the table.
+pub const FLUENT_FILLED_ICONS: &[(&str, &str)] = &[
+    ("CaretSolidDown", "\u{F261}"),
+    ("CaretSolidLeft", "\u{F265}"),
+    ("CaretSolidRight", "\u{F269}"),
+    ("CaretSolidUp", "\u{E2BD}"),
+    ("StarFilled", "\u{F718}"),
+];
+
 /// Every `ic_fluent_*_20_regular` glyph from Fluent System Icons Regular
 /// (`fonts/FluentSystemIcons-Regular.ttf`, commit
 /// `a3de63245b4fa49c30e20d9838593a105affe774`).
@@ -2971,6 +2988,22 @@ pub fn resolve_icon_glyph(name_or_glyph: &str) -> SharedString {
     SharedString::from(name_or_glyph.to_string())
 }
 
+/// Resolves an icon name or raw glyph to `(glyph, font_family)`, routing
+/// filled/solid aliases (`StarFilled`, `CaretSolid*`) to
+/// [`ICON_FILLED_FONT_FAMILY`] and all regular glyphs to [`ICON_FONT_FAMILY`].
+pub fn resolve_icon(name_or_glyph: &str) -> (SharedString, &'static str) {
+    if name_or_glyph.is_empty() {
+        return (SharedString::default(), ICON_FONT_FAMILY);
+    }
+    if let Ok(index) = FLUENT_FILLED_ICONS.binary_search_by_key(&name_or_glyph, |&(name, _)| name) {
+        return (
+            SharedString::from(FLUENT_FILLED_ICONS[index].1),
+            ICON_FILLED_FONT_FAMILY,
+        );
+    }
+    (resolve_icon_glyph(name_or_glyph), ICON_FONT_FAMILY)
+}
+
 /// WinUI 3 `FontIcon` element ported from `flux_font_icon_data.h` / `oxent::fonticon`.
 #[derive(IntoElement)]
 pub struct FontIcon {
@@ -3029,19 +3062,17 @@ impl RenderOnce for FontIcon {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = cx.fluent_theme();
         let use_default_font = self.font_family.is_none();
-        let resolved = if use_default_font {
-            resolve_icon_glyph(&self.glyph)
+        let (resolved, family) = if let Some(custom_family) = self.font_family {
+            (self.glyph, custom_family)
         } else {
-            self.glyph
+            let (glyph, default_family) = resolve_icon(&self.glyph);
+            (glyph, SharedString::from(default_family))
         };
         let render_size = if use_default_font {
             icon_optical_size(self.size)
         } else {
             self.size
         };
-        let family = self
-            .font_family
-            .unwrap_or_else(|| SharedString::from(ICON_FONT_FAMILY));
         let fg = self.color.unwrap_or(theme.colors.text_primary);
 
         div()
@@ -3073,6 +3104,34 @@ mod tests {
         assert_eq!(resolve_icon_glyph("WeatherSunny").as_ref(), "\u{F8A1}");
         assert_eq!(resolve_icon_glyph("WeatherMoon").as_ref(), "\u{F87D}");
         assert_eq!(resolve_icon_glyph("\u{E734}").as_ref(), "\u{E734}");
+    }
+
+    #[test]
+    fn filled_icon_aliases_resolve_to_filled_font() {
+        assert_eq!(
+            resolve_icon("StarFilled"),
+            (SharedString::from("\u{F718}"), ICON_FILLED_FONT_FAMILY)
+        );
+        assert_eq!(
+            resolve_icon("CaretSolidUp"),
+            (SharedString::from("\u{E2BD}"), ICON_FILLED_FONT_FAMILY)
+        );
+        assert_eq!(
+            resolve_icon("CaretSolidDown"),
+            (SharedString::from("\u{F261}"), ICON_FILLED_FONT_FAMILY)
+        );
+        assert_eq!(
+            resolve_icon("CaretSolidLeft"),
+            (SharedString::from("\u{F265}"), ICON_FILLED_FONT_FAMILY)
+        );
+        assert_eq!(
+            resolve_icon("CaretSolidRight"),
+            (SharedString::from("\u{F269}"), ICON_FILLED_FONT_FAMILY)
+        );
+        assert_eq!(
+            resolve_icon("Star"),
+            (SharedString::from("\u{F70F}"), ICON_FONT_FAMILY)
+        );
     }
 
     #[test]

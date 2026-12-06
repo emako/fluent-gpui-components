@@ -17,7 +17,7 @@ use crate::controls::primitives::{
     textbox_chrome_layer,
 };
 use crate::controls::text_input::TextInputState;
-use crate::icon::{ICON_FONT_FAMILY, font_icon, icon_optical_size, resolve_icon_glyph};
+use crate::icon::{font_icon, icon_optical_size, resolve_icon};
 use crate::motion::{
     ANIM_FAST_SECS, Easing, FluentAnimator, anim_key, clamp01, ease_out_quad, lerp_color, lerpf,
 };
@@ -3636,8 +3636,8 @@ impl RatingControl {
             enabled: true,
             item_spacing: 8.0,
             star_size: 16.0,
-            set_glyph: resolve_icon_glyph("StarFilled"),
-            unset_glyph: resolve_icon_glyph("Star"),
+            set_glyph: SharedString::from("StarFilled"),
+            unset_glyph: SharedString::from("Star"),
             on_change: None,
         }
     }
@@ -3761,8 +3761,8 @@ impl RenderOnce for RatingControl {
             colors.text_disabled
         };
 
-        let set_glyph = resolve_icon_glyph(&self.set_glyph);
-        let unset_glyph = resolve_icon_glyph(&self.unset_glyph);
+        let (set_glyph, set_family) = resolve_icon(&self.set_glyph);
+        let (unset_glyph, unset_family) = resolve_icon(&self.unset_glyph);
         let on_change = self.on_change;
         let focus_handle = if !read_only && enabled {
             Some(RatingPointer::focus_handle(key, cx))
@@ -3790,7 +3790,7 @@ impl RenderOnce for RatingControl {
                         .flex()
                         .items_center()
                         .justify_center()
-                        .font_family(ICON_FONT_FAMILY)
+                        .font_family(unset_family)
                         .text_size(px(icon_optical_size(star_size)))
                         .line_height(px(icon_optical_size(star_size)))
                         .text_color(unselected_color)
@@ -3807,7 +3807,7 @@ impl RenderOnce for RatingControl {
                             .flex()
                             .items_center()
                             .justify_center()
-                            .font_family(ICON_FONT_FAMILY)
+                            .font_family(set_family)
                             .text_size(px(icon_optical_size(star_size)))
                             .line_height(px(icon_optical_size(star_size)))
                             .text_color(fill_color)
@@ -3830,7 +3830,7 @@ impl RenderOnce for RatingControl {
                                     .flex()
                                     .items_center()
                                     .justify_center()
-                                    .font_family(ICON_FONT_FAMILY)
+                                    .font_family(set_family)
                                     .text_size(px(icon_optical_size(star_size)))
                                     .line_height(px(icon_optical_size(star_size)))
                                     .text_color(fill_color)

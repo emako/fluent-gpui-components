@@ -8,7 +8,7 @@ use gpui::{
 };
 
 use crate::controls::primitives::{hairline_px, inner_border_stroke_layer};
-use crate::icon::{font_icon, resolve_icon_glyph};
+use crate::icon::font_icon;
 use crate::motion::{
     Easing, FluentAnimator, SCROLL_EDGE_HOVER_PX, SCROLL_WHEEL_DURATION_SECS,
     SCROLLBAR_SMALL_CHANGE, anim_key, chevron, lerpf,
@@ -709,15 +709,9 @@ impl RenderOnce for ScrollBar {
         let horizontal = self.horizontal;
 
         let (dec_glyph, inc_glyph) = if horizontal {
-            (
-                resolve_icon_glyph("CaretSolidLeft"),
-                resolve_icon_glyph("CaretSolidRight"),
-            )
+            ("CaretSolidLeft", "CaretSolidRight")
         } else {
-            (
-                resolve_icon_glyph("CaretSolidUp"),
-                resolve_icon_glyph("CaretSolidDown"),
-            )
+            ("CaretSolidUp", "CaretSolidDown")
         };
 
         if let Some(scroll_handle) = self.scroll_handle {
