@@ -3,15 +3,14 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, App, Bounds, Corners, DispatchPhase, Edges, ElementId, FocusHandle, FontWeight,
-    Global, Hsla, InteractiveElement, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, ParentElement, PathBuilder, Pixels, RenderOnce, ScrollDelta,
-    ScrollEvent, ScrollHandle, SharedString, StatefulInteractiveElement, Styled, Window, canvas,
-    div, point, px, relative,
+    AnyElement, App, Bounds, DispatchPhase, ElementId, FocusHandle, FontWeight, Global, Hsla,
+    InteractiveElement, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, ParentElement, PathBuilder, Pixels, RenderOnce, ScrollDelta, ScrollEvent,
+    ScrollHandle, SharedString, StatefulInteractiveElement, Styled, Window, canvas, div, point, px,
+    relative,
 };
 
 use crate::controls::layout::scroll_viewer;
-use crate::controls::primitives::inner_border_surface_layer;
 use crate::icon::font_icon;
 use crate::motion::{FluentAnimator, anim_key, ease_out_cubic};
 use crate::theme::{ActiveFluentTheme, metrics, rgba_bytes};
@@ -2193,17 +2192,9 @@ impl RenderOnce for TreeView {
             .id(self.id)
             .relative()
             .w_full()
-            .p(px(6.0))
-            .rounded(px(metrics::CARD_CORNER_RADIUS))
             .flex()
             .flex_col()
-            .gap(px(2.0))
-            .child(inner_border_surface_layer(
-                colors.layer_default,
-                colors.card_stroke_default,
-                Corners::all(px(metrics::CARD_CORNER_RADIUS)),
-                Edges::all(true),
-            ));
+            .gap(px(2.0));
 
         for (idx, (path, depth, node)) in flat.into_iter().enumerate() {
             let is_sel = self.selected_path.as_ref() == Some(&path);

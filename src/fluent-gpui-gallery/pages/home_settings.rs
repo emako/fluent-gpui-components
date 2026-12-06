@@ -25,6 +25,24 @@ pub fn example_section(
     content: impl IntoElement,
     output: Option<String>,
 ) -> impl IntoElement {
+    example_frame(caption, content, output, true)
+}
+
+/// Same caption and output row as [`example_section`], without the Card surface.
+pub fn example_plain(
+    caption: &str,
+    content: impl IntoElement,
+    output: Option<String>,
+) -> impl IntoElement {
+    example_frame(caption, content, output, false)
+}
+
+fn example_frame(
+    caption: &str,
+    content: impl IntoElement,
+    output: Option<String>,
+    with_card: bool,
+) -> impl IntoElement {
     let mut inner = div()
         .w_full()
         .flex()
@@ -50,13 +68,18 @@ pub fn example_section(
         );
     }
 
-    div()
+    let mut section = div()
         .w_full()
         .flex()
         .flex_col()
         .gap(px(8.0))
-        .child(fluent_text(caption.to_string()).style(TypeStyle::BodyStrong))
-        .child(card().w_full().child(inner))
+        .child(fluent_text(caption.to_string()).style(TypeStyle::BodyStrong));
+    if with_card {
+        section = section.child(card().w_full().child(inner));
+    } else {
+        section = section.child(inner);
+    }
+    section
 }
 
 pub fn render_home(

@@ -10,7 +10,7 @@ use gpui::{
     SharedString, StatefulInteractiveElement, Styled, Window, div, px,
 };
 
-use crate::pages::home_settings::{example_section, page_header};
+use crate::pages::home_settings::{example_plain, example_section, page_header};
 use crate::state::GalleryApp;
 
 pub fn render_flipview(
@@ -501,7 +501,7 @@ pub fn render_listbox(
             "ListBox",
             "The bordered list surface with accent-filled selection.",
         ))
-        .child(example_section(
+        .child(example_plain(
             "Selection fills the row with the accent at WinUI's 0.6/0.8/0.9 opacities.",
             div()
                 .w_full()
@@ -822,7 +822,7 @@ pub fn render_tree_view(
             "TreeView",
             "Hierarchical tree control matching `oxent::TreeNode` with expand/collapse chevrons.",
         ))
-        .child(example_section(
+        .child(example_plain(
             "Workspace folder tree.",
             tree_view("tv-main", app.tree_nodes.clone())
                 .selected_path(app.tree_sel.clone())
