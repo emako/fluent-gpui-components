@@ -21,7 +21,7 @@ This refactor was built directly from the following exact upstream vendor commit
   - Exact WinUI 3 Light & Dark color token palettes (`theme.rs` ← `include/fluxent/flux_theme.h`, `src/theme/flux_theme_manager.c`).
   - Exact InfoBar severity palettes (`theme.rs` ← `src/controls/draw/flux_info_bar_record.c`).
   - Exact Fluent Design control metrics, corner radii, paddings, and dimensions (`theme.rs::metrics` ← `src/render/flux_fluent.h`).
-  - Full `Segoe Fluent Icons` lookup table (`icon.rs` ← `src/render/flux_icon.h`).
+  - Icon names (`icon.rs`): PascalCase aliases follow `src/render/flux_icon.h`. The live `FLUENT_ICONS` table is the full Regular `*_20_regular` set. Rebuild it with the workspace root `AGENTS.md`. Do not shrink it back to `flux_icon.h`.
   - Full per-frame WinUI 3 animation & motion engine (`motion.rs` + GPUI `window.request_animation_frame()`):
     - Premultiplied linear-sRGB color interpolation & 4-channel state tweens (`flux_anim.h`: `83ms`/`110ms`/`167ms`/`250ms`).
     - Implicit property transitions with mid-flight retargeting (`flux_motion_implicit.c`).
@@ -99,7 +99,7 @@ Pinned source: `https://github.com/microsoft/fluentui-system-icons` commit `a3de
 
 `details_header.rs` inlines the `ic_fluent_caret_up_20_filled` outline (U+E2BD) so the sort mark can rotate. Refresh those points in `paint_sort_caret` when the Filled caret glyph changes.
 
-When the user asks to update the fluentui-system-icons font, download **only** the Regular and Filled TTF files from the latest commit on `main`. Do not `git clone` the repository. Do not download the other files in `fonts/` (css, html, json, woff, woff2) unless codepoints must be remapped.
+When the user asks to update the fluentui-system-icons font, or says `FLUENT_ICONS` is incomplete, follow the workspace root `AGENTS.md` section **Fluent System Icons font** and its subsection **Rebuilding `FLUENT_ICONS`**. That procedure replaces the whole table with every `ic_fluent_*_20_regular` glyph from `FluentSystemIcons-Regular.json` at the pinned commit, then puts the PascalCase aliases back. Download only the Regular and Filled TTF files into `fonts/`. Download the JSON to a temp file and do not commit it. Do not `git clone` the repository, and do not download css, html, woff, or woff2.
 
 ```powershell
 $sha = (Invoke-RestMethod "https://api.github.com/repos/microsoft/fluentui-system-icons/commits/main").sha
@@ -114,8 +114,8 @@ Then:
 
 1. Confirm each download is a real TTF (a few megabytes, not an HTML error page).
 2. Pass both files to `text_system().add_fonts` in `init`. Keep the family names `FluentSystemIcons-Regular` and `FluentSystemIcons-Filled`.
-3. If codepoints moved, download only `fonts/FluentSystemIcons-Regular.json` and `fonts/FluentSystemIcons-Filled.json` from that same `$sha` and update `icon.rs`. Still do not clone the repo.
-4. Record the new commit SHA, date, and subject here and in the workspace root `AGENTS.md`.
+3. Rebuild all of `FLUENT_ICONS` from `FluentSystemIcons-Regular.json` at that same `$sha`, using **Rebuilding `FLUENT_ICONS`** in the workspace root `AGENTS.md`. Do this even when existing codepoints did not move. Download `FluentSystemIcons-Filled.json` from that `$sha` only to refresh `paint_sort_caret` when the filled caret glyph changes.
+4. Record the new commit SHA, date, and subject here and in the workspace root `AGENTS.md`, and in the `FLUENT_ICONS` doc comment.
 
 ## Guidelines for Future Syncs
 

@@ -26,9 +26,11 @@ Pinned source: `https://github.com/microsoft/fluentui-system-icons` commit `a3de
 | `fonts/FluentSystemIcons-Regular.ttf` | `FluentSystemIcons-Regular` |
 | `fonts/FluentSystemIcons-Filled.ttf` | `FluentSystemIcons-Filled` |
 
-Regular is what `icon.rs` uses today (`ic_fluent_*_20_regular`). Filled is loaded alongside it; the Details header sort mark uses the filled caret.
+Regular is what `icon.rs` uses (`ic_fluent_*_20_regular`). Filled is loaded alongside it; the Details header sort mark uses the filled caret.
 
-When the user asks to update the fluentui-system-icons font, download **only** the Regular and Filled TTF files from the latest commit on `main`. Do not `git clone` the repository, and do not download the rest of `fonts/` (css, html, json, woff, woff2).
+`FLUENT_ICONS` in `src/fluent-gpui-components/icon.rs` is the **complete** Regular 20px set, plus the PascalCase aliases (`flux_icon.h`, caption, caret, weather). Never shrink it back to the `flux_icon.h` subset.
+
+When the user asks to update the fluentui-system-icons font, download **only** the Regular and Filled TTF files from the latest commit on `main` into `fonts/`. Do not `git clone` the repository. Do not download css, html, woff, or woff2, and do not commit the JSON.
 
 ```powershell
 $sha = (Invoke-RestMethod "https://api.github.com/repos/microsoft/fluentui-system-icons/commits/main").sha
@@ -43,8 +45,28 @@ Then:
 
 1. Confirm each file is a TTF (size should be on the order of a few megabytes, not an HTML error page).
 2. Register both byte buffers in `fluent_gpui_components::init` via `text_system().add_fonts`. Family names stay `FluentSystemIcons-Regular` and `FluentSystemIcons-Filled`.
-3. If glyph codepoints moved, download only `fonts/FluentSystemIcons-Regular.json` and `fonts/FluentSystemIcons-Filled.json` from that same `$sha` and refresh `icon.rs`. Do not clone the repo for that either.
-4. Record the new commit SHA, date, and subject in this section and in `src/fluent-gpui-components/AGENTS.md`.
+3. Rebuild the whole `FLUENT_ICONS` table from that same `$sha` (steps below). A font update always rebuilds the table, including when old codepoints did not move, because new glyphs still have to be added.
+4. Refresh `paint_sort_caret` in `details_header.rs` when `ic_fluent_caret_up_20_filled` changes. Its outline is inlined there; the codepoint map for that check is `fonts/FluentSystemIcons-Filled.json` from the same `$sha`, downloaded to a temp path and not committed. See `src/fluent-gpui-components/AGENTS.md`.
+5. Record the new commit SHA, date, and subject in this section and in `src/fluent-gpui-components/AGENTS.md`. Update the commit SHA in the `FLUENT_ICONS` doc comment to the same value.
+
+### Rebuilding `FLUENT_ICONS`
+
+Follow this whenever the font SHA changes, or when the user says the icon table is incomplete. If they did not ask to move the font, keep the TTFs and download the JSON for the SHA already pinned above. Do not leave a hand-trimmed subset.
+
+1. Download only `fonts/FluentSystemIcons-Regular.json` from that SHA to a temp file. Do not put it in the repo.
+
+```powershell
+curl.exe -L --fail --retry 3 -o "$env:TEMP\fluent-regular.json" "https://github.com/microsoft/fluentui-system-icons/raw/$sha/fonts/FluentSystemIcons-Regular.json"
+```
+
+2. Before rewriting `icon.rs`, copy every current `FLUENT_ICONS` entry whose name starts with an ASCII uppercase letter (`Accept`, `ChromeClose`, `WeatherSunny`, and the rest). These are the aliases. Keep each alias name and codepoint.
+3. From the JSON, take every key matching `ic_fluent_*_20_regular`. The map key is the name with the `ic_fluent_` prefix and the `_20_regular` suffix removed (`add`, `chevron_down`). The value is that glyph's codepoint. Skip every other size (`10`, `12`, `16`, `24`, `28`, `32`, `48`) and every filled name. Filled glyphs live in the other font and must not be inserted into this table.
+4. Merge aliases back in. Stems are lowercase, so they do not collide with PascalCase aliases. If a name ever appears in both, keep the JSON codepoint and say which alias lost.
+5. If an alias codepoint is missing from the new Regular font, point that alias at the `*_20_regular` stem of the same icon when one exists (`ZoomOut` → `zoom_out`). Otherwise keep the old codepoint and report it.
+6. Sort the merged table by Rust `str` order (byte order; for these ASCII keys that is the same as Python `sorted`). `resolve_icon_glyph` binary-searches with `binary_search_by_key`. Leave that lookup in place. The names must be strictly increasing, with no duplicates.
+7. Replace the whole array in `icon.rs`. Each row is `("name", "\u{CODE}"),` with `CODE` in uppercase hex and at least four digits (`F109`, `E000`, `F0F35`). Keep the doc comment that describes the stem keys, the PascalCase aliases, and the sort. Set its commit SHA to the JSON's commit.
+8. Update `icon_table_lists_every_20_regular_glyph_in_order`: the lowercase-leading key count equals the number of `*_20_regular` entries; `FLUENT_ICONS.len()` equals that count plus the preserved alias count; the first and last names match the newly sorted table.
+9. Do not add a generator script or the JSON to the repo. Run `cargo fmt --all`, then `cargo test -p fluent-gpui-components --lib icon::`.
 
 ## Common Commands
 
