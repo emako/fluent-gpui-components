@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, Bounds, ElementId, FocusHandle, FontWeight, Global, InteractiveElement,
+    AnyElement, App, Bounds, Div, ElementId, FocusHandle, FontWeight, Global, InteractiveElement,
     IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, MouseUpEvent, ParentElement, Pixels,
     RenderOnce, SharedString, StatefulInteractiveElement, Styled, Window, WindowControlArea,
     canvas, div, px,
@@ -38,6 +38,8 @@ struct TitleBarState {
     pane_focus: FocusHandle,
     pane_was_focused: bool,
     pane_keyboard_focus: bool,
+    #[cfg(target_os = "windows")]
+    right_drag_down: bool,
     bar_width: f32,
     left_slot_w: f32,
     center_slot_w: f32,
@@ -54,12 +56,202 @@ impl TitleBarState {
             pane_focus: cx.focus_handle(),
             pane_was_focused: false,
             pane_keyboard_focus: false,
+            #[cfg(target_os = "windows")]
+            right_drag_down: false,
             bar_width: 0.0,
             left_slot_w: 0.0,
             center_slot_w: 0.0,
             right_slot_w: 0.0,
             trailing_slot_w: 0.0,
         }
+    }
+}
+
+#[cfg(target_os = "windows")]
+mod win32_system_menu {
+    use std::ffi::c_void;
+    use std::ptr;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    use gpui::{App, Pixels, Point as GpuiPoint, Window};
+
+    use crate::theme::win32_dwm::hwnd_of;
+
+    const GWL_STYLE: i32 = -16;
+    const WS_THICKFRAME: u32 = 0x0004_0000;
+    const WS_MINIMIZEBOX: u32 = 0x0002_0000;
+    const WS_MAXIMIZEBOX: u32 = 0x0001_0000;
+
+    const SC_SIZE: u32 = 0xF000;
+    const SC_MOVE: u32 = 0xF010;
+    const SC_MINIMIZE: u32 = 0xF020;
+    const SC_MAXIMIZE: u32 = 0xF030;
+    const SC_CLOSE: u32 = 0xF060;
+    const SC_RESTORE: u32 = 0xF120;
+
+    const MF_BYCOMMAND: u32 = 0x0000_0000;
+    const MF_ENABLED: u32 = 0x0000_0000;
+    const MF_GRAYED: u32 = 0x0000_0001;
+
+    const SM_MENUDROPALIGNMENT: i32 = 40;
+    const TPM_LEFTALIGN: u32 = 0x0000;
+    const TPM_RIGHTALIGN: u32 = 0x0008;
+    const TPM_RIGHTBUTTON: u32 = 0x0002;
+    const TPM_RETURNCMD: u32 = 0x0100;
+
+    const WM_NULL: u32 = 0x0000;
+    const WM_SYSCOMMAND: u32 = 0x0112;
+
+    static MENU_OPEN: AtomicBool = AtomicBool::new(false);
+
+    struct MenuOpenGuard;
+
+    impl Drop for MenuOpenGuard {
+        fn drop(&mut self) {
+            MENU_OPEN.store(false, Ordering::Release);
+        }
+    }
+
+    #[repr(C)]
+    struct WinPoint {
+        x: i32,
+        y: i32,
+    }
+
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn GetSystemMenu(hwnd: isize, b_revert: i32) -> *mut c_void;
+        fn GetWindowLongW(hwnd: isize, n_index: i32) -> i32;
+        fn IsZoomed(hwnd: isize) -> i32;
+        fn IsIconic(hwnd: isize) -> i32;
+        fn EnableMenuItem(h_menu: *mut c_void, u_id_enable_item: u32, u_enable: u32) -> i32;
+        fn SetMenuDefaultItem(h_menu: *mut c_void, u_item: u32, f_by_pos: u32) -> i32;
+        fn GetSystemMetrics(n_index: i32) -> i32;
+        fn TrackPopupMenu(
+            h_menu: *mut c_void,
+            u_flags: u32,
+            x: i32,
+            y: i32,
+            n_reserved: i32,
+            hwnd: isize,
+            prc_rect: *const c_void,
+        ) -> i32;
+        fn PostMessageW(hwnd: isize, msg: u32, wparam: usize, lparam: isize) -> i32;
+        fn GetCursorPos(lp_point: *mut WinPoint) -> i32;
+        fn ClientToScreen(hwnd: isize, lp_point: *mut WinPoint) -> i32;
+        fn SetForegroundWindow(hwnd: isize) -> i32;
+    }
+
+    fn set_menu_item_enabled(menu: *mut c_void, cmd: u32, enabled: bool) {
+        let flags = MF_BYCOMMAND | if enabled { MF_ENABLED } else { MF_GRAYED };
+        unsafe {
+            EnableMenuItem(menu, cmd, flags);
+        }
+    }
+
+    /// Mirrors `window_open_system_menu` in `vendor/fluxent/src/window/flux_window.c:850-867`.
+    fn open_system_menu_blocking(hwnd: isize, x: i32, y: i32) {
+        unsafe {
+            let menu = GetSystemMenu(hwnd, 0);
+            if menu.is_null() {
+                return;
+            }
+            let style = GetWindowLongW(hwnd, GWL_STYLE) as u32;
+            let zoomed = IsZoomed(hwnd) != 0;
+            let iconic = IsIconic(hwnd) != 0;
+            let normal = !zoomed && !iconic;
+
+            set_menu_item_enabled(menu, SC_RESTORE, !normal);
+            set_menu_item_enabled(menu, SC_MOVE, normal);
+            set_menu_item_enabled(menu, SC_SIZE, normal && (style & WS_THICKFRAME) != 0);
+            set_menu_item_enabled(menu, SC_MINIMIZE, !iconic && (style & WS_MINIMIZEBOX) != 0);
+            set_menu_item_enabled(menu, SC_MAXIMIZE, !zoomed && (style & WS_MAXIMIZEBOX) != 0);
+            set_menu_item_enabled(menu, SC_CLOSE, true);
+            SetMenuDefaultItem(menu, SC_CLOSE, 0);
+
+            let align = if GetSystemMetrics(SM_MENUDROPALIGNMENT) != 0 {
+                TPM_RIGHTALIGN
+            } else {
+                TPM_LEFTALIGN
+            };
+            SetForegroundWindow(hwnd);
+            let cmd = TrackPopupMenu(
+                menu,
+                TPM_RETURNCMD | TPM_RIGHTBUTTON | align,
+                x,
+                y,
+                0,
+                hwnd,
+                ptr::null(),
+            ) as u32;
+            if cmd != 0 {
+                PostMessageW(hwnd, WM_SYSCOMMAND, cmd as usize, 0);
+            } else {
+                PostMessageW(hwnd, WM_NULL, 0, 0);
+            }
+        }
+    }
+
+    /// Schedules opening the native Win32 system menu from a spawned main-thread task so
+    /// zero GPUI `App`/`Window` borrows are active while `TrackPopupMenu` pumps nested messages.
+    pub fn show_at_cursor(window: &mut Window, cx: &mut App, fallback_logical: GpuiPoint<Pixels>) {
+        let Some(hwnd) = hwnd_of(window) else {
+            return;
+        };
+        if MENU_OPEN.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        let guard = MenuOpenGuard;
+        let mut pt = WinPoint { x: 0, y: 0 };
+        let have_pos = unsafe { GetCursorPos(&mut pt) != 0 };
+        if !have_pos {
+            let scale = window.scale_factor();
+            pt = WinPoint {
+                x: (f32::from(fallback_logical.x) * scale).round() as i32,
+                y: (f32::from(fallback_logical.y) * scale).round() as i32,
+            };
+            unsafe {
+                ClientToScreen(hwnd, &mut pt);
+            }
+        }
+        window
+            .spawn(cx, async move |_| {
+                let _guard = guard;
+                open_system_menu_blocking(hwnd, pt.x, pt.y);
+            })
+            .detach();
+    }
+}
+
+fn apply_drag_area(el: Div, integrated: bool, key: u64) -> Div {
+    if !integrated {
+        return el;
+    }
+    let el = el.window_control_area(WindowControlArea::Drag);
+    #[cfg(target_os = "windows")]
+    {
+        el.on_mouse_down(MouseButton::Right, move |_: &MouseDownEvent, _w, cx| {
+            TitleBarStore::with_state(key, cx, |st| {
+                st.right_drag_down = true;
+            });
+            cx.stop_propagation();
+        })
+        .on_mouse_up(MouseButton::Right, move |ev: &MouseUpEvent, window, cx| {
+            let was_down = TitleBarStore::with_state(key, cx, |st| {
+                let down = st.right_drag_down;
+                st.right_drag_down = false;
+                down
+            });
+            if was_down {
+                cx.stop_propagation();
+                win32_system_menu::show_at_cursor(window, cx, ev.position);
+            }
+        })
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = key;
+        el
     }
 }
 
@@ -621,15 +813,16 @@ impl RenderOnce for TitleBar {
 
         // Exact WinUI 3 / fluxent gap (`14px` if back == toggle, `2px` otherwise) + icon + title
         let leading_gap = titlebar_leading_content_gap(self.show_back, self.show_pane_toggle);
-        let mut brand = div()
-            .h_full()
-            .flex()
-            .items_center()
-            .pl(px(leading_gap))
-            .overflow_hidden();
-        if integrated {
-            brand = brand.window_control_area(WindowControlArea::Drag);
-        }
+        let mut brand = apply_drag_area(
+            div()
+                .h_full()
+                .flex()
+                .items_center()
+                .pl(px(leading_gap))
+                .overflow_hidden(),
+            integrated,
+            key,
+        );
 
         if let Some(icon) = self.icon.filter(|i| !i.is_empty()) {
             brand = brand.child(
@@ -685,13 +878,8 @@ impl RenderOnce for TitleBar {
         left = left.child(brand);
 
         // Center content slot & drag spacers (leave the slot itself clickable, drag empty space)
-        let make_drag_spacer = |integrated: bool| {
-            let mut s = div().flex_1().h_full();
-            if integrated {
-                s = s.window_control_area(WindowControlArea::Drag);
-            }
-            s
-        };
+        let make_drag_spacer =
+            |integrated: bool| apply_drag_area(div().flex_1().h_full(), integrated, key);
         let mut center = div()
             .flex_1()
             .min_w(px(0.0))
@@ -735,10 +923,11 @@ impl RenderOnce for TitleBar {
                     .child(width_observer(key, 3))
                     .child(right_hdr),
             );
-            let mut reserve = div().w(px(TB_RIGHT_DRAG_RESERVE)).h_full().flex_shrink_0();
-            if integrated {
-                reserve = reserve.window_control_area(WindowControlArea::Drag);
-            }
+            let reserve = apply_drag_area(
+                div().w(px(TB_RIGHT_DRAG_RESERVE)).h_full().flex_shrink_0(),
+                integrated,
+                key,
+            );
             right = right.child(reserve);
         }
         if let Some(trailing) = self.trailing_slot {
@@ -752,10 +941,11 @@ impl RenderOnce for TitleBar {
                     .child(width_observer(key, 4))
                     .child(trailing),
             );
-            let mut gap = div().w(px(TB_TRAILING_MARGIN)).h_full().flex_shrink_0();
-            if integrated {
-                gap = gap.window_control_area(WindowControlArea::Drag);
-            }
+            let gap = apply_drag_area(
+                div().w(px(TB_TRAILING_MARGIN)).h_full().flex_shrink_0(),
+                integrated,
+                key,
+            );
             right = right.child(gap);
         }
 
@@ -912,7 +1102,7 @@ impl RenderOnce for TitleBar {
                 ));
         }
 
-        div()
+        let root = div()
             .id(self.id)
             .relative()
             .w_full()
@@ -924,7 +1114,25 @@ impl RenderOnce for TitleBar {
             .child(width_observer(key, 0))
             .child(left)
             .child(center)
-            .child(right)
+            .child(right);
+
+        #[cfg(target_os = "windows")]
+        let root = if integrated {
+            root.on_mouse_up(MouseButton::Right, move |_: &MouseUpEvent, _w, cx| {
+                TitleBarStore::with_state(key, cx, |st| {
+                    st.right_drag_down = false;
+                });
+            })
+            .on_mouse_up_out(MouseButton::Right, move |_: &MouseUpEvent, _w, cx| {
+                TitleBarStore::with_state(key, cx, |st| {
+                    st.right_drag_down = false;
+                });
+            })
+        } else {
+            root
+        };
+
+        root
     }
 }
 
