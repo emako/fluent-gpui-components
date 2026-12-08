@@ -1,1 +1,4 @@
 /target
+/vendor/cwinrt
+/vendor/xent-core
+/vendor/xent-kit
