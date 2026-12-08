@@ -176,14 +176,24 @@ pub fn render_category(
                 })
                 .child(
                     card()
-                        .gap(6.0)
-                        .child(font_icon("ChevronRight").size(14.0).color(accent))
-                        .child(fluent_text(name).style(TypeStyle::BodyStrong))
+                        .w_full()
+                        .flex_row()
+                        .items_center()
+                        .justify_between()
+                        .gap(12.0)
                         .child(
-                            fluent_text("Open interactive sample")
-                                .size(12.0)
-                                .secondary(),
-                        ),
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap(px(2.0))
+                                .child(fluent_text(name).style(TypeStyle::BodyStrong))
+                                .child(
+                                    fluent_text("Open interactive sample")
+                                        .size(12.0)
+                                        .secondary(),
+                                ),
+                        )
+                        .child(font_icon("ChevronRight").size(12.0).color(accent)),
                 ),
         );
     }
