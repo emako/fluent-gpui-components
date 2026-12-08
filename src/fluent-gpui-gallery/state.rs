@@ -2,9 +2,8 @@ use std::collections::HashSet;
 
 use fluent_gpui_components::{
     CalendarDate, CheckState, ClockTime, ConnectedKind, DialogResult, NavPaneMode,
-    NavTransitionKind, ProgressState, ReducedMotionOverride, SortDir, SplitViewDisplayMode,
-    SplitViewPlacement, TextInputEvent, TextInputState, ThemeTransitionKind, TreeNode, prop_mask,
-    rgb_bytes,
+    NavTransitionKind, ReducedMotionOverride, SortDir, SplitViewDisplayMode, SplitViewPlacement,
+    TextInputEvent, TextInputState, ThemeTransitionKind, TreeNode, prop_mask, rgb_bytes,
 };
 use gpui::{AppContext, Context, Entity, Hsla, Subscription};
 
@@ -136,13 +135,11 @@ pub struct GalleryApp {
     pub tab_sel: usize,
     pub next_tab_id: usize,
 
-    // Status & info
+    // Status & info (1:1 port of vendor/fluxent gallery_model.c)
     pub badge_value: i32,
     pub infobar_open: [bool; 4],
     pub progress_val: f32,
     pub progress_indet: bool,
-    pub progress_state: ProgressState,
-    pub tooltip_preview: bool,
 
     // Text
     pub suggest_input: Entity<TextInputState>,
@@ -367,10 +364,8 @@ impl GalleryApp {
 
             badge_value: 5,
             infobar_open: [true; 4],
-            progress_val: 0.65,
+            progress_val: 60.0,
             progress_indet: false,
-            progress_state: ProgressState::Normal,
-            tooltip_preview: false,
 
             suggest_input,
             suggest_picked: "Nothing selected".into(),

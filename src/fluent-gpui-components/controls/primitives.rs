@@ -237,7 +237,10 @@ pub fn compute_popup_position(
     let work_bottom = win_h - MARGIN;
 
     let raw_pos = |pl: PopupPlacement| -> (f32, f32) {
-        let anchored = aw > 0.0 && ah > 0.0;
+        // Exact port of `popup_anchor_is_control` (`flux_popup.c:319`):
+        // `anchor->w > 0.5f || anchor->h > 0.5f` so cursor-anchored tooltips (`w = 0, h = 20`)
+        // center horizontally on the cursor and sit `4px` below `anchor.y + anchor.h`.
+        let anchored = aw > 0.5 || ah > 0.5;
         let g = if anchored { GAP } else { 0.0 };
         match pl {
             PopupPlacement::Bottom => (

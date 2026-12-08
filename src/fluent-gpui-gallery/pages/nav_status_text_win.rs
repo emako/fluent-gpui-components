@@ -1,10 +1,9 @@
 use fluent_gpui_components::{
-    ActiveFluentTheme, Backdrop, BadgeMode, BadgeSeverity, FluentTheme, InfoBarSeverity,
-    NAV_SETTINGS_ID, NavItem, NavPaneMode, ProgressState, SelectorBarItem, TabItem, TypeStyle,
-    auto_suggest_box, breadcrumb_bar, button, card, checkbox, combo_box, fluent_text, font_icon,
-    icon_button, info_badge, info_bar, navigation_view, number_box, password_box, progress_bar,
-    progress_ring, radio_buttons, rgba_u32, selector_bar, slider, tab_view, text_box, title_bar,
-    tooltip,
+    ActiveFluentTheme, Backdrop, BadgeMode, FluentTheme, InfoBarSeverity, NAV_SETTINGS_ID, NavItem,
+    NavPaneMode, ProgressState, SelectorBarItem, TabItem, TypeStyle, auto_suggest_box,
+    breadcrumb_bar, button, card, checkbox, combo_box, fluent_text, font_icon, icon_button,
+    info_badge, info_bar, navigation_view, number_box, password_box, progress_bar, progress_ring,
+    radio_buttons, rgba_u32, selector_bar, slider, tab_view, text_box, title_bar, with_tooltip,
 };
 use gpui::{
     AnyElement, Context, FontWeight, InteractiveElement, IntoElement, ParentElement,
@@ -423,6 +422,7 @@ pub fn render_tabview(
         .into_any_element()
 }
 
+/// Exact 1:1 port of `vendor/fluxent/examples/gallery_decl/pages/status/badge.c`.
 pub fn render_badge(app: &GalleryApp, _w: &mut Window, cx: &mut Context<GalleryApp>) -> AnyElement {
     let v_add = cx.entity().clone();
     let v_sub = cx.entity().clone();
@@ -433,21 +433,18 @@ pub fn render_badge(app: &GalleryApp, _w: &mut Window, cx: &mut Context<GalleryA
         .gap(px(20.0))
         .child(page_header(
             "InfoBadge",
-            "Non-intrusive notification indicators in dot, numeric, and icon variants.",
+            "InfoBadges are non-intrusive notification indicators: dot, number, or icon.",
         ))
         .child(example_section(
-            "Dot, numeric, icon, and semantic InfoBadges.",
+            "Dot, numeric, and icon badges sharing one counter.",
             div()
                 .flex()
                 .flex_wrap()
                 .items_center()
-                .gap(px(18.0))
+                .gap(px(24.0))
                 .child(info_badge().mode(BadgeMode::Dot))
                 .child(info_badge().value(app.badge_value))
                 .child(info_badge().icon("Mail"))
-                .child(info_badge().severity(BadgeSeverity::Success).icon("Accept"))
-                .child(info_badge().severity(BadgeSeverity::Caution).value(3))
-                .child(info_badge().severity(BadgeSeverity::Critical).value(99))
                 .child(icon_button("bdg-add", "Add").on_click(move |_, cx| {
                     v_add.update(cx, |a, cx| {
                         a.badge_value += 1;
@@ -465,6 +462,7 @@ pub fn render_badge(app: &GalleryApp, _w: &mut Window, cx: &mut Context<GalleryA
         .into_any_element()
 }
 
+/// Exact 1:1 port of `vendor/fluxent/examples/gallery_decl/pages/status/infobar.c`.
 pub fn render_infobar(
     app: &GalleryApp,
     _w: &mut Window,
@@ -476,13 +474,13 @@ pub fn render_infobar(
         ("Warning", InfoBarSeverity::Warning),
         ("Error", InfoBarSeverity::Error),
     ];
-    let mut stack = div().w_full().flex().flex_col().gap(px(8.0));
+    let mut bars = div().w_full().flex().flex_col().gap(px(8.0));
     for (i, (title, sev)) in specs.into_iter().enumerate() {
         if app.infobar_open[i] {
             let v = cx.entity().clone();
-            stack = stack.child(
-                info_bar(format!("ib-{i}"), title)
-                    .message("Essential app status message with WinUI 3 severity palette.")
+            bars = bars.child(
+                info_bar(format!("bar-{i}"), title)
+                    .message("Essential app message; closable like the real control.")
                     .severity(sev)
                     .on_close(move |_, cx| {
                         v.update(cx, |a, cx| {
@@ -494,6 +492,19 @@ pub fn render_infobar(
         }
     }
     let v_rst = cx.entity().clone();
+    let any_open = app.infobar_open.iter().any(|&o| o);
+    let mut stack = div().w_full().flex().flex_col().gap(px(8.0));
+    if any_open {
+        stack = stack.child(bars);
+    }
+    stack = stack.child(div().flex().items_start().child(
+        button("ib-restore", "Restore all info bars").on_click(move |_, cx| {
+            v_rst.update(cx, |a, cx| {
+                a.infobar_open = [true; 4];
+                cx.notify();
+            });
+        }),
+    ));
     div()
         .w_full()
         .flex()
@@ -501,20 +512,17 @@ pub fn render_infobar(
         .gap(px(20.0))
         .child(page_header(
             "InfoBar",
-            "Status banners for Informational, Success, Warning, and Error states.",
+            "Use an InfoBar for essential status messages. Closing one just flips a model flag.",
         ))
-        .child(stack)
-        .child(div().child(
-            button("ib-restore", "Restore all info bars").on_click(move |_, cx| {
-                v_rst.update(cx, |a, cx| {
-                    a.infobar_open = [true; 4];
-                    cx.notify();
-                });
-            }),
+        .child(example_plain(
+            "One bar per severity; close them, then restore.",
+            stack,
+            None,
         ))
         .into_any_element()
 }
 
+/// Exact 1:1 port of `vendor/fluxent/examples/gallery_decl/pages/status/progress.c`.
 pub fn render_progress(
     app: &GalleryApp,
     _w: &mut Window,
@@ -522,12 +530,6 @@ pub fn render_progress(
 ) -> AnyElement {
     let v_val = cx.entity().clone();
     let v_ind = cx.entity().clone();
-    let v_st = cx.entity().clone();
-    let st_idx = match app.progress_state {
-        ProgressState::Normal => 0,
-        ProgressState::Paused => 1,
-        ProgressState::Error => 2,
-    };
 
     div()
         .w_full()
@@ -535,22 +537,35 @@ pub fn render_progress(
         .flex_col()
         .gap(px(20.0))
         .child(page_header(
-            "ProgressBar & ProgressRing",
-            "Live WinUI 3 dual-bar 2.0s indeterminate wave, 0.367s smooth determinate reposition, and 900°-cycle breathing ProgressRing.",
+            "Progress",
+            "ProgressBar and ProgressRing show determinate progress or indeterminate activity.",
         ))
-        .child(example_section(
-            "Configure value, indeterminate mode, and state (animates live at 60-120fps).",
-            div()
+        .child(example_plain(
+            "Bar and ring bound to the same slider.",
+            card()
                 .w_full()
-                .flex()
-                .flex_col()
-                .gap(px(14.0))
+                .gap(16.0)
                 .child(
                     div()
+                        .w_full()
                         .flex()
                         .flex_wrap()
                         .items_center()
+                        .justify_between()
                         .gap(px(16.0))
+                        .child(
+                            slider("pr-slider")
+                                .range(0.0, 100.0)
+                                .value(app.progress_val)
+                                .width(300.0)
+                                .on_change(move |v, _, cx| {
+                                    v_val.update(cx, |a, cx| {
+                                        a.progress_val = v;
+                                        cx.notify();
+                                    });
+                                }),
+                        )
+                        .child(fluent_text(format!("{:.0}%", app.progress_val)))
                         .child(
                             checkbox("pr-indet", "Indeterminate")
                                 .checked(app.progress_indet)
@@ -560,74 +575,73 @@ pub fn render_progress(
                                         cx.notify();
                                     });
                                 }),
-                        )
-                        .child(
-                            radio_buttons("pr-state", ["Normal", "Paused", "Error"])
-                                .horizontal(true)
-                                .selected(st_idx)
-                                .on_select(move |i, _, cx| {
-                                    v_st.update(cx, |a, cx| {
-                                        a.progress_state = match i {
-                                            1 => ProgressState::Paused,
-                                            2 => ProgressState::Error,
-                                            _ => ProgressState::Normal,
-                                        };
-                                        cx.notify();
-                                    });
-                                }),
                         ),
-                )
-                .child(
-                    slider("pr-slider")
-                        .header("Completion")
-                        .range(0.0, 100.0)
-                        .step(5.0)
-                        .value((app.progress_val * 100.0).round())
-                        .width(280.0)
-                        .on_change(move |v, _, cx| {
-                            v_val.update(cx, |a, cx| {
-                                a.progress_val = v / 100.0;
-                                cx.notify();
-                            });
-                        }),
                 )
                 .child(
                     progress_bar(app.progress_val)
-                        .id("gal-pbar")
-                        .indeterminate(app.progress_indet)
-                        .state(app.progress_state)
-                        .width(340.0),
+                        .id("pr-main-bar")
+                        .range(0.0, 100.0)
+                        .indeterminate(app.progress_indet),
                 )
                 .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(20.0))
-                        .child(
-                            progress_ring()
-                                .id("gal-pring-main")
-                                .value(app.progress_val)
-                                .indeterminate(app.progress_indet)
-                                .size(40.0),
-                        )
-                        .child(
-                            progress_ring()
-                                .id("gal-pring-spin")
-                                .indeterminate(true)
-                                .size(32.0),
-                        ),
+                    progress_ring()
+                        .id("pr-main-ring")
+                        .range(0.0, 100.0)
+                        .value(app.progress_val)
+                        .indeterminate(app.progress_indet),
                 ),
-            Some(format!("{:.0}%", app.progress_val * 100.0)),
+            None,
+        ))
+        .child(example_plain(
+            "ProgressBar can be paused or show an error, determinate or not.",
+            card()
+                .w_full()
+                .gap(16.0)
+                .child(
+                    progress_bar(app.progress_val)
+                        .id("pr-st-norm")
+                        .range(0.0, 100.0)
+                        .width(400.0),
+                )
+                .child(
+                    progress_bar(app.progress_val)
+                        .id("pr-st-paused")
+                        .range(0.0, 100.0)
+                        .state(ProgressState::Paused)
+                        .width(400.0),
+                )
+                .child(
+                    progress_bar(app.progress_val)
+                        .id("pr-st-error")
+                        .range(0.0, 100.0)
+                        .state(ProgressState::Error)
+                        .width(400.0),
+                )
+                .child(
+                    progress_bar(0.0)
+                        .id("pr-st-ind-paused")
+                        .indeterminate(true)
+                        .state(ProgressState::Paused)
+                        .width(400.0),
+                )
+                .child(
+                    progress_bar(0.0)
+                        .id("pr-st-ind-error")
+                        .indeterminate(true)
+                        .state(ProgressState::Error)
+                        .width(400.0),
+                ),
+            None,
         ))
         .into_any_element()
 }
 
+/// Exact 1:1 port of `vendor/fluxent/examples/gallery_decl/pages/status/tooltip.c`.
 pub fn render_tooltip(
-    app: &GalleryApp,
+    _app: &GalleryApp,
     _w: &mut Window,
-    cx: &mut Context<GalleryApp>,
+    _cx: &mut Context<GalleryApp>,
 ) -> AnyElement {
-    let v = cx.entity().clone();
     div()
         .w_full()
         .flex()
@@ -635,26 +649,28 @@ pub fn render_tooltip(
         .gap(px(20.0))
         .child(page_header(
             "ToolTip",
-            "Lightweight floating Fluent tooltip surface.",
+            "Attach a tooltip to any element with with_tooltip; it shows after a short hover.",
         ))
-        .child(example_section(
-            "Toggle tooltip surface preview.",
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(10.0))
-                .child(
-                    button("tt-btn", "Toggle ToolTip preview").on_click(move |_, cx| {
-                        v.update(cx, |a, cx| {
-                            a.tooltip_preview = !a.tooltip_preview;
-                            cx.notify();
-                        });
-                    }),
-                )
-                .children(
-                    app.tooltip_preview
-                        .then(|| tooltip("Opens the QuickLook file inspector (Space)")),
-                ),
+        .child(example_plain(
+            "A Button with a ToolTip.",
+            card().w_full().child(
+                div()
+                    .w_full()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(px(8.0))
+                    .child(with_tooltip(
+                        "tt-hover",
+                        button("tt-btn-hover", "Hover me"),
+                        "A simple ToolTip on a Button",
+                    ))
+                    .child(with_tooltip(
+                        "tt-save",
+                        icon_button("tt-btn-save", "Save"),
+                        "Icon-only buttons especially need one",
+                    )),
+            ),
             None,
         ))
         .into_any_element()
