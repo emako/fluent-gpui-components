@@ -296,7 +296,9 @@ pub fn render_settings(
                     .horizontal(true)
                     .selected(backdrop_idx)
                     .on_select(move |i, window, cx| {
-                        FluentTheme::set_backdrop(Backdrop::from_index(i), window, cx);
+                        let bd = Backdrop::from_index(i);
+                        FluentTheme::set_backdrop(bd, window, cx);
+                        crate::state::save_backdrop(bd);
                         view_bd.update(cx, |_, cx| cx.notify());
                     }),
                 ),

@@ -1,14 +1,12 @@
 use fluent_gpui_components::{
-    ActiveFluentTheme, Backdrop, BadgeMode, FluentTheme, InfoBarSeverity, NAV_SETTINGS_ID, NavItem,
-    NavPaneMode, ProgressState, SelectorBarItem, TabItem, TypeStyle, auto_suggest_box,
-    breadcrumb_bar, button, card, checkbox, combo_box, fluent_text, font_icon, icon_button,
-    info_badge, info_bar, navigation_view, number_box, password_box, progress_bar, progress_ring,
-    radio_buttons, rgba_u32, selector_bar, slider, tab_view, text_box, title_bar, with_tooltip,
+    ActiveFluentTheme, Backdrop, BadgeMode, ButtonStyle, DropOperation, FluentTheme,
+    InfoBarSeverity, NAV_SETTINGS_ID, NavItem, NavPaneMode, ProgressState, SelectorBarItem,
+    TabItem, TypeStyle, auto_suggest_box, breadcrumb_bar, button, card, checkbox, combo_box,
+    drag_drop, fluent_text, font_icon, icon_button, info_badge, info_bar, navigation_view,
+    number_box, password_box, progress_bar, progress_ring, rgba_u32, selector_bar, slider,
+    tab_view, text_box, title_bar, with_tooltip,
 };
-use gpui::{
-    AnyElement, Context, FontWeight, InteractiveElement, IntoElement, ParentElement,
-    StatefulInteractiveElement, Styled, Window, div, px,
-};
+use gpui::{AnyElement, Context, FontWeight, IntoElement, ParentElement, Styled, Window, div, px};
 
 use crate::pages::home_settings::{example_plain, example_section, page_header};
 use crate::state::GalleryApp;
@@ -924,23 +922,33 @@ pub fn render_textbox(
         .into_any_element()
 }
 
+/// Exact 1:1 port of `vendor/fluxent/examples/gallery_decl/pages/shell/titlebar.c`.
 pub fn render_title_bar(
     app: &GalleryApp,
     _w: &mut Window,
     cx: &mut Context<GalleryApp>,
 ) -> AnyElement {
-    let v1 = cx.entity().clone();
-    let v2 = cx.entity().clone();
-    let colors = &cx.fluent_theme().colors;
+    let v_back = cx.entity().clone();
+    let v_pane1 = cx.entity().clone();
+    let v_pane2 = cx.entity().clone();
+    let v_pane3 = cx.entity().clone();
+    let slots_visible = (app.tb_pane_clicks & 1) != 0;
 
-    let mut preview = title_bar("tb-preview", "QuickLook Preview")
-        .icon("PreviewLink")
-        .tall(app.titlebar_tall)
-        .show_back(true)
-        .show_pane_toggle(true)
-        .show_window_controls(false);
-    if app.titlebar_subtitle {
-        preview = preview.subtitle("v5.0 — Fluent GPUI");
+    let mut slots_bar = title_bar("tb-demo-slots", "FluXent Gallery")
+        .subtitle("Preview")
+        .integrate_window(false);
+    if slots_visible {
+        slots_bar = slots_bar
+            .left_header(fluent_text("Left header").size(12.0))
+            .content(
+                button("tb-remove-slots", "Remove slots").on_click(move |_, cx| {
+                    v_pane3.update(cx, |a, cx| {
+                        a.tb_pane_clicks += 1;
+                        cx.notify();
+                    });
+                }),
+            )
+            .right_header(fluent_text("Right header").size(12.0));
     }
 
     div()
@@ -950,62 +958,124 @@ pub fn render_title_bar(
         .gap(px(20.0))
         .child(page_header(
             "TitleBar",
-            "Custom Windows 11 Fluent TitleBar supporting drag regions, back/pane buttons, and caption controls.",
+            "A window title-bar band: an app icon, title and subtitle, plus optional back and pane-toggle buttons. Opt into window integration to make the band drag the window.",
         ))
-        .child(example_section(
-            "Live TitleBar chrome preview.",
+        .child(example_plain(
+            "Icon, title, subtitle, back and pane-toggle buttons.",
+            card().w_full().padding(0.0).gap(0.0).child(
+                title_bar("tb-demo-basic", "FluXent Gallery")
+                    .subtitle("Preview")
+                    .icon("Home")
+                    .show_back(true)
+                    .show_pane_toggle(true)
+                    .integrate_window(false)
+                    .on_back(move |_, cx| {
+                        v_back.update(cx, |a, cx| {
+                            a.tb_back_clicks += 1;
+                            cx.notify();
+                        });
+                    })
+                    .on_pane_toggle(move |_, cx| {
+                        v_pane1.update(cx, |a, cx| {
+                            a.tb_pane_clicks += 1;
+                            cx.notify();
+                        });
+                    }),
+            ),
+            None,
+        ))
+        .child(example_plain(
+            "Content, left header, and right header",
             div()
                 .w_full()
                 .flex()
                 .flex_col()
-                .gap(px(12.0))
-                .child(
-                    div()
-                        .flex()
-                        .gap(px(16.0))
-                        .child(
-                            checkbox("tb-tall", "Tall (48px)")
-                                .checked(app.titlebar_tall)
-                                .on_change(move |v, _, cx| {
-                                    v1.update(cx, |a, cx| {
-                                        a.titlebar_tall = v;
-                                        cx.notify();
-                                    });
-                                }),
-                        )
-                        .child(
-                            checkbox("tb-sub", "Show subtitle")
-                                .checked(app.titlebar_subtitle)
-                                .on_change(move |v, _, cx| {
-                                    v2.update(cx, |a, cx| {
-                                        a.titlebar_subtitle = v;
-                                        cx.notify();
-                                    });
-                                }),
-                        ),
-                )
-                .child(
-                    div()
-                        .w_full()
-                        .rounded(px(6.0))
-                        .bg(colors.solid_background_secondary)
-                        .border_1()
-                        .border_color(colors.card_stroke_default)
-                        .overflow_hidden()
-                        .child(preview),
-                ),
+                .gap(px(8.0))
+                .child(div().flex().items_start().child(
+                    button("tb-toggle-slots", "Toggle title bar slots").on_click(move |_, cx| {
+                        v_pane2.update(cx, |a, cx| {
+                            a.tb_pane_clicks += 1;
+                            cx.notify();
+                        });
+                    }),
+                ))
+                .child(slots_bar),
+            None,
+        ))
+        .child(example_plain(
+            "Button events.",
+            card().w_full().child(
+                fluent_text(format!(
+                    "Back clicks: {}.  Pane-toggle clicks: {}.",
+                    app.tb_back_clicks, app.tb_pane_clicks
+                ))
+                .size(13.0),
+            ),
             None,
         ))
         .into_any_element()
 }
 
+/// Exact 1:1 port of `vendor/fluxent/examples/gallery_decl/pages/shell/materials.c`.
 pub fn render_materials(
     _app: &GalleryApp,
     _w: &mut Window,
     cx: &mut Context<GalleryApp>,
 ) -> AnyElement {
     let cur = cx.fluent_theme().backdrop;
-    let v = cx.entity().clone();
+    let choices = [
+        Backdrop::None,
+        Backdrop::Mica,
+        Backdrop::MicaAlt,
+        Backdrop::Acrylic,
+    ];
+
+    let mut btn_row = div()
+        .w_full()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap(px(8.0));
+    for bd in choices {
+        let v = cx.entity().clone();
+        btn_row = btn_row.child(
+            button(format!("mat-bd-{}", bd.index()), bd.short_label())
+                .style(if cur == bd {
+                    ButtonStyle::Accent
+                } else {
+                    ButtonStyle::Default
+                })
+                .on_click(move |window, cx| {
+                    FluentTheme::set_backdrop(bd, window, cx);
+                    crate::state::save_backdrop(bd);
+                    v.update(cx, |_, cx| cx.notify());
+                }),
+        );
+    }
+
+    let bare_patch = div()
+        .flex_1()
+        .px(px(16.0))
+        .py(px(14.0))
+        .flex()
+        .flex_col()
+        .gap(px(6.0))
+        .child(
+            fluent_text("Bare page")
+                .size(14.0)
+                .weight(FontWeight::SEMIBOLD),
+        )
+        .child(fluent_text("Nothing paints here - the backdrop is the background.").size(12.0));
+
+    let card_patch = card()
+        .flex_1()
+        .padding(0.0)
+        .gap(6.0)
+        .px(px(16.0))
+        .py(px(14.0))
+        .child(fluent_text("Card").size(14.0).weight(FontWeight::SEMIBOLD))
+        .child(fluent_text("Cards paint card_bg_default, which hides the material.").size(12.0));
+
     div()
         .w_full()
         .flex()
@@ -1013,114 +1083,122 @@ pub fn render_materials(
         .gap(px(20.0))
         .child(page_header(
             "Materials",
-            "Switch the live Windows 11 window backdrop between Solid, Mica, Mica Alt, and Acrylic.",
+            "System backdrops (Mica, Mica Alt, Acrylic) applied to the real window. These are DWM materials: Fluxent asks for one, then keeps the client area transparent wherever nothing is painted.",
         ))
-        .child(example_section(
-            "Live WindowBackgroundAppearance switcher.",
-            radio_buttons(
-                "mat-radio",
-                ["None (Solid)", "Mica", "Mica Alt", "Acrylic"],
+        .child(example_plain("Backdrop", btn_row, None))
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(4.0))
+                .child(
+                    fluent_text(format!("Active: {}  ({})", cur.short_label(), cur.dwm_name()))
+                        .size(13.0)
+                        .weight(FontWeight::SEMIBOLD),
+                )
+                .child(fluent_text(cur.description()).size(12.0)),
+        )
+        .child(example_plain(
+            "See-through vs painted",
+            div()
+                .w_full()
+                .flex()
+                .items_stretch()
+                .gap(px(12.0))
+                .child(bare_patch)
+                .child(card_patch),
+            None,
+        ))
+        .child(
+            fluent_text(
+                "The backdrop belongs to the window, not to elements inside it: anything that paints an opaque background covers it. Requires Windows 11 22H2 (build 22621) or newer; below that Fluxent clamps the backdrop to None. Your choice is written to fluxent-gallery.ini under LOCALAPPDATA and restored on the next run.",
             )
-            .horizontal(true)
-            .selected(cur.index())
-            .on_select(move |i, window, cx| {
-                FluentTheme::set_backdrop(Backdrop::from_index(i), window, cx);
-                v.update(cx, |_, cx| cx.notify());
-            }),
-            Some(format!("Active material: {}", cur.label())),
-        ))
+            .size(12.0),
+        )
         .into_any_element()
 }
 
+/// Exact 1:1 port of `vendor/fluxent/examples/gallery_decl/pages/shell/dragdrop.c`
+/// and `gallery_dd_prompt` / `gallery_dd_result` / `gallery_dd_completed` in `gallery_model.c`.
 pub fn render_drag_drop(
     app: &GalleryApp,
     _w: &mut Window,
     cx: &mut Context<GalleryApp>,
 ) -> AnyElement {
-    let colors = &cx.fluent_theme().colors;
-    let hover_bg = colors.subtle_fill_secondary;
-    let accent = colors.accent_default;
-    let text_primary = colors.text_primary;
-    let sel = app.drag_selected;
-    let len = app.drag_items.len();
+    let prompt = if app.dd_hover {
+        "Release to drop."
+    } else {
+        "Drag files from Explorer or text from another app onto this card."
+    };
+    let kind_label = if app.dd_files { "Files:" } else { "Text:" };
+    let result = app.dd_drop.as_deref().unwrap_or("Nothing dropped yet.");
+    let completed = match app.dd_done {
+        Some(DropOperation::None) => "Last drag was cancelled.",
+        Some(DropOperation::Copy) => "Last drag was copied.",
+        Some(DropOperation::Move) => "Last drag was moved.",
+        Some(DropOperation::Link) => "Last drag was linked.",
+        None => "Drag a card into Explorer, another app, or the target above.",
+    };
 
-    let mut list = div().w_full().flex().flex_col().gap(px(6.0));
-    for (i, item) in app.drag_items.iter().enumerate() {
-        let is_sel = sel == Some(i);
-        let v_sel = cx.entity().clone();
-        let v_up = cx.entity().clone();
-        let v_dn = cx.entity().clone();
+    let v_hover = cx.entity().clone();
+    let v_files = cx.entity().clone();
+    let v_text = cx.entity().clone();
+    let v_done1 = cx.entity().clone();
+    let v_done2 = cx.entity().clone();
 
-        list = list.child(
-            div()
-                .id(format!("dd-row-{i}"))
+    let target = drag_drop("dd-target")
+        .w_full()
+        .drop_op(DropOperation::Copy)
+        .on_drag_hover(move |hovering, _, cx| {
+            v_hover.update(cx, |a, cx| {
+                if a.dd_hover != hovering {
+                    a.dd_hover = hovering;
+                    cx.notify();
+                }
+            });
+        })
+        .on_drop_files(move |files, _, cx| {
+            v_files.update(cx, |a, cx| {
+                a.dd_drop = Some(files);
+                a.dd_files = true;
+                cx.notify();
+            });
+        })
+        .on_drop_text(move |text, _, cx| {
+            v_text.update(cx, |a, cx| {
+                a.dd_drop = Some(text);
+                a.dd_files = false;
+                cx.notify();
+            });
+        })
+        .child(
+            card()
                 .w_full()
-                .h(px(40.0))
-                .px(px(12.0))
-                .rounded(px(6.0))
-                .bg(if is_sel {
-                    colors.layer_alt
-                } else {
-                    colors.layer_default
-                })
-                .border_1()
-                .border_color(if is_sel {
-                    accent
-                } else {
-                    colors.card_stroke_default
-                })
-                .flex()
-                .items_center()
-                .justify_between()
-                .hover(move |s| s.bg(hover_bg))
-                .on_click(move |_, _, cx| {
-                    v_sel.update(cx, |a, cx| {
-                        a.drag_selected = Some(i);
-                        cx.notify();
-                    });
-                })
-                .child(
-                    div()
-                        .text_size(px(14.0))
-                        .text_color(text_primary)
-                        .child(item.clone()),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(4.0))
-                        .child(
-                            icon_button(format!("dd-up-{i}"), "ChevronUp")
-                                .subtle()
-                                .enabled(i > 0)
-                                .on_click(move |_, cx| {
-                                    v_up.update(cx, |a, cx| {
-                                        if i > 0 && i < a.drag_items.len() {
-                                            a.drag_items.swap(i, i - 1);
-                                            a.drag_selected = Some(i - 1);
-                                            cx.notify();
-                                        }
-                                    });
-                                }),
-                        )
-                        .child(
-                            icon_button(format!("dd-dn-{i}"), "ChevronDown")
-                                .subtle()
-                                .enabled(i + 1 < len)
-                                .on_click(move |_, cx| {
-                                    v_dn.update(cx, |a, cx| {
-                                        if i + 1 < a.drag_items.len() {
-                                            a.drag_items.swap(i, i + 1);
-                                            a.drag_selected = Some(i + 1);
-                                            cx.notify();
-                                        }
-                                    });
-                                }),
-                        ),
-                ),
+                .gap(12.0)
+                .child(fluent_text(prompt).size(14.0).weight(FontWeight::SEMIBOLD))
+                .child(fluent_text(kind_label).size(12.0))
+                .child(fluent_text(result.to_string()).size(14.0)),
         );
-    }
+
+    let source_text = drag_drop("dd-src-text")
+        .drag_text("Hello from Xent")
+        .on_drag_completed(move |op, _, cx| {
+            v_done1.update(cx, |a, cx| {
+                a.dd_done = Some(op);
+                cx.notify();
+            });
+        })
+        .child(card().child(fluent_text("Drag this text").size(14.0)));
+
+    let source_file = drag_drop("dd-src-file")
+        .drag_files(app.dd_exe.clone())
+        .on_drag_completed(move |op, _, cx| {
+            v_done2.update(cx, |a, cx| {
+                a.dd_done = Some(op);
+                cx.notify();
+            });
+        })
+        .child(card().child(fluent_text("Drag this program file").size(14.0)));
 
     div()
         .w_full()
@@ -1129,11 +1207,30 @@ pub fn render_drag_drop(
         .gap(px(20.0))
         .child(page_header(
             "Drag and drop",
-            "Reorderable Fluent list items with selection feedback.",
+            "OLE drag and drop: drop targets, drag sources, and the system drag image.",
         ))
-        .child(example_section(
-            "Select or reorder items in the stack.",
-            list,
+        .child(example_plain(
+            "A drop target that copies files or text.",
+            target,
+            None,
+        ))
+        .child(example_plain(
+            "Drag sources. The file card offers this gallery's executable.",
+            div()
+                .w_full()
+                .flex()
+                .flex_col()
+                .items_start()
+                .gap(px(12.0))
+                .child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .gap(px(12.0))
+                        .child(source_text)
+                        .child(source_file),
+                )
+                .child(fluent_text(completed).size(14.0)),
             None,
         ))
         .into_any_element()

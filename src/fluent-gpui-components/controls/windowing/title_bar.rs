@@ -1,0 +1,937 @@
+use std::collections::HashMap;
+use std::rc::Rc;
+
+use gpui::{
+    AnyElement, App, Bounds, ElementId, FocusHandle, FontWeight, Global, InteractiveElement,
+    IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, MouseUpEvent, ParentElement, Pixels,
+    RenderOnce, SharedString, StatefulInteractiveElement, Styled, Window, WindowControlArea,
+    canvas, div, px,
+};
+
+use crate::controls::navigation::{control_hover_press, focus_ring_overlay, measure_text_w};
+use crate::controls::status::with_tooltip;
+use crate::icon::font_icon;
+use crate::motion::{ANIM_FAST_SECS, Easing, FluentAnimator, anim_key};
+use crate::theme::{ActiveFluentTheme, metrics, rgb_bytes, rgba_bytes};
+
+type Callback = Rc<dyn Fn(&mut Window, &mut App)>;
+
+// Exact WinUI 3 / `vendor/fluxent` TitleBar metrics
+// (`vendor/fluxent/src/controls/data/flux_title_bar_data.h:13-27`).
+pub const TB_HEIGHT: f32 = 32.0;
+pub const TB_TALL_HEIGHT: f32 = 48.0;
+pub const TB_BTN_W: f32 = 40.0;
+pub const TB_BTN_MARGIN: f32 = 2.0;
+pub const TB_ICON: f32 = 16.0;
+pub const TB_ICON_GAP: f32 = 16.0;
+pub const TB_TEXT_SIZE: f32 = 12.0;
+pub const TB_TITLE_MARGIN: f32 = 8.0;
+pub const TB_SUBTITLE_MARGIN: f32 = 16.0;
+pub const TB_CAPTION_W: f32 = 46.0;
+pub const TB_RIGHT_DRAG_RESERVE: f32 = 48.0;
+
+struct TitleBarState {
+    back_focus: FocusHandle,
+    back_was_focused: bool,
+    back_keyboard_focus: bool,
+    pane_focus: FocusHandle,
+    pane_was_focused: bool,
+    pane_keyboard_focus: bool,
+    bar_width: f32,
+    left_slot_w: f32,
+    center_slot_w: f32,
+    right_slot_w: f32,
+}
+
+impl TitleBarState {
+    fn new(cx: &mut App) -> Self {
+        Self {
+            back_focus: cx.focus_handle(),
+            back_was_focused: false,
+            back_keyboard_focus: false,
+            pane_focus: cx.focus_handle(),
+            pane_was_focused: false,
+            pane_keyboard_focus: false,
+            bar_width: 0.0,
+            left_slot_w: 0.0,
+            center_slot_w: 0.0,
+            right_slot_w: 0.0,
+        }
+    }
+}
+
+#[derive(Default)]
+struct TitleBarStore {
+    states: HashMap<u64, TitleBarState>,
+}
+
+impl Global for TitleBarStore {}
+
+impl TitleBarStore {
+    fn with_state<R>(key: u64, cx: &mut App, f: impl FnOnce(&mut TitleBarState) -> R) -> R {
+        if cx.try_global::<Self>().is_none() {
+            cx.set_global(Self::default());
+        }
+        if !cx.global::<Self>().states.contains_key(&key) {
+            let st = TitleBarState::new(cx);
+            cx.global_mut::<Self>().states.insert(key, st);
+        }
+        let st = cx.global_mut::<Self>().states.get_mut(&key).unwrap();
+        f(st)
+    }
+}
+
+/// Exact gap after `left_header` before the app icon/title matching
+/// `vendor/fluxent/src/controls/data/flux_title_bar_data.h:112`.
+#[inline]
+pub fn titlebar_leading_content_gap(show_back: bool, show_pane_toggle: bool) -> f32 {
+    if show_back == show_pane_toggle {
+        14.0
+    } else {
+        2.0
+    }
+}
+
+/// Computes whether the title/subtitle should collapse into compact mode when a center
+/// content slot is present, matching `titlebar_layout_slots` (`flux_title_bar.c:333-339`).
+#[inline]
+pub fn titlebar_should_compact_text(
+    bar_width: f32,
+    title_x: f32,
+    right_header_x: f32,
+    text_extent: f32,
+    center_width: f32,
+    has_center_slot: bool,
+) -> bool {
+    if !has_center_slot || bar_width <= 0.0 || center_width <= 0.0 {
+        return false;
+    }
+    let free_w = (right_header_x - title_x).max(0.0);
+    center_width + text_extent >= free_w
+}
+
+fn step_tb_colors(
+    bg_key: u64,
+    fg_key: u64,
+    target_bg: gpui::Hsla,
+    target_fg: gpui::Hsla,
+    window: &Window,
+    cx: &mut App,
+) -> (gpui::Hsla, gpui::Hsla) {
+    let bg = FluentAnimator::step_color(
+        bg_key,
+        target_bg,
+        ANIM_FAST_SECS,
+        Easing::OutCubic,
+        window,
+        cx,
+    );
+    let fg = FluentAnimator::step_color(
+        fg_key,
+        target_fg,
+        ANIM_FAST_SECS,
+        Easing::OutCubic,
+        window,
+        cx,
+    );
+    (bg, fg)
+}
+
+fn width_observer(key: u64, slot: u8) -> AnyElement {
+    div()
+        .absolute()
+        .inset_0()
+        .child(
+            canvas(
+                move |bounds: Bounds<Pixels>, _w, cx| {
+                    let w = f32::from(bounds.size.width);
+                    TitleBarStore::with_state(key, cx, |st| match slot {
+                        0 => st.bar_width = w,
+                        1 => st.left_slot_w = w,
+                        2 => st.center_slot_w = w,
+                        _ => st.right_slot_w = w,
+                    });
+                },
+                |_, _, _, _| {},
+            )
+            .size_full(),
+        )
+        .into_any_element()
+}
+
+/// WinUI 3 custom `TitleBar` ported 1-to-1 from `vendor/fluxent`
+/// (`flux_title_bar_data.h`, `flux_title_bar.c`, `flux_title_bar_record.c`).
+///
+/// Features:
+/// - Automatic `32px` (standard) / `48px` (tall when any header/content slot is present) height.
+/// - `40px` wide nav buttons (Back + Pane toggle) with smooth Fluent hover/press transitions,
+///   tooltips (`"Back"`, `"Toggle Navigation"`), and keyboard-only focus rings.
+/// - Three custom content slots: `left_header`, `content` (`center`), and `right_header` (`trailing`),
+///   with automatic `compact_text` collapsing when space is constrained.
+/// - Optional window integration (`integrate_window(true)`): draggable caption area
+///   (`WindowControlArea::Drag`) and `46px` Windows caption buttons (Min, Max/Restore with Snap
+///   Layouts, Close with `#C42B1C` red hover and white glyph).
+/// - Inactive window visual dimming (`text_tertiary` & `0.5` icon opacity).
+#[derive(IntoElement)]
+pub struct TitleBar {
+    id: ElementId,
+    title: SharedString,
+    subtitle: Option<SharedString>,
+    icon: Option<SharedString>,
+    tall: Option<bool>,
+    show_back: bool,
+    back_disabled: bool,
+    show_pane_toggle: bool,
+    integrate_window: bool,
+    left_header_slot: Option<AnyElement>,
+    center_slot: Option<AnyElement>,
+    right_header_slot: Option<AnyElement>,
+    on_back: Option<Callback>,
+    on_pane_toggle: Option<Callback>,
+}
+
+impl TitleBar {
+    pub fn new(id: impl Into<ElementId>, title: impl Into<SharedString>) -> Self {
+        Self {
+            id: id.into(),
+            title: title.into(),
+            subtitle: None,
+            icon: None,
+            tall: None,
+            show_back: false,
+            back_disabled: false,
+            show_pane_toggle: false,
+            integrate_window: true,
+            left_header_slot: None,
+            center_slot: None,
+            right_header_slot: None,
+            on_back: None,
+            on_pane_toggle: None,
+        }
+    }
+
+    pub fn subtitle(mut self, subtitle: impl Into<SharedString>) -> Self {
+        self.subtitle = Some(subtitle.into());
+        self
+    }
+
+    pub fn icon(mut self, icon: impl Into<SharedString>) -> Self {
+        self.icon = Some(icon.into());
+        self
+    }
+
+    /// Force tall (`48px`) or standard (`32px`) height. When omitted, matches C
+    /// `flux_titlebar_frame`: `48px` whenever any slot is present, `32px` otherwise.
+    pub fn tall(mut self, tall: bool) -> Self {
+        self.tall = Some(tall);
+        self
+    }
+
+    pub fn show_back(mut self, show: bool) -> Self {
+        self.show_back = show;
+        self
+    }
+
+    pub fn back_disabled(mut self, disabled: bool) -> Self {
+        self.back_disabled = disabled;
+        self
+    }
+
+    pub fn show_pane_toggle(mut self, show: bool) -> Self {
+        self.show_pane_toggle = show;
+        self
+    }
+
+    /// Opt into window integration (caption drag region + Windows Min/Max/Close caption buttons).
+    /// Matches `integrate_window` in `FluxTitleBarDesc`.
+    pub fn integrate_window(mut self, integrate: bool) -> Self {
+        self.integrate_window = integrate;
+        self
+    }
+
+    /// Alias for [`TitleBar::integrate_window`].
+    pub fn show_window_controls(mut self, show: bool) -> Self {
+        self.integrate_window = show;
+        self
+    }
+
+    /// Left header slot (`XTK_TITLE_BAR_SLOT_LEFT_HEADER`), placed right after Back/Pane buttons.
+    pub fn left_header(mut self, el: impl IntoElement) -> Self {
+        self.left_header_slot = Some(el.into_any_element());
+        self
+    }
+
+    /// Center content slot (`XTK_TITLE_BAR_SLOT_CONTENT`), centered in the available title-bar band.
+    pub fn content(mut self, el: impl IntoElement) -> Self {
+        self.center_slot = Some(el.into_any_element());
+        self
+    }
+
+    /// Alias for [`TitleBar::content`].
+    pub fn center(mut self, el: impl IntoElement) -> Self {
+        self.center_slot = Some(el.into_any_element());
+        self
+    }
+
+    /// Right header slot (`XTK_TITLE_BAR_SLOT_RIGHT_HEADER`), placed `48px` left of the caption buttons.
+    pub fn right_header(mut self, el: impl IntoElement) -> Self {
+        self.right_header_slot = Some(el.into_any_element());
+        self
+    }
+
+    /// Alias for [`TitleBar::right_header`].
+    pub fn trailing(mut self, el: impl IntoElement) -> Self {
+        self.right_header_slot = Some(el.into_any_element());
+        self
+    }
+
+    pub fn on_back(mut self, f: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.show_back = true;
+        self.on_back = Some(Rc::new(f));
+        self
+    }
+
+    pub fn on_pane_toggle(mut self, f: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.show_pane_toggle = true;
+        self.on_pane_toggle = Some(Rc::new(f));
+        self
+    }
+}
+
+impl RenderOnce for TitleBar {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let colors = cx.fluent_theme().colors.clone();
+        let has_left = self.left_header_slot.is_some();
+        let has_center = self.center_slot.is_some();
+        let has_right = self.right_header_slot.is_some();
+        let has_slots = has_left || has_center || has_right;
+        let is_tall = self.tall.unwrap_or(has_slots);
+        let height = if is_tall { TB_TALL_HEIGHT } else { TB_HEIGHT };
+        let btn_h = (height - 2.0 * TB_BTN_MARGIN).max(0.0);
+        let inactive = !window.is_window_active();
+        let maximized = window.is_maximized();
+        let integrated = self.integrate_window;
+
+        let id_str = self.id.to_string();
+        let key = anim_key(&self.id);
+
+        // Read focus handles, keyboard-only focus flags, and previous frame slot widths
+        let (
+            back_fh,
+            show_back_focus,
+            pane_fh,
+            show_pane_focus,
+            bar_width,
+            left_slot_w,
+            center_slot_w,
+            right_slot_w,
+        ) = TitleBarStore::with_state(key, cx, |st| {
+            let back_focused = st.back_focus.is_focused(window);
+            if back_focused && !st.back_was_focused {
+                st.back_keyboard_focus = true;
+            } else if !back_focused {
+                st.back_keyboard_focus = false;
+            }
+            st.back_was_focused = back_focused;
+
+            let pane_focused = st.pane_focus.is_focused(window);
+            if pane_focused && !st.pane_was_focused {
+                st.pane_keyboard_focus = true;
+            } else if !pane_focused {
+                st.pane_keyboard_focus = false;
+            }
+            st.pane_was_focused = pane_focused;
+
+            (
+                st.back_focus.clone(),
+                back_focused && st.back_keyboard_focus && !inactive,
+                st.pane_focus.clone(),
+                pane_focused && st.pane_keyboard_focus && !inactive,
+                st.bar_width,
+                st.left_slot_w,
+                st.center_slot_w,
+                st.right_slot_w,
+            )
+        });
+
+        // Compute `compact_text` matching `titlebar_layout_slots` (`flux_title_bar.c:325-349`)
+        let title_w = measure_text_w(window, &self.title, TB_TEXT_SIZE, FontWeight::NORMAL);
+        let subtitle_w = self
+            .subtitle
+            .as_deref()
+            .map(|s| measure_text_w(window, s, TB_TEXT_SIZE, FontWeight::NORMAL))
+            .unwrap_or(0.0);
+        let text_extent = (if title_w > 0.0 {
+            title_w + TB_TITLE_MARGIN
+        } else {
+            0.0
+        }) + (if subtitle_w > 0.0 {
+            subtitle_w + TB_SUBTITLE_MARGIN
+        } else {
+            0.0
+        });
+        let has_icon = self.icon.as_deref().is_some_and(|i| !i.is_empty());
+        let mut x = if integrated { 0.0 } else { 2.0 };
+        if self.show_back {
+            x += TB_BTN_W + 2.0 * TB_BTN_MARGIN;
+        }
+        if self.show_pane_toggle {
+            x += TB_BTN_W + 2.0 * TB_BTN_MARGIN;
+        }
+        x += if has_left { left_slot_w } else { 0.0 }
+            + titlebar_leading_content_gap(self.show_back, self.show_pane_toggle);
+        if has_icon {
+            x += TB_ICON + TB_ICON_GAP;
+        }
+        let title_x = x;
+        let caption_w = if integrated { 3.0 * TB_CAPTION_W } else { 0.0 };
+        let right_header_x = bar_width
+            - caption_w
+            - TB_RIGHT_DRAG_RESERVE
+            - if has_right { right_slot_w } else { 0.0 };
+        let compact_text = titlebar_should_compact_text(
+            bar_width,
+            title_x,
+            right_header_x,
+            text_extent,
+            center_slot_w,
+            has_center,
+        );
+
+        let transparent = rgba_bytes(0, 0, 0, 0);
+
+        // Leading cluster: `[leading_inset] [Back] [Pane] [left_header] [gap] [icon] [title+subtitle]`
+        let mut left = div()
+            .h_full()
+            .flex()
+            .items_center()
+            .flex_shrink_0()
+            .pl(px(if integrated { 0.0 } else { 2.0 }));
+
+        if self.show_back {
+            let back_id = ElementId::Name(format!("{id_str}-back").into());
+            let back_key = anim_key(&back_id);
+            let enabled = !self.back_disabled;
+            let (hovered, pressed) = if enabled {
+                control_hover_press(back_key, cx)
+            } else {
+                (false, false)
+            };
+            let target_bg = if !enabled {
+                colors.ctrl_fill_disabled
+            } else if pressed {
+                colors.subtle_fill_tertiary
+            } else if hovered {
+                colors.subtle_fill_secondary
+            } else {
+                transparent
+            };
+            let target_fg = if !enabled {
+                colors.text_disabled
+            } else if pressed {
+                colors.text_secondary
+            } else if hovered {
+                colors.text_primary
+            } else if inactive {
+                colors.text_tertiary
+            } else {
+                colors.text_primary
+            };
+            let fg_key = anim_key(&ElementId::Name(format!("{id_str}-back-fg").into()));
+            let (anim_bg, anim_fg) =
+                step_tb_colors(back_key, fg_key, target_bg, target_fg, window, cx);
+
+            let mut back_btn = div()
+                .id(back_id)
+                .relative()
+                .mx(px(TB_BTN_MARGIN))
+                .my(px(TB_BTN_MARGIN))
+                .w(px(TB_BTN_W))
+                .h(px(btn_h))
+                .rounded(px(metrics::CORNER_RADIUS))
+                .bg(anim_bg)
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(font_icon("Back").size(16.0).color(anim_fg));
+
+            if enabled {
+                let on_back_kb = self.on_back.clone();
+                back_btn = back_btn
+                    .track_focus(&back_fh)
+                    .tab_stop(true)
+                    .on_hover(move |&h, w, cx| {
+                        FluentAnimator::set_hovered(back_key, h, w, cx);
+                    })
+                    .on_mouse_down(MouseButton::Left, move |_: &MouseDownEvent, w, cx| {
+                        FluentAnimator::set_pressed(back_key, true, w, cx);
+                        TitleBarStore::with_state(key, cx, |st| {
+                            st.back_keyboard_focus = false;
+                            st.back_was_focused = true;
+                        });
+                    })
+                    .on_mouse_up(MouseButton::Left, move |_: &MouseUpEvent, w, cx| {
+                        FluentAnimator::set_pressed(back_key, false, w, cx);
+                        TitleBarStore::with_state(key, cx, |st| {
+                            st.back_keyboard_focus = false;
+                        });
+                    })
+                    .on_mouse_up_out(MouseButton::Left, move |_: &MouseUpEvent, w, cx| {
+                        FluentAnimator::set_pressed(back_key, false, w, cx);
+                    })
+                    .on_key_down(move |ev: &KeyDownEvent, w, cx| {
+                        if matches!(ev.keystroke.key.as_str(), "enter" | "space") {
+                            cx.stop_propagation();
+                            if let Some(ref cb) = on_back_kb {
+                                cb(w, cx);
+                            }
+                        }
+                    });
+                if let Some(cb) = self.on_back {
+                    back_btn = back_btn.on_click(move |_, w, cx| cb(w, cx));
+                }
+                if show_back_focus {
+                    back_btn = back_btn.child(focus_ring_overlay(
+                        metrics::CORNER_RADIUS,
+                        0.0,
+                        colors.focus_stroke_outer,
+                        colors.focus_stroke_inner,
+                    ));
+                }
+                left = left.child(with_tooltip(format!("{id_str}-back-tt"), back_btn, "Back"));
+            } else {
+                left = left.child(back_btn);
+            }
+        }
+
+        if self.show_pane_toggle {
+            let pane_id = ElementId::Name(format!("{id_str}-pane").into());
+            let pane_key = anim_key(&pane_id);
+            let (hovered, pressed) = control_hover_press(pane_key, cx);
+            let target_bg = if pressed {
+                colors.subtle_fill_tertiary
+            } else if hovered {
+                colors.subtle_fill_secondary
+            } else {
+                transparent
+            };
+            let target_fg = if pressed {
+                colors.text_secondary
+            } else if hovered {
+                colors.text_primary
+            } else if inactive {
+                colors.text_tertiary
+            } else {
+                colors.text_primary
+            };
+            let fg_key = anim_key(&ElementId::Name(format!("{id_str}-pane-fg").into()));
+            let (anim_bg, anim_fg) =
+                step_tb_colors(pane_key, fg_key, target_bg, target_fg, window, cx);
+
+            let on_pane_kb = self.on_pane_toggle.clone();
+            let mut pane_btn = div()
+                .id(pane_id)
+                .relative()
+                .mx(px(TB_BTN_MARGIN))
+                .my(px(TB_BTN_MARGIN))
+                .w(px(TB_BTN_W))
+                .h(px(btn_h))
+                .rounded(px(metrics::CORNER_RADIUS))
+                .bg(anim_bg)
+                .flex()
+                .items_center()
+                .justify_center()
+                .track_focus(&pane_fh)
+                .tab_stop(true)
+                .on_hover(move |&h, w, cx| {
+                    FluentAnimator::set_hovered(pane_key, h, w, cx);
+                })
+                .on_mouse_down(MouseButton::Left, move |_: &MouseDownEvent, w, cx| {
+                    FluentAnimator::set_pressed(pane_key, true, w, cx);
+                    TitleBarStore::with_state(key, cx, |st| {
+                        st.pane_keyboard_focus = false;
+                        st.pane_was_focused = true;
+                    });
+                })
+                .on_mouse_up(MouseButton::Left, move |_: &MouseUpEvent, w, cx| {
+                    FluentAnimator::set_pressed(pane_key, false, w, cx);
+                    TitleBarStore::with_state(key, cx, |st| {
+                        st.pane_keyboard_focus = false;
+                    });
+                })
+                .on_mouse_up_out(MouseButton::Left, move |_: &MouseUpEvent, w, cx| {
+                    FluentAnimator::set_pressed(pane_key, false, w, cx);
+                })
+                .on_key_down(move |ev: &KeyDownEvent, w, cx| {
+                    if matches!(ev.keystroke.key.as_str(), "enter" | "space") {
+                        cx.stop_propagation();
+                        if let Some(ref cb) = on_pane_kb {
+                            cb(w, cx);
+                        }
+                    }
+                })
+                .child(font_icon("GlobalNavButton").size(16.0).color(anim_fg));
+
+            if let Some(cb) = self.on_pane_toggle {
+                pane_btn = pane_btn.on_click(move |_, w, cx| cb(w, cx));
+            }
+            if show_pane_focus {
+                pane_btn = pane_btn.child(focus_ring_overlay(
+                    metrics::CORNER_RADIUS,
+                    0.0,
+                    colors.focus_stroke_outer,
+                    colors.focus_stroke_inner,
+                ));
+            }
+            left = left.child(with_tooltip(
+                format!("{id_str}-pane-tt"),
+                pane_btn,
+                "Toggle Navigation",
+            ));
+        }
+
+        if let Some(left_hdr) = self.left_header_slot {
+            left = left.child(
+                div()
+                    .relative()
+                    .h_full()
+                    .flex()
+                    .items_center()
+                    .overflow_hidden()
+                    .child(width_observer(key, 1))
+                    .child(left_hdr),
+            );
+        }
+
+        // Exact WinUI 3 / fluxent gap (`14px` if back == toggle, `2px` otherwise) + icon + title
+        let leading_gap = titlebar_leading_content_gap(self.show_back, self.show_pane_toggle);
+        let mut brand = div()
+            .h_full()
+            .flex()
+            .items_center()
+            .pl(px(leading_gap))
+            .overflow_hidden();
+        if integrated {
+            brand = brand.window_control_area(WindowControlArea::Drag);
+        }
+
+        if let Some(icon) = self.icon.filter(|i| !i.is_empty()) {
+            brand = brand.child(
+                div()
+                    .w(px(TB_ICON))
+                    .h(px(TB_ICON))
+                    .mr(px(TB_ICON_GAP))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .opacity(if inactive { 0.5 } else { 1.0 })
+                    .child(font_icon(icon).size(TB_ICON).color(colors.text_primary)),
+            );
+        }
+
+        if !compact_text {
+            let title_ink = if inactive {
+                colors.text_tertiary
+            } else {
+                colors.text_primary
+            };
+            let subtitle_ink = if inactive {
+                colors.text_tertiary
+            } else {
+                colors.text_secondary
+            };
+            let mut text_row = div().flex().items_center().overflow_hidden().child(
+                div()
+                    .text_size(px(TB_TEXT_SIZE))
+                    .font_weight(FontWeight::NORMAL)
+                    .text_color(title_ink)
+                    .whitespace_nowrap()
+                    .text_ellipsis()
+                    .child(self.title),
+            );
+            if let Some(sub) = self.subtitle.filter(|s| !s.is_empty()) {
+                text_row = text_row.child(
+                    div()
+                        .ml(px(TB_TITLE_MARGIN))
+                        .mr(px(TB_SUBTITLE_MARGIN))
+                        .text_size(px(TB_TEXT_SIZE))
+                        .font_weight(FontWeight::NORMAL)
+                        .text_color(subtitle_ink)
+                        .whitespace_nowrap()
+                        .text_ellipsis()
+                        .child(sub),
+                );
+            } else {
+                text_row = text_row.mr(px(TB_TITLE_MARGIN));
+            }
+            brand = brand.child(text_row);
+        }
+        left = left.child(brand);
+
+        // Center content slot & drag spacers (leave the slot itself clickable, drag empty space)
+        let make_drag_spacer = |integrated: bool| {
+            let mut s = div().flex_1().h_full();
+            if integrated {
+                s = s.window_control_area(WindowControlArea::Drag);
+            }
+            s
+        };
+        let mut center = div()
+            .flex_1()
+            .min_w(px(0.0))
+            .h_full()
+            .flex()
+            .items_center()
+            .overflow_hidden();
+        if let Some(slot) = self.center_slot {
+            if !compact_text {
+                center = center.child(make_drag_spacer(integrated));
+            }
+            center = center.child(
+                div()
+                    .relative()
+                    .max_w_full()
+                    .flex()
+                    .items_center()
+                    .overflow_hidden()
+                    .child(width_observer(key, 2))
+                    .child(slot),
+            );
+            let mut trailing_spacer = make_drag_spacer(integrated);
+            if compact_text {
+                trailing_spacer = trailing_spacer.min_w(px(16.0));
+            }
+            center = center.child(trailing_spacer);
+        } else {
+            center = center.child(make_drag_spacer(integrated));
+        }
+
+        // Right cluster: `[right_header] [48px drag reserve] [Min] [Max] [Close]`
+        let mut right = div().h_full().flex().items_center().flex_shrink_0();
+        if let Some(right_hdr) = self.right_header_slot {
+            right = right.child(
+                div()
+                    .relative()
+                    .h_full()
+                    .flex()
+                    .items_center()
+                    .overflow_hidden()
+                    .child(width_observer(key, 3))
+                    .child(right_hdr),
+            );
+            let mut reserve = div().w(px(TB_RIGHT_DRAG_RESERVE)).h_full().flex_shrink_0();
+            if integrated {
+                reserve = reserve.window_control_area(WindowControlArea::Drag);
+            }
+            right = right.child(reserve);
+        }
+
+        if integrated {
+            let idle_cap_fg = if inactive {
+                colors.text_tertiary
+            } else {
+                colors.text_primary
+            };
+
+            // Minimize caption button (`flux_title_bar_record.c:85-120`)
+            let min_id = ElementId::Name(format!("{id_str}-min").into());
+            let min_key = anim_key(&min_id);
+            let (min_h, min_p) = control_hover_press(min_key, cx);
+            let min_bg = if min_p {
+                colors.subtle_fill_tertiary
+            } else if min_h {
+                colors.subtle_fill_secondary
+            } else {
+                transparent
+            };
+            let min_fg = if min_h || min_p {
+                colors.text_primary
+            } else {
+                idle_cap_fg
+            };
+            let min_fg_key = anim_key(&ElementId::Name(format!("{id_str}-min-fg").into()));
+            let (min_anim_bg, min_anim_fg) =
+                step_tb_colors(min_key, min_fg_key, min_bg, min_fg, window, cx);
+            let min_btn = div()
+                .id(min_id)
+                .w(px(TB_CAPTION_W))
+                .h_full()
+                .bg(min_anim_bg)
+                .flex()
+                .items_center()
+                .justify_center()
+                .window_control_area(WindowControlArea::Min)
+                .on_hover(move |&h, w, cx| FluentAnimator::set_hovered(min_key, h, w, cx))
+                .on_mouse_down(MouseButton::Left, move |_, w, cx| {
+                    FluentAnimator::set_pressed(min_key, true, w, cx);
+                })
+                .on_mouse_up(MouseButton::Left, move |_, w, cx| {
+                    FluentAnimator::set_pressed(min_key, false, w, cx);
+                })
+                .on_mouse_up_out(MouseButton::Left, move |_, w, cx| {
+                    FluentAnimator::set_pressed(min_key, false, w, cx);
+                })
+                .on_click(|_, window, _| window.minimize_window())
+                .child(font_icon("ChromeMinimize").size(10.0).color(min_anim_fg));
+
+            // Maximize / Restore caption button — NO tooltip (`titlebar_tooltip_at` returns NULL
+            // so Windows 11 Snap Layouts flyout over `HTMAXBUTTON` is never covered).
+            let max_id = ElementId::Name(format!("{id_str}-max").into());
+            let max_key = anim_key(&max_id);
+            let (max_h, max_p) = control_hover_press(max_key, cx);
+            let max_bg = if max_p {
+                colors.subtle_fill_tertiary
+            } else if max_h {
+                colors.subtle_fill_secondary
+            } else {
+                transparent
+            };
+            let max_fg = if max_h || max_p {
+                colors.text_primary
+            } else {
+                idle_cap_fg
+            };
+            let max_fg_key = anim_key(&ElementId::Name(format!("{id_str}-max-fg").into()));
+            let (max_anim_bg, max_anim_fg) =
+                step_tb_colors(max_key, max_fg_key, max_bg, max_fg, window, cx);
+            let max_glyph = if maximized {
+                "ChromeRestore"
+            } else {
+                "ChromeMaximize"
+            };
+            let max_btn = div()
+                .id(max_id)
+                .w(px(TB_CAPTION_W))
+                .h_full()
+                .bg(max_anim_bg)
+                .flex()
+                .items_center()
+                .justify_center()
+                .window_control_area(WindowControlArea::Max)
+                .on_hover(move |&h, w, cx| FluentAnimator::set_hovered(max_key, h, w, cx))
+                .on_mouse_down(MouseButton::Left, move |_, w, cx| {
+                    FluentAnimator::set_pressed(max_key, true, w, cx);
+                })
+                .on_mouse_up(MouseButton::Left, move |_, w, cx| {
+                    FluentAnimator::set_pressed(max_key, false, w, cx);
+                })
+                .on_mouse_up_out(MouseButton::Left, move |_, w, cx| {
+                    FluentAnimator::set_pressed(max_key, false, w, cx);
+                })
+                .on_click(|_, window, _| window.zoom_window())
+                .child(font_icon(max_glyph).size(10.0).color(max_anim_fg));
+
+            // Close caption button: `#C42B1C` hover, `#C42B1CE0` pressed, pure white glyph
+            let close_id = ElementId::Name(format!("{id_str}-close").into());
+            let close_key = anim_key(&close_id);
+            let (cls_h, cls_p) = control_hover_press(close_key, cx);
+            let cls_bg = if cls_p {
+                rgba_bytes(0xc4, 0x2b, 0x1c, 0xe0)
+            } else if cls_h {
+                rgb_bytes(0xc4, 0x2b, 0x1c)
+            } else {
+                transparent
+            };
+            let cls_fg = if cls_h || cls_p {
+                rgb_bytes(255, 255, 255)
+            } else {
+                idle_cap_fg
+            };
+            let cls_fg_key = anim_key(&ElementId::Name(format!("{id_str}-close-fg").into()));
+            let (cls_anim_bg, cls_anim_fg) =
+                step_tb_colors(close_key, cls_fg_key, cls_bg, cls_fg, window, cx);
+            let close_btn = div()
+                .id(close_id)
+                .w(px(TB_CAPTION_W))
+                .h_full()
+                .bg(cls_anim_bg)
+                .flex()
+                .items_center()
+                .justify_center()
+                .window_control_area(WindowControlArea::Close)
+                .on_hover(move |&h, w, cx| FluentAnimator::set_hovered(close_key, h, w, cx))
+                .on_mouse_down(MouseButton::Left, move |_, w, cx| {
+                    FluentAnimator::set_pressed(close_key, true, w, cx);
+                })
+                .on_mouse_up(MouseButton::Left, move |_, w, cx| {
+                    FluentAnimator::set_pressed(close_key, false, w, cx);
+                })
+                .on_mouse_up_out(MouseButton::Left, move |_, w, cx| {
+                    FluentAnimator::set_pressed(close_key, false, w, cx);
+                })
+                .on_click(|_, window, _| window.remove_window())
+                .child(font_icon("ChromeClose").size(10.0).color(cls_anim_fg));
+
+            right = right
+                .child(with_tooltip(
+                    format!("{id_str}-min-tt"),
+                    min_btn,
+                    "Minimize",
+                ))
+                .child(max_btn)
+                .child(with_tooltip(
+                    format!("{id_str}-close-tt"),
+                    close_btn,
+                    "Close",
+                ));
+        }
+
+        div()
+            .id(self.id)
+            .relative()
+            .w_full()
+            .h(px(height))
+            .flex()
+            .items_center()
+            .justify_between()
+            .flex_shrink_0()
+            .child(width_observer(key, 0))
+            .child(left)
+            .child(center)
+            .child(right)
+    }
+}
+
+pub fn title_bar(id: impl Into<ElementId>, title: impl Into<SharedString>) -> TitleBar {
+    TitleBar::new(id, title)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn titlebar_metrics_match_fluxent() {
+        assert_eq!(TB_HEIGHT, 32.0);
+        assert_eq!(TB_TALL_HEIGHT, 48.0);
+        assert_eq!(TB_BTN_W, 40.0);
+        assert_eq!(TB_BTN_MARGIN, 2.0);
+        assert_eq!(TB_ICON, 16.0);
+        assert_eq!(TB_TEXT_SIZE, 12.0);
+        assert_eq!(TB_TITLE_MARGIN, 8.0);
+        assert_eq!(TB_SUBTITLE_MARGIN, 16.0);
+        assert_eq!(TB_CAPTION_W, 46.0);
+        assert_eq!(TB_RIGHT_DRAG_RESERVE, 48.0);
+    }
+
+    #[test]
+    fn leading_content_gap_matches_flux_titlebar_layout() {
+        assert_eq!(titlebar_leading_content_gap(false, false), 14.0);
+        assert_eq!(titlebar_leading_content_gap(true, true), 14.0);
+        assert_eq!(titlebar_leading_content_gap(true, false), 2.0);
+        assert_eq!(titlebar_leading_content_gap(false, true), 2.0);
+    }
+
+    #[test]
+    fn compact_text_collapses_when_center_and_title_exceed_free_width() {
+        assert!(!titlebar_should_compact_text(
+            800.0, 120.0, 650.0, 180.0, 140.0, true
+        ));
+        assert!(titlebar_should_compact_text(
+            400.0, 120.0, 320.0, 180.0, 140.0, true
+        ));
+        assert!(!titlebar_should_compact_text(
+            400.0, 120.0, 320.0, 180.0, 140.0, false
+        ));
+    }
+}

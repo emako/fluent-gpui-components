@@ -100,13 +100,18 @@ pub fn query_system_animations_enabled() -> bool {
             fn SystemParametersInfoW(
                 ui_action: u32,
                 ui_param: u32,
-                pv_param: *mut i32,
+                pv_param: *mut std::ffi::c_void,
                 f_win_ini: u32,
             ) -> i32;
         }
         let mut enabled: i32 = 1;
         unsafe {
-            let _ = SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &mut enabled, 0);
+            let _ = SystemParametersInfoW(
+                SPI_GETCLIENTAREAANIMATION,
+                0,
+                &mut enabled as *mut i32 as *mut std::ffi::c_void,
+                0,
+            );
         }
         enabled != 0
     }

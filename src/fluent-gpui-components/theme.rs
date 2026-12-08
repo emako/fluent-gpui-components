@@ -77,7 +77,7 @@ pub enum ThemeMode {
     Dark,
 }
 
-/// Window backdrop material matching `oxent::Backdrop`.
+/// Window backdrop material matching `FluxBackdropType` / `oxent::Backdrop`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Backdrop {
     None,
@@ -87,18 +87,213 @@ pub enum Backdrop {
     Acrylic,
 }
 
-impl Backdrop {
-    pub fn to_gpui(self) -> WindowBackgroundAppearance {
-        match self {
-            Backdrop::None => WindowBackgroundAppearance::Opaque,
-            Backdrop::Mica => WindowBackgroundAppearance::MicaBackdrop,
-            Backdrop::MicaAlt => WindowBackgroundAppearance::MicaAltBackdrop,
-            Backdrop::Acrylic => WindowBackgroundAppearance::Blurred,
+/// Anti-flicker two-phase delay matching `FLUX_WINDOW_BACKDROP_DELAY_MS` in `flux_window_internal.h`.
+pub const BACKDROP_SWITCH_DELAY_MS: u64 = 80;
+
+#[cfg(target_os = "windows")]
+pub(crate) mod win32_dwm {
+    use std::ffi::c_void;
+    use std::sync::OnceLock;
+
+    use gpui::Window;
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+
+    use super::Backdrop;
+
+    pub const DWMWA_USE_HOSTBACKDROPBRUSH: u32 = 17;
+    pub const DWMWA_USE_IMMERSIVE_DARK_MODE: u32 = 20;
+    pub const DWMWA_SYSTEMBACKDROP_TYPE: u32 = 38;
+
+    pub const DWMSBT_NONE: u32 = 1;
+    pub const DWMSBT_MAINWINDOW: u32 = 2;
+    pub const DWMSBT_TRANSIENTWINDOW: u32 = 3;
+    pub const DWMSBT_TABBEDWINDOW: u32 = 4;
+
+    const SPI_GETHIGHCONTRAST: u32 = 0x0042;
+    const HCF_HIGHCONTRASTON: u32 = 0x0000_0001;
+
+    #[repr(C)]
+    struct OsVersionInfoW {
+        dw_os_version_info_size: u32,
+        dw_major_version: u32,
+        dw_minor_version: u32,
+        dw_build_number: u32,
+        dw_platform_id: u32,
+        sz_csd_version: [u16; 128],
+    }
+
+    #[repr(C)]
+    struct HighContrastW {
+        cb_size: u32,
+        dw_flags: u32,
+        lpsz_default_scheme: *mut u16,
+    }
+
+    #[link(name = "dwmapi")]
+    unsafe extern "system" {
+        fn DwmSetWindowAttribute(
+            hwnd: isize,
+            dw_attribute: u32,
+            pv_attribute: *const c_void,
+            cb_attribute: u32,
+        ) -> i32;
+    }
+
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn SystemParametersInfoW(
+            ui_action: u32,
+            ui_param: u32,
+            pv_param: *mut c_void,
+            f_win_ini: u32,
+        ) -> i32;
+    }
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetModuleHandleW(lp_module_name: *const u16) -> *mut c_void;
+        fn GetProcAddress(h_module: *mut c_void, lp_proc_name: *const u8) -> *const c_void;
+    }
+
+    pub fn hwnd_of(window: &Window) -> Option<isize> {
+        let handle = HasWindowHandle::window_handle(window).ok()?;
+        match handle.as_raw() {
+            RawWindowHandle::Win32(w) => Some(w.hwnd.get()),
+            _ => None,
         }
     }
 
+    pub fn os_build() -> u32 {
+        static BUILD: OnceLock<u32> = OnceLock::new();
+        *BUILD.get_or_init(|| unsafe {
+            let mut vi: OsVersionInfoW = std::mem::zeroed();
+            vi.dw_os_version_info_size = std::mem::size_of::<OsVersionInfoW>() as u32;
+            let ntdll_name: Vec<u16> = "ntdll.dll\0".encode_utf16().collect();
+            let nt = GetModuleHandleW(ntdll_name.as_ptr());
+            if !nt.is_null() {
+                let proc = GetProcAddress(nt, b"RtlGetVersion\0".as_ptr());
+                if !proc.is_null() {
+                    let rtl_get_version: unsafe extern "system" fn(*mut OsVersionInfoW) -> i32 =
+                        std::mem::transmute(proc);
+                    rtl_get_version(&mut vi);
+                }
+            }
+            if vi.dw_build_number != 0 {
+                vi.dw_build_number
+            } else {
+                1
+            }
+        })
+    }
+
+    pub fn os_supports_backdrop() -> bool {
+        os_build() >= 22621
+    }
+
+    pub fn is_high_contrast() -> bool {
+        unsafe {
+            let mut hc = HighContrastW {
+                cb_size: std::mem::size_of::<HighContrastW>() as u32,
+                dw_flags: 0,
+                lpsz_default_scheme: std::ptr::null_mut(),
+            };
+            SystemParametersInfoW(
+                SPI_GETHIGHCONTRAST,
+                hc.cb_size,
+                &mut hc as *mut HighContrastW as *mut c_void,
+                0,
+            ) != 0
+                && (hc.dw_flags & HCF_HIGHCONTRASTON) != 0
+        }
+    }
+
+    pub fn apply_dark_mode(window: &Window, dark: bool) {
+        let Some(hwnd) = hwnd_of(window) else {
+            return;
+        };
+        let enabled: i32 = if dark && !is_high_contrast() { 1 } else { 0 };
+        unsafe {
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_USE_IMMERSIVE_DARK_MODE,
+                &enabled as *const i32 as *const c_void,
+                std::mem::size_of::<i32>() as u32,
+            );
+        }
+    }
+
+    pub fn apply_dwm_backdrop(window: &Window, backdrop: Backdrop) {
+        let Some(hwnd) = hwnd_of(window) else {
+            return;
+        };
+        let eff = if is_high_contrast() || !os_supports_backdrop() {
+            Backdrop::None
+        } else {
+            backdrop
+        };
+        let bd: u32 = match eff {
+            Backdrop::None => DWMSBT_NONE,
+            Backdrop::Mica => DWMSBT_MAINWINDOW,
+            Backdrop::MicaAlt => DWMSBT_TABBEDWINDOW,
+            Backdrop::Acrylic => DWMSBT_TRANSIENTWINDOW,
+        };
+        let host_backdrop: i32 = if eff != Backdrop::None { 1 } else { 0 };
+        unsafe {
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_USE_HOSTBACKDROPBRUSH,
+                &host_backdrop as *const i32 as *const c_void,
+                std::mem::size_of::<i32>() as u32,
+            );
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_SYSTEMBACKDROP_TYPE,
+                &bd as *const u32 as *const c_void,
+                std::mem::size_of::<u32>() as u32,
+            );
+        }
+    }
+}
+
+impl Backdrop {
+    /// Whether the current OS supports Windows 11 22H2+ DWM system backdrops.
+    pub fn os_supported() -> bool {
+        #[cfg(target_os = "windows")]
+        {
+            win32_dwm::os_supports_backdrop()
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            true
+        }
+    }
+
+    /// Clamps unsupported backdrops to `Backdrop::None` matching `flux_window_setbackdrop`.
+    pub fn clamp_supported(self) -> Self {
+        if self != Backdrop::None && !Self::os_supported() {
+            Backdrop::None
+        } else {
+            self
+        }
+    }
+
+    pub fn to_gpui(self) -> WindowBackgroundAppearance {
+        match self.clamp_supported() {
+            Backdrop::None => WindowBackgroundAppearance::Opaque,
+            // Use `MicaBackdrop` for Acrylic as well so GPUI clears the DXGI swapchain to
+            // alpha 0 without activating legacy Win10 `SetWindowCompositionAttribute(..., 4)`,
+            // then `apply_dwm_backdrop` sets Windows 11 `DWMSBT_TRANSIENTWINDOW`.
+            Backdrop::Mica | Backdrop::Acrylic => WindowBackgroundAppearance::MicaBackdrop,
+            Backdrop::MicaAlt => WindowBackgroundAppearance::MicaAltBackdrop,
+        }
+    }
+
+    /// Immediately applies both GPUI's clear mode and Windows 11 DWM `DWMWA_SYSTEMBACKDROP_TYPE`.
     pub fn apply(self, window: &Window) {
-        window.set_background_appearance(self.to_gpui());
+        let clamped = self.clamp_supported();
+        window.set_background_appearance(clamped.to_gpui());
+        #[cfg(target_os = "windows")]
+        win32_dwm::apply_dwm_backdrop(window, clamped);
     }
 
     pub fn label(self) -> &'static str {
@@ -107,6 +302,38 @@ impl Backdrop {
             Backdrop::Mica => "Mica",
             Backdrop::MicaAlt => "Mica Alt",
             Backdrop::Acrylic => "Acrylic",
+        }
+    }
+
+    /// Exact short name from `vendor/fluxent/examples/gallery_decl/pages/shell/materials.c`.
+    pub fn short_label(self) -> &'static str {
+        match self {
+            Backdrop::None => "None",
+            Backdrop::Mica => "Mica",
+            Backdrop::MicaAlt => "Mica Alt",
+            Backdrop::Acrylic => "Acrylic",
+        }
+    }
+
+    /// Exact DWM constant name from `vendor/fluxent/examples/gallery_decl/pages/shell/materials.c`.
+    pub fn dwm_name(self) -> &'static str {
+        match self {
+            Backdrop::None => "DWMSBT_NONE",
+            Backdrop::Mica => "DWMSBT_MAINWINDOW",
+            Backdrop::MicaAlt => "DWMSBT_TABBEDWINDOW",
+            Backdrop::Acrylic => "DWMSBT_TRANSIENTWINDOW",
+        }
+    }
+
+    /// Exact description from `vendor/fluxent/examples/gallery_decl/pages/shell/materials.c`.
+    pub fn description(self) -> &'static str {
+        match self {
+            Backdrop::None => {
+                "No material: the window paints solid_background and is fully opaque."
+            }
+            Backdrop::Mica => "Mica: the desktop wallpaper is blurred behind the window.",
+            Backdrop::MicaAlt => "Mica Alt (Tabbed): Mica with a stronger tint, for tabbed shells.",
+            Backdrop::Acrylic => "Acrylic: a live blur of whatever sits behind the window.",
         }
     }
 
@@ -476,6 +703,11 @@ pub struct FluentTheme {
     pub mode: ThemeMode,
     pub system_dark: bool,
     pub backdrop: Backdrop,
+    /// Mirrors C `flux_window.c`'s two-phase backdrop transition: when `true`, `window_bg()`
+    /// paints fully transparent so the DWM backdrop shows through; during the 80ms transition
+    /// between `None` and a material, this lags or leads DWM to avoid transparent-window flicker.
+    pub surface_transparent: bool,
+    backdrop_gen: u64,
     pub animations_enabled: bool,
     pub custom_accent: Option<Hsla>,
     pub colors: FluentThemeColors,
@@ -491,10 +723,13 @@ impl Default for FluentTheme {
 
 impl FluentTheme {
     pub fn new(mode: ThemeMode, system_dark: bool) -> Self {
+        let backdrop = Backdrop::Mica.clamp_supported();
         let mut theme = Self {
             mode,
             system_dark,
-            backdrop: Backdrop::Mica,
+            backdrop,
+            surface_transparent: backdrop != Backdrop::None,
+            backdrop_gen: 0,
             animations_enabled: true,
             custom_accent: None,
             colors: FluentThemeColors::light(),
@@ -524,24 +759,14 @@ impl FluentTheme {
         self.colors = palette;
     }
 
-    /// Background fill for the root window: transparent/tinted when Mica/Acrylic is active, solid otherwise.
+    /// Background fill for the root window: fully transparent whenever a DWM system backdrop
+    /// (Mica, Mica Alt, Acrylic) is active and ready; opaque `solid_background` otherwise.
+    /// Matches `vendor/fluxent`'s transparent client area rule.
     pub fn window_bg(&self) -> Hsla {
-        match self.backdrop {
-            Backdrop::None => self.colors.solid_background,
-            Backdrop::Mica | Backdrop::MicaAlt => {
-                if self.is_dark() {
-                    rgba_bytes(32, 32, 32, 0x00)
-                } else {
-                    rgba_bytes(243, 243, 243, 0x00)
-                }
-            }
-            Backdrop::Acrylic => {
-                if self.is_dark() {
-                    rgba_bytes(32, 32, 32, 0xb8)
-                } else {
-                    rgba_bytes(243, 243, 243, 0xb8)
-                }
-            }
+        if self.surface_transparent {
+            rgba_bytes(0, 0, 0, 0)
+        } else {
+            self.colors.solid_background
         }
     }
 
@@ -565,10 +790,14 @@ impl FluentTheme {
             WindowAppearance::Dark | WindowAppearance::VibrantDark
         );
         let theme = Self::global_mut(cx);
-        if theme.system_dark != is_dark {
+        let changed = theme.system_dark != is_dark;
+        if changed {
             theme.system_dark = is_dark;
             theme.rebuild();
         }
+        let resolved_dark = theme.is_dark();
+        #[cfg(target_os = "windows")]
+        win32_dwm::apply_dark_mode(window, resolved_dark);
     }
 
     pub fn set_mode(mode: ThemeMode, cx: &mut App) {
@@ -577,10 +806,96 @@ impl FluentTheme {
         theme.rebuild();
     }
 
-    pub fn set_backdrop(backdrop: Backdrop, window: &Window, cx: &mut App) {
-        let theme = Self::global_mut(cx);
-        theme.backdrop = backdrop;
-        backdrop.apply(window);
+    /// Immediately configures the initial window backdrop before first presentation.
+    pub fn set_backdrop_initial(backdrop: Backdrop, window: &Window, cx: &mut App) {
+        let clamped = backdrop.clamp_supported();
+        let resolved_dark = {
+            let theme = Self::global_mut(cx);
+            theme.backdrop = clamped;
+            theme.surface_transparent = clamped != Backdrop::None;
+            theme.backdrop_gen = theme.backdrop_gen.wrapping_add(1);
+            theme.is_dark()
+        };
+        clamped.apply(window);
+        #[cfg(target_os = "windows")]
+        win32_dwm::apply_dark_mode(window, resolved_dark);
+    }
+
+    /// Applies a backdrop material using C `flux_window_setbackdrop`'s exact two-phase
+    /// 80ms transition (`vendor/fluxent/src/window/flux_window.c:1182-1204`) so the window
+    /// never flashes transparent without a DWM backdrop underneath.
+    pub fn set_backdrop(backdrop: Backdrop, window: &mut Window, cx: &mut App) {
+        let target = backdrop.clamp_supported();
+        let (was_material, now_material, generation, resolved_dark) = {
+            let theme = Self::global_mut(cx);
+            let was = theme.surface_transparent;
+            let now = target != Backdrop::None;
+            theme.backdrop = target;
+            theme.backdrop_gen = theme.backdrop_gen.wrapping_add(1);
+            (was, now, theme.backdrop_gen, theme.is_dark())
+        };
+
+        if was_material == now_material {
+            Self::global_mut(cx).surface_transparent = now_material;
+            target.apply(window);
+            #[cfg(target_os = "windows")]
+            win32_dwm::apply_dark_mode(window, resolved_dark);
+            window.refresh();
+            return;
+        }
+
+        if now_material {
+            // None -> Material: apply DWM backdrop FIRST while keeping the surface opaque,
+            // then flip the surface transparent after 80ms.
+            #[cfg(target_os = "windows")]
+            {
+                win32_dwm::apply_dark_mode(window, resolved_dark);
+                win32_dwm::apply_dwm_backdrop(window, target);
+            }
+            window.refresh();
+            window
+                .spawn(cx, async move |cx| {
+                    cx.background_executor()
+                        .timer(std::time::Duration::from_millis(BACKDROP_SWITCH_DELAY_MS))
+                        .await;
+                    let _ = cx.update(|window, cx| {
+                        let theme = Self::global_mut(cx);
+                        if theme.backdrop_gen != generation {
+                            return;
+                        }
+                        theme.surface_transparent = true;
+                        let dark = theme.is_dark();
+                        let bd = theme.backdrop;
+                        bd.apply(window);
+                        #[cfg(target_os = "windows")]
+                        win32_dwm::apply_dark_mode(window, dark);
+                        window.refresh();
+                    });
+                })
+                .detach();
+        } else {
+            // Material -> None: turn the surface opaque FIRST, then drop DWM backdrop after 80ms.
+            Self::global_mut(cx).surface_transparent = false;
+            window.refresh();
+            window
+                .spawn(cx, async move |cx| {
+                    cx.background_executor()
+                        .timer(std::time::Duration::from_millis(BACKDROP_SWITCH_DELAY_MS))
+                        .await;
+                    let _ = cx.update(|window, cx| {
+                        let theme = Self::global_mut(cx);
+                        if theme.backdrop_gen != generation {
+                            return;
+                        }
+                        let dark = theme.is_dark();
+                        Backdrop::None.apply(window);
+                        #[cfg(target_os = "windows")]
+                        win32_dwm::apply_dark_mode(window, dark);
+                        window.refresh();
+                    });
+                })
+                .detach();
+        }
     }
 
     pub fn set_accent(accent: Option<Hsla>, cx: &mut App) {
@@ -628,5 +943,28 @@ mod tests {
         t.custom_accent = Some(rgb_bytes(0x88, 0x17, 0x98));
         t.rebuild();
         assert_ne!(t.colors.accent_default, original);
+    }
+
+    #[test]
+    fn backdrop_metadata_and_surface_transparency_match_fluxent() {
+        let expected = [
+            (Backdrop::None, "None", "DWMSBT_NONE"),
+            (Backdrop::Mica, "Mica", "DWMSBT_MAINWINDOW"),
+            (Backdrop::MicaAlt, "Mica Alt", "DWMSBT_TABBEDWINDOW"),
+            (Backdrop::Acrylic, "Acrylic", "DWMSBT_TRANSIENTWINDOW"),
+        ];
+        for (i, (bd, short, dwm)) in expected.into_iter().enumerate() {
+            assert_eq!(bd.index(), i);
+            assert_eq!(Backdrop::from_index(i), bd);
+            assert_eq!(bd.short_label(), short);
+            assert_eq!(bd.dwm_name(), dwm);
+            assert!(!bd.description().is_empty());
+        }
+
+        let mut theme = FluentTheme::new(ThemeMode::Dark, true);
+        theme.surface_transparent = false;
+        assert_eq!(theme.window_bg(), theme.colors.solid_background);
+        theme.surface_transparent = true;
+        assert_eq!(theme.window_bg().a, 0.0);
     }
 }

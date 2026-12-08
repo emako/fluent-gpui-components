@@ -6,9 +6,9 @@ mod pages;
 mod state;
 
 use fluent_gpui_components::{
-    ActiveFluentTheme, Backdrop, ButtonStyle, FluentAnimator, FluentTheme, NavItem, NavKind,
-    NavPaneMode, ThemeMode, UI_FONT_FAMILY, anim_key, auto_suggest_box, icon_button,
-    nav_transition, navigation_view, scroll_viewer, title_bar,
+    ActiveFluentTheme, ButtonStyle, FluentAnimator, FluentTheme, NavItem, NavKind, NavPaneMode,
+    ThemeMode, UI_FONT_FAMILY, anim_key, auto_suggest_box, icon_button, nav_transition,
+    navigation_view, scroll_viewer, title_bar,
 };
 use gpui::{
     App, AppContext, Bounds, Context, ElementId, IntoElement, ParentElement, Render, Styled,
@@ -167,10 +167,11 @@ impl Render for GalleryApp {
 fn main() {
     gpui_platform::application().run(|cx: &mut App| {
         fluent_gpui_components::init(cx);
+        let initial_backdrop = crate::state::load_saved_backdrop().clamp_supported();
         let bounds = Bounds::centered(None, size(px(1160.0), px(780.0)), cx);
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
-            window_background: Backdrop::Mica.to_gpui(),
+            window_background: initial_backdrop.to_gpui(),
             titlebar: Some(TitlebarOptions {
                 title: Some("Fluent GPUI Gallery".into()),
                 appears_transparent: true,
@@ -182,7 +183,7 @@ fn main() {
 
         let _ = cx.open_window(options, |window, cx| {
             FluentTheme::sync_window_appearance(window, cx);
-            Backdrop::Mica.apply(window);
+            FluentTheme::set_backdrop_initial(initial_backdrop, window, cx);
             let app = cx.new(GalleryApp::new);
             let app_for_obs = app.clone();
             window

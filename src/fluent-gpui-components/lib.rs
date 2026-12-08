@@ -26,8 +26,8 @@ pub use motion::{
     lerp_color, lerpf, motion_seg, nav_transition, prop_mask, query_system_animations_enabled,
 };
 pub use theme::{
-    ActiveFluentTheme, Backdrop, FlowDirection, FluentTheme, FluentThemeColors, SeverityPalette,
-    ThemeMode, metrics, rgb_bytes, rgba_bytes, rgba_u32,
+    ActiveFluentTheme, BACKDROP_SWITCH_DELAY_MS, Backdrop, FlowDirection, FluentTheme,
+    FluentThemeColors, SeverityPalette, ThemeMode, metrics, rgb_bytes, rgba_bytes, rgba_u32,
 };
 pub use typography::{FluentText, TypeStyle, UI_FONT_FAMILY, fluent_text};
 

@@ -1,9 +1,10 @@
 use std::collections::HashSet;
 
 use fluent_gpui_components::{
-    CalendarDate, CheckState, ClockTime, ConnectedKind, DialogResult, NavPaneMode,
-    NavTransitionKind, ReducedMotionOverride, SortDir, SplitViewDisplayMode, SplitViewPlacement,
-    TextInputEvent, TextInputState, ThemeTransitionKind, TreeNode, prop_mask, rgb_bytes,
+    Backdrop, CalendarDate, CheckState, ClockTime, ConnectedKind, DialogResult, DropOperation,
+    NavPaneMode, NavTransitionKind, ReducedMotionOverride, SortDir, SplitViewDisplayMode,
+    SplitViewPlacement, TextInputEvent, TextInputState, ThemeTransitionKind, TreeNode, prop_mask,
+    rgb_bytes,
 };
 use gpui::{AppContext, Context, Entity, Hsla, Subscription};
 
@@ -148,11 +149,52 @@ pub struct GalleryApp {
     pub textbox_input: Entity<TextInputState>,
     pub password_input: Entity<TextInputState>,
 
-    // Windowing & system
-    pub titlebar_tall: bool,
-    pub titlebar_subtitle: bool,
-    pub drag_items: Vec<String>,
-    pub drag_selected: Option<usize>,
+    // Windowing & system (1:1 port of vendor/fluxent gallery_model.c)
+    pub tb_back_clicks: i32,
+    pub tb_pane_clicks: i32,
+    pub dd_hover: bool,
+    pub dd_files: bool,
+    pub dd_drop: Option<String>,
+    pub dd_done: Option<DropOperation>,
+    pub dd_exe: String,
+}
+
+/// Path to `%LOCALAPPDATA%\fluxent-gallery.ini` matching `settings_path` in `gallery_model.c:12-15`.
+fn backdrop_settings_path() -> Option<std::path::PathBuf> {
+    let base = std::env::var_os("LOCALAPPDATA")?;
+    if base.is_empty() {
+        return None;
+    }
+    let mut path = std::path::PathBuf::from(base);
+    path.push("fluxent-gallery.ini");
+    Some(path)
+}
+
+/// Loads the persisted backdrop choice (`gallery_backdrop_load` in `gallery_model.c:17-25`).
+pub fn load_saved_backdrop() -> Backdrop {
+    let Some(path) = backdrop_settings_path() else {
+        return Backdrop::Mica;
+    };
+    let Ok(contents) = std::fs::read_to_string(path) else {
+        return Backdrop::Mica;
+    };
+    for line in contents.lines() {
+        if let Some(val) = line.trim().strip_prefix("backdrop=") {
+            if let Ok(idx) = val.trim().parse::<usize>() {
+                if idx <= 3 {
+                    return Backdrop::from_index(idx);
+                }
+            }
+        }
+    }
+    Backdrop::Mica
+}
+
+/// Persists the backdrop choice (`gallery_backdrop_apply` in `gallery_model.c:27-34`).
+pub fn save_backdrop(backdrop: Backdrop) {
+    if let Some(path) = backdrop_settings_path() {
+        let _ = std::fs::write(path, format!("backdrop={}\n", backdrop.index()));
+    }
 }
 
 impl GalleryApp {
@@ -372,15 +414,15 @@ impl GalleryApp {
             textbox_input,
             password_input,
 
-            titlebar_tall: true,
-            titlebar_subtitle: true,
-            drag_items: vec![
-                "1. Mica Backdrop Layer".into(),
-                "2. Fluent Theme Tokens".into(),
-                "3. WinUI 3 Control Kit".into(),
-                "4. GPUI Canvas Renderer".into(),
-            ],
-            drag_selected: Some(0),
+            tb_back_clicks: 0,
+            tb_pane_clicks: 0,
+            dd_hover: false,
+            dd_files: false,
+            dd_drop: None,
+            dd_done: None,
+            dd_exe: std::env::current_exe()
+                .map(|p| p.to_string_lossy().into_owned())
+                .unwrap_or_default(),
         }
     }
 
