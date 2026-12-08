@@ -630,6 +630,13 @@ fn paint_nav_indicator_pill(
     if w <= 0.01 || h <= 0.01 {
         return;
     }
+    // GPUI rounds each quad edge independently (`round_half_toward_zero`). A 3px pill is
+    // 4.5 device px at 150%, so the child indent (31px = 46.5 device px) shifts the phase
+    // and the same logical width paints as 4px on a parent and 5px on a child. Snap the
+    // size on its own, then hang it off the snapped origin.
+    let Some((x, y, w, h)) = snap_nav_pill_bounds(x, y, w, h, window.scale_factor()) else {
+        return;
+    };
     let radius = (w * 0.5).min(h * 0.5).min(NAV_INDICATOR_R);
     let fill = accent.opacity(frame.opacity);
     let mut transparent = fill;
@@ -642,6 +649,37 @@ fn paint_nav_indicator_pill(
         transparent,
         BorderStyle::Solid,
     ));
+}
+
+/// Match GPUI `round_half_toward_zero(logical * scale_factor)`.
+#[inline]
+fn round_half_toward_zero(value: f32) -> f32 {
+    (value.abs() - 0.5).ceil().copysign(value)
+}
+
+/// Logical pill rect whose GPUI-snapped edges have a device-pixel size that depends only
+/// on `w` and `h`, not on where the pill sits. Returns `None` when either axis rounds
+/// away to nothing (the tail of the cross-level scale animation).
+fn snap_nav_pill_bounds(
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    scale: f32,
+) -> Option<(f32, f32, f32, f32)> {
+    let scale = if scale.is_finite() && scale > 0.0 {
+        scale
+    } else {
+        1.0
+    };
+    let left = round_half_toward_zero(x * scale);
+    let top = round_half_toward_zero(y * scale);
+    let width = round_half_toward_zero(w * scale);
+    let height = round_half_toward_zero(h * scale);
+    if width < 1.0 || height < 1.0 {
+        return None;
+    }
+    Some((left / scale, top / scale, width / scale, height / scale))
 }
 
 #[inline(never)]
@@ -1936,15 +1974,28 @@ fn render_left_flyout(
                     .child(k.label.clone()),
             );
         if is_sel_k {
+            let accent = colors.accent_default;
             krow = krow.child(
-                div()
-                    .absolute()
-                    .left_0()
-                    .top(px((NAV_ITEM_H - NAV_INDICATOR_H) * 0.5))
-                    .w(px(NAV_INDICATOR_W))
-                    .h(px(NAV_INDICATOR_H))
-                    .rounded(px(NAV_INDICATOR_R))
-                    .bg(colors.accent_default),
+                div().absolute().inset_0().child(
+                    canvas(
+                        |bounds, _, _| nav_indicator_rect(bounds, NavIndicatorPlace::Left, 0),
+                        move |_bounds, pill, window, _cx| {
+                            paint_nav_indicator_pill(
+                                pill,
+                                NavIndicatorFrame {
+                                    scale: 1.0,
+                                    offset: 0.0,
+                                    opacity: 1.0,
+                                    horizontal: false,
+                                    visible: true,
+                                },
+                                accent,
+                                window,
+                            );
+                        },
+                    )
+                    .size_full(),
+                ),
             );
         }
         fly_col = fly_col.child(krow);
@@ -2884,5 +2935,66 @@ mod tests {
         assert_eq!(nav_ease_lead(0.0), 0.0);
         assert_eq!(nav_ease_lead(1.0 / 3.0), 1.0);
         assert_eq!(nav_ease_lead(0.8), 1.0);
+    }
+
+    fn gpui_device_edge(logical: f32, scale: f32) -> f32 {
+        round_half_toward_zero(logical * scale)
+    }
+
+    #[test]
+    fn nav_pill_device_size_ignores_position_at_fractional_scales() {
+        let scales = [1.0_f32, 1.25, 1.5, 1.75, 2.0, 2.25, 2.5, 3.0];
+        let origins = [0.0_f32, 0.4, 4.0, 10.25, 48.0, 100.5, 320.0, 4096.0];
+        for scale in scales {
+            let expected_w = round_half_toward_zero(NAV_INDICATOR_W * scale);
+            let expected_h = round_half_toward_zero(NAV_INDICATOR_H * scale);
+            let expected_top_t = round_half_toward_zero(NAV_TOP_IND_H * scale);
+            for origin in origins {
+                let (x0, y0, w0, h0) = snap_nav_pill_bounds(
+                    origin,
+                    origin + 8.0,
+                    NAV_INDICATOR_W,
+                    NAV_INDICATOR_H,
+                    scale,
+                )
+                .unwrap();
+                let (x1, y1, w1, h1) = snap_nav_pill_bounds(
+                    origin + NAV_CHILD_INDENT,
+                    origin + 48.0,
+                    NAV_INDICATOR_W,
+                    NAV_INDICATOR_H,
+                    scale,
+                )
+                .unwrap();
+                let dw0 = gpui_device_edge(x0 + w0, scale) - gpui_device_edge(x0, scale);
+                let dw1 = gpui_device_edge(x1 + w1, scale) - gpui_device_edge(x1, scale);
+                let dh0 = gpui_device_edge(y0 + h0, scale) - gpui_device_edge(y0, scale);
+                let dh1 = gpui_device_edge(y1 + h1, scale) - gpui_device_edge(y1, scale);
+                assert_eq!(dw0, expected_w, "width scale {scale} origin {origin}");
+                assert_eq!(dw1, expected_w, "child width scale {scale} origin {origin}");
+                assert_eq!(dh0, expected_h, "height scale {scale} origin {origin}");
+                assert_eq!(
+                    dh1, expected_h,
+                    "child height scale {scale} origin {origin}"
+                );
+
+                let (_, ty0, _, th0) =
+                    snap_nav_pill_bounds(origin, origin, NAV_TOP_IND_W, NAV_TOP_IND_H, scale)
+                        .unwrap();
+                let (_, ty1, _, th1) = snap_nav_pill_bounds(
+                    origin + 13.0,
+                    origin + NAV_CHILD_INDENT,
+                    NAV_TOP_IND_W,
+                    NAV_TOP_IND_H,
+                    scale,
+                )
+                .unwrap();
+                let dt0 = gpui_device_edge(ty0 + th0, scale) - gpui_device_edge(ty0, scale);
+                let dt1 = gpui_device_edge(ty1 + th1, scale) - gpui_device_edge(ty1, scale);
+                assert_eq!(dt0, expected_top_t, "top thickness scale {scale}");
+                assert_eq!(dt1, expected_top_t, "top thickness shifted scale {scale}");
+            }
+        }
+        assert_eq!(round_half_toward_zero(NAV_INDICATOR_W * 1.5), 4.0);
     }
 }
