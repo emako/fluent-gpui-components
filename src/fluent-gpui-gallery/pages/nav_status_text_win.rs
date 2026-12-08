@@ -1,25 +1,34 @@
 use fluent_gpui_components::{
-    ActiveFluentTheme, Backdrop, BadgeMode, BadgeSeverity, FluentTheme, InfoBarSeverity, NavItem,
-    NavPaneMode, ProgressState, SelectorBarItem, TabItem, TypeStyle, auto_suggest_box,
-    breadcrumb_bar, button, card, checkbox, fluent_text, font_icon, icon_button, info_badge,
-    info_bar, navigation_view, number_box, password_box, progress_bar, progress_ring,
-    radio_buttons, rgba_u32, selector_bar, slider, tab_view, text_box, title_bar, tooltip,
+    ActiveFluentTheme, Backdrop, BadgeMode, BadgeSeverity, FluentTheme, InfoBarSeverity,
+    NAV_SETTINGS_ID, NavItem, NavPaneMode, ProgressState, SelectorBarItem, TabItem, TypeStyle,
+    auto_suggest_box, breadcrumb_bar, button, card, checkbox, combo_box, fluent_text, font_icon,
+    icon_button, info_badge, info_bar, navigation_view, number_box, password_box, progress_bar,
+    progress_ring, radio_buttons, rgba_u32, selector_bar, slider, tab_view, text_box, title_bar,
+    tooltip,
 };
 use gpui::{
-    AnyElement, Context, InteractiveElement, IntoElement, ParentElement,
+    AnyElement, Context, FontWeight, InteractiveElement, IntoElement, ParentElement,
     StatefulInteractiveElement, Styled, Window, div, px,
 };
 
-use crate::pages::home_settings::{example_section, page_header};
+use crate::pages::home_settings::{example_plain, example_section, page_header};
 use crate::state::GalleryApp;
 
+/// Exact 1:1 port of `vendor/fluxent/examples/gallery_decl/pages/menus/breadcrumb.c`.
 pub fn render_breadcrumb(
     app: &GalleryApp,
     _w: &mut Window,
     cx: &mut Context<GalleryApp>,
 ) -> AnyElement {
-    let v_sel = cx.entity().clone();
-    let v_rst = cx.entity().clone();
+    const CRUMBS: [&str; 4] = ["Home", "Documents", "Projects", "FluXent"];
+    let folders: Vec<String> = (1..=150).map(|i| format!("Folder {i}")).collect();
+    let v_basic = cx.entity().clone();
+    let v_ovf = cx.entity().clone();
+    let status = match app.breadcrumb_click {
+        Some(idx) => format!("Last clicked segment: {}", idx + 1),
+        None => "Click a crumb to navigate.".to_string(),
+    };
+
     div()
         .w_full()
         .flex()
@@ -27,130 +36,241 @@ pub fn render_breadcrumb(
         .gap(px(20.0))
         .child(page_header(
             "BreadcrumbBar",
-            "Hierarchical navigation path where clicking any ancestor trims the trail.",
+            "Shows the path to the current location. Every crumb posts ItemClicked.",
         ))
         .child(example_section(
-            "Click any parent breadcrumb to navigate up, or reset.",
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(12.0))
-                .child(breadcrumb_bar("bc-main", app.crumbs.clone()).on_select(
-                    move |idx, _, cx| {
-                        v_sel.update(cx, |a, cx| {
-                            a.crumbs.truncate(idx + 1);
-                            cx.notify();
-                        });
-                    },
-                ))
-                .child(button("bc-reset", "Reset path").on_click(move |_, cx| {
-                    v_rst.update(cx, |a, cx| {
-                        a.crumbs = vec![
-                            "Home".into(),
-                            "QuickLook".into(),
-                            "src".into(),
-                            "ui".into(),
-                            "fluent-gpui-components".into(),
-                        ];
-                        cx.notify();
-                    });
-                })),
-            Some(app.crumbs.join(" / ")),
+            "A four-segment breadcrumb.",
+            breadcrumb_bar("bc-basic", CRUMBS).on_select(move |idx, _, cx| {
+                v_basic.update(cx, |a, cx| {
+                    a.breadcrumb_click = Some(idx);
+                    cx.notify();
+                });
+            }),
+            None,
         ))
+        .child(example_section(
+            "A path with 150 segments. Open the ellipsis to scroll through the hidden folders.",
+            breadcrumb_bar("bc-overflow", folders).on_select(move |idx, _, cx| {
+                v_ovf.update(cx, |a, cx| {
+                    a.breadcrumb_click = Some(idx);
+                    cx.notify();
+                });
+            }),
+            None,
+        ))
+        .child(fluent_text(status).size(13.0))
         .into_any_element()
 }
 
+const NAV_DEMO_HOME: usize = 1;
+const NAV_DEMO_MODES: [&str; 5] = ["LeftCompact", "LeftMinimal", "Top", "Left", "Auto"];
+const NAV_DEMO_PANE_MODES: [NavPaneMode; 5] = [
+    NavPaneMode::Compact,
+    NavPaneMode::Minimal,
+    NavPaneMode::Top,
+    NavPaneMode::Left,
+    NavPaneMode::Auto,
+];
+
+fn nav_demo_title(selected: usize) -> &'static str {
+    if selected == NAV_SETTINGS_ID {
+        return "Settings";
+    }
+    match selected {
+        0 => "Tools",
+        1 => "Home",
+        2 => "Documents",
+        3 => "Favorites",
+        4 => "Info",
+        5 => "Help",
+        _ => "None",
+    }
+}
+
+/// Exact 1:1 port of `vendor/fluxent/examples/gallery_decl/pages/shell/navigationview.c`
+/// and `vendor/fluxent/examples/gallery_shared/gallery_nav_demo.c`.
 pub fn render_nav_view(
     app: &GalleryApp,
     _w: &mut Window,
     cx: &mut Context<GalleryApp>,
 ) -> AnyElement {
+    let mode = NAV_DEMO_PANE_MODES[app.nav_demo_mode % NAV_DEMO_PANE_MODES.len()];
+    let is_top = mode == NavPaneMode::Top;
+
     let items = vec![
-        NavItem::item(0, Some("Home"), "Dashboard"),
-        NavItem::item(1, Some("Mail"), "Inbox"),
-        NavItem::item(2, Some("DateTime"), "Calendar"),
-        NavItem::separator(3),
-        NavItem::item(4, Some("Folder"), "Documents"),
-        NavItem::footer(5, Some("Settings"), "Preferences"),
+        NavItem::header(0, "Tools"),
+        NavItem::item(1, Some("Home"), "Home"),
+        NavItem::item(2, Some("Folder"), "Documents"),
+        NavItem::item(3, Some("Favorite"), "Favorites"),
+        NavItem::footer_header(4, "Info"),
+        NavItem::footer(5, Some("Help"), "Help"),
     ];
-    let labels = [
-        "Dashboard",
-        "Inbox",
-        "Calendar",
-        "",
-        "Documents",
-        "Preferences",
-    ];
-    let cur = labels.get(app.mini_nav_sel).copied().unwrap_or("Dashboard");
+
+    let v_mode_toggle = cx.entity().clone();
+    let v_mode_sel = cx.entity().clone();
+    let v_hide_set = cx.entity().clone();
+    let v_pick_set = cx.entity().clone();
+    let v_hide_hdr = cx.entity().clone();
     let v_sel = cx.entity().clone();
-    let v_cmp = cx.entity().clone();
+    let v_back = cx.entity().clone();
+    let v_pick_sug = cx.entity().clone();
+
+    let options_row = div()
+        .w_full()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap(px(12.0))
+        .child(
+            combo_box("nv-demo-mode", NAV_DEMO_MODES)
+                .placeholder("Pane display mode")
+                .width(180.0)
+                .selected(Some(app.nav_demo_mode))
+                .open(app.nav_demo_mode_open)
+                .on_toggle(move |open, _, cx| {
+                    v_mode_toggle.update(cx, |a, cx| {
+                        a.nav_demo_mode_open = open;
+                        cx.notify();
+                    });
+                })
+                .on_select(move |idx, _, cx| {
+                    v_mode_sel.update(cx, |a, cx| {
+                        a.nav_demo_mode = idx;
+                        a.nav_demo_mode_open = false;
+                        cx.notify();
+                    });
+                }),
+        )
+        .child(
+            checkbox("nv-demo-hide-settings", "Hide Settings")
+                .checked(app.nav_demo_hide_settings)
+                .on_change(move |c, _, cx| {
+                    v_hide_set.update(cx, |a, cx| {
+                        a.nav_demo_hide_settings = c;
+                        cx.notify();
+                    });
+                }),
+        )
+        .child(
+            button("nv-demo-pick-settings", "Select Settings").on_click(move |_, cx| {
+                v_pick_set.update(cx, |a, cx| {
+                    a.nav_demo_sel = NAV_SETTINGS_ID;
+                    cx.notify();
+                });
+            }),
+        )
+        .child(
+            checkbox("nv-demo-hide-header", "Hide page header outside Minimal")
+                .checked(app.nav_demo_hide_header)
+                .on_change(move |c, _, cx| {
+                    v_hide_hdr.update(cx, |a, cx| {
+                        a.nav_demo_hide_header = c;
+                        cx.notify();
+                    });
+                }),
+        );
+
+    let search = auto_suggest_box("nv-demo-search", app.nav_demo_search.clone())
+        .placeholder("Find a page")
+        .suggestions(["Documents", "Favorites"])
+        .on_pick(move |picked, _, cx| {
+            v_pick_sug.update(cx, |a, cx| {
+                a.nav_demo_search.update(cx, |s, cx| s.clear(cx));
+                if picked.as_ref() == "Documents" {
+                    a.nav_demo_sel = 2;
+                } else if picked.as_ref() == "Favorites" {
+                    a.nav_demo_sel = 3;
+                }
+                cx.notify();
+            });
+        });
+
+    let page_hdr = div()
+        .pl(px(16.0))
+        .pt(px(8.0))
+        .pr(px(16.0))
+        .text_size(px(28.0))
+        .font_weight(FontWeight::SEMIBOLD)
+        .child("Page header");
+
+    let overlay = div()
+        .px(px(8.0))
+        .py(px(6.0))
+        .text_size(px(12.0))
+        .child("Navigation preview");
+
+    let body = div()
+        .px(px(16.0))
+        .py(px(12.0))
+        .text_size(px(14.0))
+        .child(format!("Selected: {}", nav_demo_title(app.nav_demo_sel)));
+
+    let mut nav = navigation_view("nv-demo", items, app.nav_demo_sel)
+        .mode(mode)
+        .pane_title("Navigation")
+        .show_settings(!app.nav_demo_hide_settings)
+        .show_back(true)
+        .back_enabled(app.nav_demo_sel != NAV_DEMO_HOME)
+        .always_show_header(!app.nav_demo_hide_header)
+        .search(search)
+        .page_header(page_hdr)
+        .content_overlay(overlay)
+        .content(body)
+        .on_select(move |id, _, cx| {
+            v_sel.update(cx, |a, cx| {
+                a.nav_demo_sel = id;
+                cx.notify();
+            });
+        })
+        .on_back(move |_, cx| {
+            v_back.update(cx, |a, cx| {
+                a.nav_demo_sel = NAV_DEMO_HOME;
+                cx.notify();
+            });
+        });
+
+    if is_top {
+        nav = nav.pane_header(
+            div()
+                .h(px(48.0))
+                .flex()
+                .items_center()
+                .text_size(px(14.0))
+                .whitespace_nowrap()
+                .child("Menu"),
+        );
+    }
 
     div()
         .w_full()
         .flex()
         .flex_col()
-        .gap(px(20.0))
+        .gap(px(16.0))
         .child(page_header(
             "NavigationView",
-            "Embedded NavigationView shell supporting Left, Compact, and Top modes.",
+            "Try the pane modes, Back, and the built-in Settings item.",
         ))
-        .child(example_section(
-            "Interactive embedded NavigationView.",
-            div()
-                .w_full()
-                .flex()
-                .flex_col()
-                .gap(px(12.0))
-                .child(
-                    checkbox("nv-compact", "Compact pane")
-                        .checked(app.mini_nav_compact)
-                        .on_change(move |c, _, cx| {
-                            v_cmp.update(cx, |a, cx| {
-                                a.mini_nav_compact = c;
-                                cx.notify();
-                            });
-                        }),
-                )
-                .child(
-                    div().w_full().h(px(240.0)).child(
-                        navigation_view("nv-embed", items, app.mini_nav_sel)
-                            .pane_width(180.0)
-                            .mode(if app.mini_nav_compact {
-                                NavPaneMode::Compact
-                            } else {
-                                NavPaneMode::Left
-                            })
-                            .content(
-                                div().p(px(20.0)).child(
-                                    fluent_text(format!("Active section: {cur}"))
-                                        .style(TypeStyle::Subtitle),
-                                ),
-                            )
-                            .on_select(move |id, _, cx| {
-                                v_sel.update(cx, |a, cx| {
-                                    a.mini_nav_sel = id;
-                                    cx.notify();
-                                });
-                            }),
-                    ),
-                ),
-            None,
-        ))
+        .child(options_row)
+        .child(div().w_full().h(px(440.0)).child(nav))
         .into_any_element()
 }
 
+/// Exact 1:1 port of `vendor/fluxent/examples/gallery_decl/pages/menus/selector.c`.
 pub fn render_selector_bar(
     app: &GalleryApp,
     _w: &mut Window,
     cx: &mut Context<GalleryApp>,
 ) -> AnyElement {
     let items = vec![
-        SelectorBarItem::new("Recent").icon("DateTime"),
-        SelectorBarItem::new("Shared").icon("Share"),
-        SelectorBarItem::new("Favorites").icon("Star"),
-        SelectorBarItem::new("Pinned").icon("Pin"),
+        SelectorBarItem::new("All").icon("List"),
+        SelectorBarItem::new("Music").icon("music_note_2"),
+        SelectorBarItem::new("Video").icon("Video"),
+        SelectorBarItem::new("Photos").icon("image"),
     ];
-    let cur = items[app.selector_idx % items.len()].label.clone();
+    let status = items
+        .get(app.selector_idx)
+        .map(|it| format!("Filter: {}", it.label))
+        .unwrap_or_else(|| "No filter selected.".into());
     let v = cx.entity().clone();
 
     div()
@@ -160,21 +280,49 @@ pub fn render_selector_bar(
         .gap(px(20.0))
         .child(page_header(
             "SelectorBar",
-            "Segmented view switcher with Fluent accent bottom pill indicator.",
+            "A horizontal strip of pill toggles — one selected item at a time.",
         ))
         .child(example_section(
-            "Switch active view filter.",
+            "Icon+text selector items.",
             selector_bar("sb-main", items, app.selector_idx).on_select(move |idx, _, cx| {
                 v.update(cx, |a, cx| {
                     a.selector_idx = idx;
                     cx.notify();
                 });
             }),
-            Some(format!("Selected: {cur}")),
+            Some(status),
         ))
         .into_any_element()
 }
 
+fn tab_selection_after_close(ntab: usize, cur_sel: usize, closed: usize) -> usize {
+    if ntab <= 1 {
+        return 0;
+    }
+    if cur_sel > closed {
+        cur_sel - 1
+    } else if cur_sel != closed {
+        cur_sel
+    } else if closed < ntab - 1 {
+        closed
+    } else {
+        ntab - 2
+    }
+}
+
+fn tab_selection_after_move(sel: usize, from: usize, to: usize) -> usize {
+    if sel == from {
+        to
+    } else if from < sel && sel <= to {
+        sel - 1
+    } else if to <= sel && sel < from {
+        sel + 1
+    } else {
+        sel
+    }
+}
+
+/// Exact 1:1 port of `vendor/fluxent/examples/gallery_decl/pages/menus/tabs.c`.
 pub fn render_tabview(
     app: &GalleryApp,
     _w: &mut Window,
@@ -184,11 +332,79 @@ pub fn render_tabview(
     let v_cls = cx.entity().clone();
     let v_add = cx.entity().clone();
     let v_mv = cx.entity().clone();
-    let active_title = app
-        .tabs
-        .get(app.tab_sel)
-        .map(|t| t.title.to_string())
-        .unwrap_or_else(|| "No tabs".into());
+
+    let tabs: Vec<TabItem> = app
+        .tab_ids
+        .iter()
+        .map(|id| TabItem::new(format!("Document {id}")).icon("OpenFile"))
+        .collect();
+    let sel = if app.tab_sel < app.tab_ids.len() {
+        app.tab_sel
+    } else {
+        0
+    };
+
+    let mut tv = tab_view("tv-tabs", tabs, sel)
+        .height(280.0)
+        .on_select(move |i, _, cx| {
+            v_sel.update(cx, |a, cx| {
+                a.tab_sel = i;
+                cx.notify();
+            });
+        })
+        .on_close(move |i, _, cx| {
+            v_cls.update(cx, |a, cx| {
+                if i < a.tab_ids.len() {
+                    let next_sel = tab_selection_after_close(a.tab_ids.len(), a.tab_sel, i);
+                    a.tab_ids.remove(i);
+                    a.tab_sel = next_sel;
+                    cx.notify();
+                }
+            });
+        })
+        .on_add(move |_, cx| {
+            v_add.update(cx, |a, cx| {
+                if a.tab_ids.len() < 8 {
+                    let n = a.next_tab_id;
+                    a.next_tab_id += 1;
+                    a.tab_sel = a.tab_ids.len();
+                    a.tab_ids.push(n);
+                    cx.notify();
+                }
+            });
+        })
+        .on_move(move |from, to, _, cx| {
+            v_mv.update(cx, |a, cx| {
+                if from < a.tab_ids.len() && to < a.tab_ids.len() && from != to {
+                    let id = a.tab_ids.remove(from);
+                    a.tab_ids.insert(to, id);
+                    a.tab_sel = tab_selection_after_move(a.tab_sel, from, to);
+                    cx.notify();
+                }
+            });
+        });
+
+    if let Some(&doc_id) = app.tab_ids.get(sel) {
+        tv = tv.content(
+            div()
+                .p(px(16.0))
+                .flex()
+                .flex_col()
+                .gap(px(8.0))
+                .child(
+                    div()
+                        .text_size(px(20.0))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(format!("Document {doc_id}")),
+                )
+                .child(
+                    fluent_text(
+                        "This page is a function of the model's selection — the same view subtree follows it.",
+                    )
+                    .size(13.0),
+                ),
+        );
+    }
 
     div()
         .w_full()
@@ -197,59 +413,11 @@ pub fn render_tabview(
         .gap(px(20.0))
         .child(page_header(
             "TabView",
-            "Browser-style Fluent tabs with add, close, and reorder controls (matching oxent `on_move`).",
+            "Tabs live in the model: selection, close, and add update the retained control.",
         ))
-        .child(example_section(
-            "Add, switch, reorder (`<`/`>`), or close tabs.",
-            tab_view("tv-tabs", app.tabs.clone(), app.tab_sel)
-                .content(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(px(6.0))
-                        .child(fluent_text(format!("Tab: {active_title}")).style(TypeStyle::BodyStrong))
-                        .child(
-                            fluent_text("Each tab supports custom Fluent icons, close action, and position reordering.")
-                                .size(13.0)
-                                .secondary(),
-                        ),
-                )
-                .on_select(move |i, _, cx| {
-                    v_sel.update(cx, |a, cx| {
-                        a.tab_sel = i;
-                        cx.notify();
-                    });
-                })
-                .on_close(move |i, _, cx| {
-                    v_cls.update(cx, |a, cx| {
-                        if a.tabs.len() > 1 && i < a.tabs.len() {
-                            a.tabs.remove(i);
-                            if a.tab_sel >= a.tabs.len() {
-                                a.tab_sel = a.tabs.len() - 1;
-                            }
-                            cx.notify();
-                        }
-                    });
-                })
-                .on_add(move |_, cx| {
-                    v_add.update(cx, |a, cx| {
-                        let n = a.tab_counter;
-                        a.tab_counter += 1;
-                        a.tabs.push(TabItem::new(format!("Document {n}")).icon("OpenFile"));
-                        a.tab_sel = a.tabs.len() - 1;
-                        cx.notify();
-                    });
-                })
-                .on_move(move |from, to, _, cx| {
-                    v_mv.update(cx, |a, cx| {
-                        if from < a.tabs.len() && to < a.tabs.len() {
-                            let item = a.tabs.remove(from);
-                            a.tabs.insert(to, item);
-                            a.tab_sel = to;
-                            cx.notify();
-                        }
-                    });
-                }),
+        .child(example_plain(
+            "A TabView with closable tabs and an add button.",
+            div().w_full().child(tv),
             None,
         ))
         .into_any_element()

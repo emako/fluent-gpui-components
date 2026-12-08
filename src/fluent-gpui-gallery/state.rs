@@ -3,8 +3,8 @@ use std::collections::HashSet;
 use fluent_gpui_components::{
     CalendarDate, CheckState, ClockTime, ConnectedKind, DialogResult, NavPaneMode,
     NavTransitionKind, ProgressState, ReducedMotionOverride, SortDir, SplitViewDisplayMode,
-    SplitViewPlacement, TabItem, TextInputEvent, TextInputState, ThemeTransitionKind, TreeNode,
-    prop_mask, rgb_bytes,
+    SplitViewPlacement, TextInputEvent, TextInputState, ThemeTransitionKind, TreeNode, prop_mask,
+    rgb_bytes,
 };
 use gpui::{AppContext, Context, Entity, Hsla, Subscription};
 
@@ -123,14 +123,18 @@ pub struct GalleryApp {
     pub tip_actions: i32,
     pub tip_close_reason: i32,
 
-    // Navigation
-    pub crumbs: Vec<String>,
-    pub mini_nav_sel: usize,
-    pub mini_nav_compact: bool,
+    // Navigation (1:1 port of vendor/fluxent gallery_model.c)
+    pub breadcrumb_click: Option<usize>,
+    pub nav_demo_sel: usize,
+    pub nav_demo_mode: usize,
+    pub nav_demo_mode_open: bool,
+    pub nav_demo_hide_settings: bool,
+    pub nav_demo_hide_header: bool,
+    pub nav_demo_search: Entity<TextInputState>,
     pub selector_idx: usize,
-    pub tabs: Vec<TabItem>,
+    pub tab_ids: Vec<usize>,
     pub tab_sel: usize,
-    pub tab_counter: usize,
+    pub next_tab_id: usize,
 
     // Status & info
     pub badge_value: i32,
@@ -165,6 +169,7 @@ impl GalleryApp {
         let textbox_input = cx.new(|cx| TextInputState::new("Hello Fluent GPUI!", cx));
         let password_input = cx.new(|cx| TextInputState::new("QuickLookV5!", cx));
         let combo_edit_input = cx.new(|cx| TextInputState::new("", cx));
+        let nav_demo_search = cx.new(|cx| TextInputState::new("", cx));
 
         let subscriptions = vec![
             cx.subscribe(
@@ -189,6 +194,16 @@ impl GalleryApp {
             cx.subscribe(&password_input, |_, _, _: &TextInputEvent, cx| cx.notify()),
             cx.subscribe(&combo_edit_input, |_, _, _: &TextInputEvent, cx| {
                 cx.notify()
+            }),
+            cx.subscribe(&nav_demo_search, |this, _, event: &TextInputEvent, cx| {
+                if let TextInputEvent::Submit(text) = event {
+                    if text.eq_ignore_ascii_case("Documents") {
+                        this.nav_demo_sel = 2;
+                    } else if text.eq_ignore_ascii_case("Favorites") {
+                        this.nav_demo_sel = 3;
+                    }
+                }
+                cx.notify();
             }),
         ];
 
@@ -338,23 +353,17 @@ impl GalleryApp {
             tip_actions: 0,
             tip_close_reason: -1,
 
-            crumbs: vec![
-                "Home".into(),
-                "QuickLook".into(),
-                "src".into(),
-                "ui".into(),
-                "fluent-gpui-components".into(),
-            ],
-            mini_nav_sel: 0,
-            mini_nav_compact: false,
+            breadcrumb_click: None,
+            nav_demo_sel: 1,  // GALLERY_NAV_DEMO_HOME ("Home")
+            nav_demo_mode: 0, // LeftCompact
+            nav_demo_mode_open: false,
+            nav_demo_hide_settings: false,
+            nav_demo_hide_header: false,
+            nav_demo_search,
             selector_idx: 0,
-            tabs: vec![
-                TabItem::new("Overview").icon("Home"),
-                TabItem::new("Controls").icon("CheckboxComposite"),
-                TabItem::new("Theme").icon("Edit"),
-            ],
+            tab_ids: vec![1, 2, 3],
             tab_sel: 0,
-            tab_counter: 4,
+            next_tab_id: 4,
 
             badge_value: 5,
             infobar_open: [true; 4],

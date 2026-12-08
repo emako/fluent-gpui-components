@@ -98,8 +98,9 @@ impl Render for GalleryApp {
                 view_pane.update(cx, |a, cx| {
                     a.nav_mode = match a.nav_mode {
                         NavPaneMode::Left | NavPaneMode::Auto => NavPaneMode::Compact,
-                        NavPaneMode::Compact => NavPaneMode::Left,
-                        NavPaneMode::Top => NavPaneMode::Left,
+                        NavPaneMode::Compact | NavPaneMode::Minimal | NavPaneMode::Top => {
+                            NavPaneMode::Left
+                        }
                     };
                     cx.notify();
                 });
@@ -135,6 +136,7 @@ impl Render for GalleryApp {
         let shell = navigation_view("gallery-nav", nav_items, self.page as usize)
             .mode(self.nav_mode)
             .pane_width(276.0)
+            .window_title_bar(true)
             .search(search)
             .content(page_content)
             .on_select(move |idx, _, cx| {
