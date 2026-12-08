@@ -2990,6 +2990,12 @@ pub fn resolve_icon_glyph(name_or_glyph: &str) -> SharedString {
     if let Ok(index) = FLUENT_ICONS.binary_search_by_key(&name_or_glyph, |&(name, _)| name) {
         return SharedString::from(FLUENT_ICONS[index].1);
     }
+    if name_or_glyph.bytes().any(|b| b.is_ascii_uppercase()) {
+        let lower = name_or_glyph.to_ascii_lowercase();
+        if let Ok(index) = FLUENT_ICONS.binary_search_by_key(&lower.as_str(), |&(name, _)| name) {
+            return SharedString::from(FLUENT_ICONS[index].1);
+        }
+    }
     SharedString::from(name_or_glyph.to_string())
 }
 

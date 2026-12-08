@@ -1,10 +1,11 @@
 use fluent_gpui_components::{
-    ActiveFluentTheme, ButtonStyle, CommandBarItem, ConnectedKind, ConnectedRect, FluentAnimator,
-    ImageStretch, ImplicitTarget, MenuBarGroup, MenuFlyoutEntry, NavTransitionKind,
+    ActiveFluentTheme, ButtonStyle, CommandBarClosedDisplayMode, CommandBarItem,
+    CommandBarLabelPosition, ConnectedKind, ConnectedRect, DialogButton, DialogResult,
+    FluentAnimator, ImageStretch, ImplicitTarget, MenuBarGroup, MenuFlyoutEntry, NavTransitionKind,
     ReducedMotionOverride, ScaledTwoLineCard, ThemeTransitionKind, TransformedCard, TypeStyle,
-    anim_key, button, card, checkbox, command_bar, connected_shadow, content_dialog, fluent_image,
-    fluent_text, hyperlink_button, menu_bar, person_picture, prop_mask, rgb_bytes, rgba_u32,
-    teaching_tip,
+    anim_key, button, card, checkbox, command_bar, connected_shadow, content_dialog,
+    dropdown_button, fluent_image, fluent_text, hyperlink_button, menu_bar, person_picture,
+    prop_mask, repeat_button, rgb_bytes, rgba_u32, teaching_tip,
 };
 use gpui::{
     AnyElement, Context, ElementId, FontWeight, IntoElement, ParentElement, Styled, Window, canvas,
@@ -952,40 +953,120 @@ pub fn render_motion(
         .into_any_element()
 }
 
+const CB_COMMANDS: [&str; 10] = [
+    "Add", "Edit", "Share", "Save", "Delete", "Copy", "Cut", "Paste", "Settings", "Print",
+];
+
+/// 1:1 port of `vendor/fluxent/examples/gallery_decl/pages/menus/commandbar.c`.
 pub fn render_commandbar(
     app: &GalleryApp,
     _w: &mut Window,
     cx: &mut Context<GalleryApp>,
 ) -> AnyElement {
-    let primary = vec![
-        CommandBarItem::Button {
-            label: "Add".into(),
-            icon: "Add".into(),
-        },
-        CommandBarItem::Button {
-            label: "Edit".into(),
-            icon: "Edit".into(),
-        },
-        CommandBarItem::Button {
-            label: "Share".into(),
-            icon: "Share".into(),
-        },
-        CommandBarItem::Separator,
-        CommandBarItem::Toggle {
-            label: "Pin".into(),
-            icon: "Pin".into(),
-            checked: app.cmd_bold,
-        },
-        CommandBarItem::Toggle {
-            label: "Mute".into(),
-            icon: "Mute".into(),
-            checked: app.cmd_italic,
-        },
+    let status = match app.cmd_last {
+        Some(i) if i < CB_COMMANDS.len() => format!("You clicked: {}", CB_COMMANDS[i]),
+        _ => "Click a command.".to_string(),
+    };
+
+    let cmd = |i: usize, secondary: bool, accel: &str| {
+        let item = CommandBarItem::button(CB_COMMANDS[i], CB_COMMANDS[i]).secondary(secondary);
+        if accel.is_empty() {
+            item
+        } else {
+            item.accel(accel)
+        }
+    };
+
+    let bar_card = |bar: fluent_gpui_components::CommandBar, status: &str| {
+        card()
+            .w_full()
+            .gap(12.0)
+            .child(fluent_text(status.to_string()).size(14.0))
+            .child(bar)
+    };
+
+    // Bar 1: Labels show when open; secondary commands go to overflow menu.
+    let v1_act = cx.entity().clone();
+    let v1_open = cx.entity().clone();
+    let labeled_items = vec![
+        cmd(0, false, ""),
+        cmd(1, false, ""),
+        cmd(2, false, ""),
+        CommandBarItem::separator(),
+        CommandBarItem::toggle("Favorite", "Favorite", app.cmd_fav),
+        cmd(8, true, "Ctrl+I"),
+        cmd(9, true, "Ctrl+P"),
     ];
-    let secondary = ["Settings", "Print", "Export"];
-    let v1 = cx.entity().clone();
-    let v2 = cx.entity().clone();
-    let v3 = cx.entity().clone();
+    let labeled_bar = command_bar("cb-labeled", labeled_items)
+        .open(app.cmd_open)
+        .on_open(move |open, _, cx| {
+            v1_open.update(cx, |a, cx| {
+                a.cmd_open = open;
+                cx.notify();
+            });
+        })
+        .on_invoke(move |idx, _, cx| {
+            v1_act.update(cx, |a, cx| {
+                match idx {
+                    0 => a.cmd_last = Some(0),
+                    1 => a.cmd_last = Some(1),
+                    2 => a.cmd_last = Some(2),
+                    4 => a.cmd_fav = !a.cmd_fav,
+                    5 => a.cmd_last = Some(8),
+                    6 => a.cmd_last = Some(9),
+                    _ => {}
+                }
+                cx.notify();
+            });
+        });
+
+    // Bar 2: Labels on the right with dynamic overflow.
+    let v2_act = cx.entity().clone();
+    let dynamic_items = vec![
+        cmd(0, false, ""),
+        cmd(1, false, ""),
+        cmd(2, false, ""),
+        cmd(3, false, ""),
+        CommandBarItem::separator(),
+        cmd(4, false, ""),
+        cmd(5, false, ""),
+        cmd(6, false, ""),
+        cmd(7, false, ""),
+        CommandBarItem::toggle("Bold", "Font", app.cmd_bold).secondary(true),
+        cmd(8, true, "Ctrl+I"),
+    ];
+    let dynamic_bar = command_bar("cb-dynamic", dynamic_items)
+        .label_position(CommandBarLabelPosition::Right)
+        .dynamic_overflow(true)
+        .on_invoke(move |idx, _, cx| {
+            v2_act.update(cx, |a, cx| {
+                match idx {
+                    0..=3 => a.cmd_last = Some(idx),
+                    5..=8 => a.cmd_last = Some(idx - 1),
+                    9 => a.cmd_bold = !a.cmd_bold,
+                    10 => a.cmd_last = Some(8),
+                    _ => {}
+                }
+                cx.notify();
+            });
+        });
+
+    // Bar 3: Minimal closed display mode.
+    let v3_act = cx.entity().clone();
+    let minimal_items = vec![cmd(0, false, ""), cmd(1, false, ""), cmd(9, true, "Ctrl+P")];
+    let minimal_bar = command_bar("cb-minimal", minimal_items)
+        .closed_display_mode(CommandBarClosedDisplayMode::Minimal)
+        .on_invoke(move |idx, _, cx| {
+            v3_act.update(cx, |a, cx| {
+                match idx {
+                    0 => a.cmd_last = Some(0),
+                    1 => a.cmd_last = Some(1),
+                    2 => a.cmd_last = Some(9),
+                    _ => {}
+                }
+                cx.notify();
+            });
+        });
 
     div()
         .w_full()
@@ -994,59 +1075,52 @@ pub fn render_commandbar(
         .gap(px(20.0))
         .child(page_header(
             "CommandBar",
-            "App bar with primary icon/label commands, toggle commands, separators, and overflow menu.",
+            "A toolbar for primary commands, with secondary commands in an overflow menu.",
         ))
-        .child(example_section(
-            "Invoke primary or secondary overflow commands.",
-            command_bar("cb-demo", primary)
-                .secondary(secondary)
-                .overflow_open(app.cmd_overflow)
-                .on_primary(move |i, _, cx| {
-                    v1.update(cx, |a, cx| {
-                        match i {
-                            0 => a.cmd_last = "Add clicked".into(),
-                            1 => a.cmd_last = "Edit clicked".into(),
-                            2 => a.cmd_last = "Share clicked".into(),
-                            4 => {
-                                a.cmd_bold = !a.cmd_bold;
-                                a.cmd_last = format!("Pin: {}", a.cmd_bold);
-                            }
-                            5 => {
-                                a.cmd_italic = !a.cmd_italic;
-                                a.cmd_last = format!("Mute: {}", a.cmd_italic);
-                            }
-                            _ => {}
-                        }
-                        cx.notify();
-                    });
-                })
-                .on_secondary(move |i, _, cx| {
-                    let chosen = secondary[i].to_string();
-                    v2.update(cx, |a, cx| {
-                        a.cmd_last = format!("Overflow: {chosen}");
-                        a.cmd_overflow = false;
-                        cx.notify();
-                    });
-                })
-                .on_toggle_overflow(move |_, cx| {
-                    v3.update(cx, |a, cx| {
-                        a.cmd_overflow = !a.cmd_overflow;
-                        cx.notify();
-                    });
-                }),
-            Some(format!("Last command: {}", app.cmd_last)),
+        .child(example_plain(
+            "Labels show when the bar is open; secondary commands go to the overflow menu.",
+            bar_card(labeled_bar, &status),
+            None,
+        ))
+        .child(example_plain(
+            "Labels on the right with dynamic overflow. Narrow the window to move commands into the menu.",
+            bar_card(dynamic_bar, &status),
+            None,
+        ))
+        .child(example_plain(
+            "Minimal closed display mode.",
+            bar_card(minimal_bar, &status),
+            None,
         ))
         .into_any_element()
 }
 
+const MENU_CHOICES: [&str; 10] = [
+    "(nothing yet)",
+    "Send email",
+    "Open calendar",
+    "Print",
+    "File > New",
+    "File > Open...",
+    "File > Exit",
+    "Edit > Undo",
+    "Edit > Redo",
+    "Help > About",
+];
+
+/// 1:1 port of `vendor/fluxent/examples/gallery_decl/pages/menus/menubar.c`.
 pub fn render_menus(app: &GalleryApp, _w: &mut Window, cx: &mut Context<GalleryApp>) -> AnyElement {
+    let choice_idx = if app.menu_choice < MENU_CHOICES.len() {
+        app.menu_choice
+    } else {
+        0
+    };
     let groups = vec![
         MenuBarGroup {
             title: "File".into(),
             items: vec![
-                MenuFlyoutEntry::with_shortcut("New", Some("Add"), "Ctrl+N"),
-                MenuFlyoutEntry::with_shortcut("Open", Some("OpenFile"), "Ctrl+O"),
-                MenuFlyoutEntry::with_shortcut("Save", Some("Save"), "Ctrl+S"),
+                MenuFlyoutEntry::item("New"),
+                MenuFlyoutEntry::item("Open..."),
                 MenuFlyoutEntry::Separator,
                 MenuFlyoutEntry::item("Exit"),
             ],
@@ -1054,24 +1128,27 @@ pub fn render_menus(app: &GalleryApp, _w: &mut Window, cx: &mut Context<GalleryA
         MenuBarGroup {
             title: "Edit".into(),
             items: vec![
-                MenuFlyoutEntry::with_shortcut("Undo", Some("Undo"), "Ctrl+Z"),
-                MenuFlyoutEntry::with_shortcut("Cut", Some("Cut"), "Ctrl+X"),
-                MenuFlyoutEntry::with_shortcut("Copy", Some("Copy"), "Ctrl+C"),
-                MenuFlyoutEntry::with_shortcut("Paste", Some("Paste"), "Ctrl+V"),
+                MenuFlyoutEntry::with_icon("Undo", "Undo"),
+                MenuFlyoutEntry::with_icon("Redo", "Redo"),
             ],
         },
         MenuBarGroup {
-            title: "View".into(),
-            items: vec![
-                MenuFlyoutEntry::toggle("Word wrap", app.menu_word_wrap),
-                MenuFlyoutEntry::with_icon("Zoom in", "ZoomIn"),
-                MenuFlyoutEntry::with_icon("Zoom out", "ZoomOut"),
-            ],
+            title: "Help".into(),
+            items: vec![MenuFlyoutEntry::item("About")],
         },
     ];
-    let v_tog = cx.entity().clone();
-    let v_sel = cx.entity().clone();
-    let v_link = cx.entity().clone();
+
+    let dropdown_entries = vec![
+        MenuFlyoutEntry::with_icon("Send email", "Mail"),
+        MenuFlyoutEntry::with_icon("Open calendar", "Forward"),
+        MenuFlyoutEntry::Separator,
+        MenuFlyoutEntry::with_icon("Print", "Print"),
+    ];
+
+    let v_mb = cx.entity().clone();
+    let v_dd = cx.entity().clone();
+    let v_rep = cx.entity().clone();
+    let plural = if app.menu_repeats == 1 { "" } else { "s" };
 
     div()
         .w_full()
@@ -1080,167 +1157,142 @@ pub fn render_menus(app: &GalleryApp, _w: &mut Window, cx: &mut Context<GalleryA
         .gap(px(20.0))
         .child(page_header(
             "Menus & links",
-            "MenuBar, MenuFlyout with icons/shortcuts/toggles, and HyperlinkButton.",
+            "MenuBar and DropDownButton open flyout menus; RepeatButton fires while held; HyperlinkButton opens a URL.",
         ))
-        .child(example_section(
-            "Interactive MenuBar with dropdown MenuFlyouts.",
-            menu_bar("mb-demo", groups)
-                .open_group(app.menubar_open)
-                .on_toggle_group(move |open, _, cx| {
-                    v_tog.update(cx, |a, cx| {
-                        a.menubar_open = open;
-                        cx.notify();
-                    });
-                })
-                .on_select(move |gi, ii, _, cx| {
-                    v_sel.update(cx, |a, cx| {
-                        if gi == 2 && ii == 0 {
-                            a.menu_word_wrap = !a.menu_word_wrap;
-                            a.menu_last = format!("Word wrap -> {}", a.menu_word_wrap);
-                        } else {
-                            a.menu_last = format!("Menu {gi}, item {ii}");
-                        }
-                        a.menubar_open = None;
+        .child(example_plain(
+            "A MenuBar with File / Edit / Help menus.",
+            card().w_full().child(
+                menu_bar("mb-demo", groups).on_select(move |gi, ii, _, cx| {
+                    let mapped = match (gi, ii) {
+                        (0, 0) => 4,
+                        (0, 1) => 5,
+                        (0, 3) => 6,
+                        (1, 0) => 7,
+                        (1, 1) => 8,
+                        (2, 0) => 9,
+                        _ => 0,
+                    };
+                    v_mb.update(cx, |a, cx| {
+                        a.menu_choice = mapped;
                         cx.notify();
                     });
                 }),
-            Some(format!("Last menu item: {}", app.menu_last)),
+            ),
+            None,
         ))
         .child(example_section(
-            "HyperlinkButton.",
-            hyperlink_button("menus-link", "Open Fluent Design Guidelines").on_click(
-                move |_, cx| {
-                    v_link.update(cx, |a, cx| {
-                        a.menu_last = "HyperlinkButton clicked".into();
+            "A DropDownButton with a menu.",
+            dropdown_button("menus-dd-actions", "Actions").menu(
+                dropdown_entries,
+                move |idx, _, cx| {
+                    let mapped = match idx {
+                        0 => 1,
+                        1 => 2,
+                        3 => 3,
+                        _ => 0,
+                    };
+                    v_dd.update(cx, |a, cx| {
+                        a.menu_choice = mapped;
                         cx.notify();
                     });
                 },
+            ),
+            Some(format!("Last choice: {}", MENU_CHOICES[choice_idx])),
+        ))
+        .child(example_section(
+            "A RepeatButton keeps firing while pressed.",
+            repeat_button("menus-repeat", "Click and hold").on_click(move |_, cx| {
+                v_rep.update(cx, |a, cx| {
+                    a.menu_repeats += 1;
+                    cx.notify();
+                });
+            }),
+            Some(format!("Fired {} time{plural}", app.menu_repeats)),
+        ))
+        .child(example_plain(
+            "A HyperlinkButton opens the project page.",
+            card().w_full().items_start().child(
+                hyperlink_button("menus-link", "FluXent on GitHub")
+                    .url("https://github.com/Project-Xent"),
             ),
             None,
         ))
         .into_any_element()
 }
 
+/// 1:1 port of `vendor/fluxent/examples/gallery_decl/pages/dialogs/dialog.c`.
 pub fn render_dialog(
     app: &GalleryApp,
     _w: &mut Window,
     cx: &mut Context<GalleryApp>,
 ) -> AnyElement {
     let v_open = cx.entity().clone();
-    let v_prim = cx.entity().clone();
-    let v_sec = cx.entity().clone();
-    let v_cls = cx.entity().clone();
+    let v_res = cx.entity().clone();
 
-    let mut page = div()
+    let result_label = match app.dialog_result {
+        Some(DialogResult::None) => "Cancelled",
+        Some(DialogResult::Primary) => "Deleted",
+        Some(DialogResult::Secondary) => "Secondary",
+        None => "(none yet)",
+    };
+
+    div()
         .w_full()
         .flex()
         .flex_col()
         .gap(px(20.0))
         .child(page_header(
             "ContentDialog",
-            "Modal Fluent dialog surface with Primary, Secondary, and Close actions.",
+            "A modal dialog controlled by the model: open while a flag is true.",
         ))
         .child(example_section(
-            "Open a ContentDialog and choose an action.",
-            button("dlg-open", "Show ContentDialog")
-                .accent()
-                .on_click(move |_, cx| {
-                    v_open.update(cx, |a, cx| {
-                        a.dialog_open = true;
+            "A dialog with Delete / Cancel buttons. Cancel is the default.",
+            button("dlg-open", "Show dialog").on_click(move |_, cx| {
+                v_open.update(cx, |a, cx| {
+                    a.dialog_open = true;
+                    cx.notify();
+                });
+            }),
+            Some(format!("Last result: {result_label}")),
+        ))
+        .child(
+            content_dialog("dlg-main", "Delete file?")
+                .open(app.dialog_open)
+                .primary_text("Delete")
+                .close_text("Cancel")
+                .default_button(DialogButton::Close)
+                .width(400.0)
+                .content_height(56.0)
+                .body(
+                    fluent_text("This file will be permanently removed. This cannot be undone.")
+                        .size(14.0),
+                )
+                .on_result(move |res, _, cx| {
+                    v_res.update(cx, |a, cx| {
+                        a.dialog_open = false;
+                        a.dialog_result = Some(res);
                         cx.notify();
                     });
                 }),
-            Some(format!("Result: {}", app.dialog_result)),
-        ));
-
-    if app.dialog_open {
-        page = page.child(
-            content_dialog("dlg-main", "Save your work?")
-                .body(fluent_text(
-                    "Unsaved changes to QuickLook preview settings will be stored in your local profile.",
-                ))
-                .primary("Save", move |_, cx| {
-                    v_prim.update(cx, |a, cx| {
-                        a.dialog_result = "Saved (Primary)".into();
-                        a.dialog_open = false;
-                        cx.notify();
-                    });
-                })
-                .secondary("Don't save", move |_, cx| {
-                    v_sec.update(cx, |a, cx| {
-                        a.dialog_result = "Discarded (Secondary)".into();
-                        a.dialog_open = false;
-                        cx.notify();
-                    });
-                })
-                .close("Cancel", move |_, cx| {
-                    v_cls.update(cx, |a, cx| {
-                        a.dialog_result = "Cancelled (Close)".into();
-                        a.dialog_open = false;
-                        cx.notify();
-                    });
-                }),
-        );
-    }
-
-    page.into_any_element()
+        )
+        .into_any_element()
 }
 
+/// 1:1 port of `vendor/fluxent/examples/gallery_decl/pages/dialogs/teachtip.c`.
 pub fn render_teaching_tip(
     app: &GalleryApp,
     _w: &mut Window,
     cx: &mut Context<GalleryApp>,
 ) -> AnyElement {
-    let v_show = cx.entity().clone();
+    let v_toggle = cx.entity().clone();
     let v_act = cx.entity().clone();
     let v_cls = cx.entity().clone();
 
-    let mut body = div().flex().flex_col().gap(px(12.0)).child(
-        button(
-            "tip-toggle",
-            if app.tip_open {
-                "Hide TeachingTip"
-            } else {
-                "Show TeachingTip"
-            },
-        )
-        .on_click(move |_, cx| {
-            v_show.update(cx, |a, cx| {
-                a.tip_open = !a.tip_open;
-                a.tip_last = if a.tip_open {
-                    "Visible".into()
-                } else {
-                    "Hidden".into()
-                };
-                cx.notify();
-            });
-        }),
-    );
-
-    if app.tip_open {
-        body = body.child(
-            teaching_tip(
-                "tip-main",
-                "Try Instant QuickLook Preview",
-                "Press Space on any selected file in Explorer to inspect images, code, or PDFs with zero latency.",
-            )
-            .icon("Info")
-            .action("Try now", move |_, cx| {
-                v_act.update(cx, |a, cx| {
-                    a.tip_last = "Action invoked".into();
-                    a.tip_open = false;
-                    cx.notify();
-                });
-            })
-            .close("Dismiss", move |_, cx| {
-                v_cls.update(cx, |a, cx| {
-                    a.tip_last = "Dismissed".into();
-                    a.tip_open = false;
-                    cx.notify();
-                });
-            }),
-        );
-    }
+    let status = if app.tip_open {
+        "Tip is open."
+    } else {
+        "Tip is closed."
+    };
 
     div()
         .w_full()
@@ -1249,12 +1301,57 @@ pub fn render_teaching_tip(
         .gap(px(20.0))
         .child(page_header(
             "TeachingTip",
-            "Contextual callout card for onboarding tips and feature highlights.",
+            "A lightweight teaching surface with subtitle, action, and close affordances.",
         ))
         .child(example_section(
-            "Interactive TeachingTip callout.",
-            body,
-            Some(format!("Status: {}", app.tip_last)),
+            "Untargeted tip toggled from the model.",
+            button(
+                "tip-toggle",
+                if app.tip_open { "Hide tip" } else { "Show tip" },
+            )
+            .on_click(move |_, cx| {
+                v_toggle.update(cx, |a, cx| {
+                    a.tip_open = !a.tip_open;
+                    cx.notify();
+                });
+            }),
+            Some(status.to_string()),
+        ))
+        .child(
+            teaching_tip(
+                "tip-main",
+                "Welcome to FluXent",
+                "Explore the WinUI 3 control gallery.",
+            )
+            .open(app.tip_open)
+            .icon("Lightbulb")
+            .action_text("Got it")
+            .action_accent(true)
+            .untargeted(true)
+            .on_action(move |_, cx| {
+                v_act.update(cx, |a, cx| {
+                    a.tip_actions += 1;
+                    cx.notify();
+                });
+            })
+            .on_close_reason(move |reason, _, cx| {
+                v_cls.update(cx, |a, cx| {
+                    a.tip_open = false;
+                    a.tip_close_reason = reason.as_i32();
+                    cx.notify();
+                });
+            }),
+        )
+        .child(example_plain(
+            "Tip events.",
+            card().w_full().child(
+                fluent_text(format!(
+                    "Action clicks: {}. Last close reason: {}.",
+                    app.tip_actions, app.tip_close_reason
+                ))
+                .size(13.0),
+            ),
+            None,
         ))
         .into_any_element()
 }

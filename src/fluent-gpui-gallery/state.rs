@@ -1,9 +1,10 @@
 use std::collections::HashSet;
 
 use fluent_gpui_components::{
-    CalendarDate, CheckState, ClockTime, ConnectedKind, NavPaneMode, NavTransitionKind,
-    ProgressState, ReducedMotionOverride, SortDir, SplitViewDisplayMode, SplitViewPlacement,
-    TabItem, TextInputEvent, TextInputState, ThemeTransitionKind, TreeNode, prop_mask, rgb_bytes,
+    CalendarDate, CheckState, ClockTime, ConnectedKind, DialogResult, NavPaneMode,
+    NavTransitionKind, ProgressState, ReducedMotionOverride, SortDir, SplitViewDisplayMode,
+    SplitViewPlacement, TabItem, TextInputEvent, TextInputState, ThemeTransitionKind, TreeNode,
+    prop_mask, rgb_bytes,
 };
 use gpui::{AppContext, Context, Entity, Hsla, Subscription};
 
@@ -109,18 +110,18 @@ pub struct GalleryApp {
     pub conn_detail: bool,
     pub reduced_override: ReducedMotionOverride,
 
-    // Menus, dialogs & flyouts
+    // Menus, dialogs & flyouts (1:1 port of vendor/fluxent gallery_model.c)
+    pub cmd_last: Option<usize>,
+    pub cmd_open: bool,
+    pub cmd_fav: bool,
     pub cmd_bold: bool,
-    pub cmd_italic: bool,
-    pub cmd_overflow: bool,
-    pub cmd_last: String,
-    pub menubar_open: Option<usize>,
-    pub menu_last: String,
-    pub menu_word_wrap: bool,
+    pub menu_choice: usize,
+    pub menu_repeats: i32,
     pub dialog_open: bool,
-    pub dialog_result: String,
+    pub dialog_result: Option<DialogResult>,
     pub tip_open: bool,
-    pub tip_last: String,
+    pub tip_actions: i32,
+    pub tip_close_reason: i32,
 
     // Navigation
     pub crumbs: Vec<String>,
@@ -326,17 +327,17 @@ impl GalleryApp {
             conn_detail: false,
             reduced_override: ReducedMotionOverride::System,
 
-            cmd_bold: true,
-            cmd_italic: false,
-            cmd_overflow: false,
-            cmd_last: "None yet".into(),
-            menubar_open: None,
-            menu_last: "None yet".into(),
-            menu_word_wrap: true,
+            cmd_last: None,
+            cmd_open: false,
+            cmd_fav: false,
+            cmd_bold: false,
+            menu_choice: 0,
+            menu_repeats: 0,
             dialog_open: false,
-            dialog_result: "No decision yet".into(),
-            tip_open: true,
-            tip_last: "Visible".into(),
+            dialog_result: None,
+            tip_open: false,
+            tip_actions: 0,
+            tip_close_reason: -1,
 
             crumbs: vec![
                 "Home".into(),

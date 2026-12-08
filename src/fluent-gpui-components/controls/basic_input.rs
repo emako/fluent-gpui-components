@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::rc::Rc;
+use std::time::Duration;
 
 use gpui::{
     AnyElement, App, DispatchPhase, ElementId, Entity, FocusHandle, Focusable, FontWeight, Global,
@@ -11,10 +12,11 @@ use gpui::{
 };
 
 use crate::controls::layout::{scroll_bar, scroll_event_delta};
+use crate::controls::menus::{MenuFlyout, MenuFlyoutEntry};
 use crate::controls::primitives::{
     PopupAnimStyle, PopupPlacement, anchor_bounds_tracker, compute_combo_centered_layout,
-    compute_popup_position, control_chrome_layer, eval_popup_split_frame, step_popup_open_progress,
-    textbox_chrome_layer,
+    compute_popup_position, control_chrome_layer, eval_popup_menu_frame_directed,
+    eval_popup_split_frame, step_popup_open_progress, textbox_chrome_layer,
 };
 use crate::controls::text_input::TextInputState;
 use crate::icon::{font_icon, icon_optical_size, resolve_icon};
@@ -48,6 +50,8 @@ pub struct Button {
     style: ButtonStyle,
     enabled: bool,
     width: Option<f32>,
+    height: Option<f32>,
+    full_width: bool,
     on_click: Option<ClickCallback>,
 }
 
@@ -60,6 +64,8 @@ impl Button {
             style: ButtonStyle::Default,
             enabled: true,
             width: None,
+            height: None,
+            full_width: false,
             on_click: None,
         }
     }
@@ -91,6 +97,16 @@ impl Button {
 
     pub fn width(mut self, width: f32) -> Self {
         self.width = Some(width);
+        self
+    }
+
+    pub fn height(mut self, height: f32) -> Self {
+        self.height = Some(height);
+        self
+    }
+
+    pub fn full_width(mut self, full: bool) -> Self {
+        self.full_width = full;
         self
     }
 
@@ -236,6 +252,11 @@ impl RenderOnce for Button {
         }
         if let Some(w) = self.width {
             el = el.w(px(w));
+        } else if self.full_width {
+            el = el.w_full();
+        }
+        if let Some(h) = self.height {
+            el = el.h(px(h)).min_h(px(h));
         }
 
         if self.enabled {
@@ -342,15 +363,323 @@ pub fn toggle_button(id: impl Into<ElementId>, label: impl Into<SharedString>) -
     ToggleButton::new(id, label)
 }
 
-pub fn repeat_button(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Button {
-    Button::new(id, label)
+#[derive(Default)]
+struct RepeatEntry {
+    generation: u64,
+    active: bool,
+    inside: bool,
 }
 
-/// WinUI 3 `HyperlinkButton` control.
+#[derive(Default)]
+struct RepeatButtonStore {
+    entries: HashMap<u64, RepeatEntry>,
+}
+
+impl Global for RepeatButtonStore {}
+
+impl RepeatButtonStore {
+    fn ensure(cx: &mut App) -> &mut Self {
+        if !cx.has_global::<Self>() {
+            cx.set_global(Self::default());
+        }
+        cx.global_mut::<Self>()
+    }
+}
+
+fn spawn_repeat_loop(
+    key: u64,
+    token: u64,
+    delay_ms: u32,
+    interval_ms: u32,
+    cb: ClickCallback,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let delay = Duration::from_millis(delay_ms.max(10) as u64);
+    let interval = Duration::from_millis(interval_ms.max(10) as u64);
+    window
+        .spawn(cx, async move |async_cx| {
+            async_cx.background_executor().timer(delay).await;
+            loop {
+                let keep_going = async_cx
+                    .update(|window, cx| {
+                        let store = RepeatButtonStore::ensure(cx);
+                        let Some(entry) = store.entries.get(&key) else {
+                            return false;
+                        };
+                        if !entry.active || entry.generation != token {
+                            return false;
+                        }
+                        let should_fire = entry.inside;
+                        if should_fire {
+                            cb(window, cx);
+                            window.refresh();
+                        }
+                        true
+                    })
+                    .unwrap_or(false);
+                if !keep_going {
+                    break;
+                }
+                async_cx.background_executor().timer(interval).await;
+            }
+        })
+        .detach();
+}
+
+/// WinUI 3 `RepeatButton` ported 1-to-1 from `vendor/fluxent/src/controls/behavior/flux_repeat_button.c`.
+/// Fires immediately on pointer down, then repeats after `delay_ms` (default 400ms)
+/// every `interval_ms` (default 50ms) while pressed inside the button bounds.
+#[derive(IntoElement)]
+pub struct RepeatButton {
+    id: ElementId,
+    label: SharedString,
+    icon: Option<SharedString>,
+    style: ButtonStyle,
+    enabled: bool,
+    delay_ms: u32,
+    interval_ms: u32,
+    on_click: Option<ClickCallback>,
+}
+
+impl RepeatButton {
+    pub fn new(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Self {
+        Self {
+            id: id.into(),
+            label: label.into(),
+            icon: None,
+            style: ButtonStyle::Default,
+            enabled: true,
+            delay_ms: 400,
+            interval_ms: 50,
+            on_click: None,
+        }
+    }
+
+    pub fn icon(mut self, icon: impl Into<SharedString>) -> Self {
+        self.icon = Some(icon.into());
+        self
+    }
+
+    pub fn style(mut self, style: ButtonStyle) -> Self {
+        self.style = style;
+        self
+    }
+
+    pub fn accent(mut self) -> Self {
+        self.style = ButtonStyle::Accent;
+        self
+    }
+
+    pub fn subtle(mut self) -> Self {
+        self.style = ButtonStyle::Subtle;
+        self
+    }
+
+    pub fn enabled(mut self, enabled: bool) -> Self {
+        self.enabled = enabled;
+        self
+    }
+
+    pub fn delay_ms(mut self, delay_ms: u32) -> Self {
+        self.delay_ms = if delay_ms < 10 { 400 } else { delay_ms };
+        self
+    }
+
+    pub fn interval_ms(mut self, interval_ms: u32) -> Self {
+        self.interval_ms = if interval_ms < 10 { 50 } else { interval_ms };
+        self
+    }
+
+    pub fn on_click(mut self, f: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.on_click = Some(Rc::new(f));
+        self
+    }
+}
+
+impl RenderOnce for RepeatButton {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let key = anim_key(&self.id);
+        let theme = cx.fluent_theme();
+        let is_dark = theme.is_dark();
+        let colors = theme.colors.clone();
+        let pressed = FluentAnimator::global(cx)
+            .controls
+            .get(&key)
+            .map(|c| c.pressed)
+            .unwrap_or(false);
+        let st = FluentAnimator::step_control_states(key, self.enabled, false, false, window, cx);
+
+        let is_accent = self.style == ButtonStyle::Accent;
+        let is_subtle = self.style == ButtonStyle::Subtle;
+        let bg = if !self.enabled {
+            if is_accent {
+                colors.accent_disabled
+            } else if is_subtle {
+                gpui::transparent_black()
+            } else {
+                colors.ctrl_fill_disabled
+            }
+        } else if is_accent {
+            lerp_color(
+                lerp_color(colors.accent_default, colors.accent_secondary, st.hover),
+                colors.accent_tertiary,
+                st.press,
+            )
+        } else if is_subtle {
+            lerp_color(
+                lerp_color(
+                    gpui::transparent_black(),
+                    colors.subtle_fill_secondary,
+                    st.hover,
+                ),
+                colors.subtle_fill_tertiary,
+                st.press,
+            )
+        } else {
+            lerp_color(
+                lerp_color(
+                    colors.ctrl_fill_default,
+                    colors.ctrl_fill_secondary,
+                    st.hover,
+                ),
+                colors.ctrl_fill_tertiary,
+                st.press,
+            )
+        };
+        let fg = if !self.enabled {
+            if is_accent {
+                colors.text_on_accent_disabled
+            } else {
+                colors.text_disabled
+            }
+        } else if is_accent {
+            if pressed {
+                colors.text_on_accent_secondary
+            } else {
+                colors.text_on_accent_primary
+            }
+        } else if pressed {
+            colors.text_secondary
+        } else {
+            colors.text_primary
+        };
+
+        let use_elevation = self.enabled && !is_subtle && !pressed;
+        let flat_stroke = if is_subtle || (is_accent && !self.enabled) || (is_accent && pressed) {
+            gpui::transparent_black()
+        } else {
+            colors.ctrl_stroke_default
+        };
+
+        let mut el = div()
+            .id(self.id)
+            .relative()
+            .min_h(px(32.0))
+            .px(px(metrics::BTN_PAD_LEFT))
+            .pt(px(metrics::BTN_PAD_TOP))
+            .pb(px(metrics::BTN_PAD_BOTTOM))
+            .rounded(px(metrics::CORNER_RADIUS))
+            .flex()
+            .items_center()
+            .justify_center()
+            .gap(px(metrics::BTN_CONTENT_GAP))
+            .text_size(px(metrics::FONT_SIZE_DEFAULT))
+            .text_color(fg)
+            .flex_shrink_0()
+            .child(control_chrome_layer(
+                bg,
+                flat_stroke,
+                metrics::CORNER_RADIUS,
+                use_elevation,
+                is_accent,
+                is_dark,
+                colors,
+            ));
+
+        if self.enabled {
+            let delay_ms = self.delay_ms;
+            let interval_ms = self.interval_ms;
+            let cb_down = self.on_click.clone();
+            let cb_hover = self.on_click.clone();
+            el = el
+                .on_hover(move |h, w, cx| {
+                    FluentAnimator::set_hovered(key, *h, w, cx);
+                    let restart = {
+                        let store = RepeatButtonStore::ensure(cx);
+                        let entry = store.entries.entry(key).or_default();
+                        if !entry.active {
+                            entry.inside = *h;
+                            None
+                        } else if !*h {
+                            entry.inside = false;
+                            entry.generation = entry.generation.wrapping_add(1);
+                            None
+                        } else if !entry.inside {
+                            entry.inside = true;
+                            entry.generation = entry.generation.wrapping_add(1);
+                            Some(entry.generation)
+                        } else {
+                            None
+                        }
+                    };
+                    if let (Some(token), Some(cb)) = (restart, cb_hover.clone()) {
+                        spawn_repeat_loop(key, token, delay_ms, interval_ms, cb, w, cx);
+                    }
+                })
+                .on_mouse_down(MouseButton::Left, move |_: &MouseDownEvent, w, cx| {
+                    FluentAnimator::set_pressed(key, true, w, cx);
+                    let token = {
+                        let store = RepeatButtonStore::ensure(cx);
+                        let entry = store.entries.entry(key).or_default();
+                        entry.generation = entry.generation.wrapping_add(1);
+                        entry.active = true;
+                        entry.inside = true;
+                        entry.generation
+                    };
+                    if let Some(cb) = cb_down.clone() {
+                        cb(w, cx);
+                        spawn_repeat_loop(key, token, delay_ms, interval_ms, cb, w, cx);
+                    }
+                })
+                .on_mouse_up(MouseButton::Left, move |_: &MouseUpEvent, w, cx| {
+                    FluentAnimator::set_pressed(key, false, w, cx);
+                    let store = RepeatButtonStore::ensure(cx);
+                    if let Some(entry) = store.entries.get_mut(&key) {
+                        entry.active = false;
+                        entry.inside = false;
+                        entry.generation = entry.generation.wrapping_add(1);
+                    }
+                })
+                .on_mouse_up_out(MouseButton::Left, move |_: &MouseUpEvent, w, cx| {
+                    FluentAnimator::set_pressed(key, false, w, cx);
+                    let store = RepeatButtonStore::ensure(cx);
+                    if let Some(entry) = store.entries.get_mut(&key) {
+                        entry.active = false;
+                        entry.inside = false;
+                        entry.generation = entry.generation.wrapping_add(1);
+                    }
+                });
+        }
+
+        if let Some(icon) = self.icon {
+            el = el.child(font_icon(icon).size(16.0).color(fg));
+        }
+        el.child(self.label)
+    }
+}
+
+pub fn repeat_button(id: impl Into<ElementId>, label: impl Into<SharedString>) -> RepeatButton {
+    RepeatButton::new(id, label)
+}
+
+/// WinUI 3 `HyperlinkButton` ported 1-to-1 from `flux_control_record.c::flux_link_record`
+/// and `flux_hyperlink_action.c`.
 #[derive(IntoElement)]
 pub struct HyperlinkButton {
     id: ElementId,
     label: SharedString,
+    url: Option<SharedString>,
     enabled: bool,
     on_click: Option<ClickCallback>,
 }
@@ -360,9 +689,15 @@ impl HyperlinkButton {
         Self {
             id: id.into(),
             label: label.into(),
+            url: None,
             enabled: true,
             on_click: None,
         }
+    }
+
+    pub fn url(mut self, url: impl Into<SharedString>) -> Self {
+        self.url = Some(url.into());
+        self
     }
 
     pub fn enabled(mut self, enabled: bool) -> Self {
@@ -381,36 +716,47 @@ impl RenderOnce for HyperlinkButton {
         let key = anim_key(&self.id);
         let colors = cx.fluent_theme().colors.clone();
         let st = FluentAnimator::step_control_states(key, self.enabled, false, false, window, cx);
-        let bg = lerp_color(
+        let bg = if self.enabled {
             lerp_color(
-                gpui::transparent_black(),
-                colors.subtle_fill_secondary,
-                st.hover,
-            ),
-            colors.subtle_fill_tertiary,
-            st.press,
-        );
+                lerp_color(
+                    gpui::transparent_black(),
+                    colors.subtle_fill_secondary,
+                    st.hover,
+                ),
+                colors.subtle_fill_tertiary,
+                st.press,
+            )
+        } else {
+            gpui::transparent_black()
+        };
         let fg = if !self.enabled {
-            colors.accent_text_disabled
+            colors.text_disabled
         } else {
             lerp_color(
-                colors.accent_text_primary,
-                colors.accent_text_tertiary,
+                lerp_color(colors.accent_default, colors.accent_secondary, st.hover),
+                colors.accent_tertiary,
                 st.press,
             )
         };
 
         let mut el = div()
             .id(self.id)
-            .px(px(10.0))
-            .py(px(6.0))
+            .min_h(px(32.0))
+            .px(px(metrics::BTN_PAD_LEFT))
+            .pt(px(metrics::BTN_PAD_TOP))
+            .pb(px(metrics::BTN_PAD_BOTTOM))
             .rounded(px(metrics::CORNER_RADIUS))
             .bg(bg)
-            .text_size(px(14.0))
+            .flex()
+            .items_center()
+            .justify_center()
+            .text_size(px(metrics::FONT_SIZE_DEFAULT))
             .text_color(fg)
             .flex_shrink_0();
 
         if self.enabled {
+            let url = self.url.clone();
+            let on_click = self.on_click;
             el = el
                 .cursor_pointer()
                 .on_hover(move |h, w, cx| FluentAnimator::set_hovered(key, *h, w, cx))
@@ -422,12 +768,23 @@ impl RenderOnce for HyperlinkButton {
                 })
                 .on_mouse_up_out(MouseButton::Left, move |_: &MouseUpEvent, w, cx| {
                     FluentAnimator::set_pressed(key, false, w, cx);
+                })
+                .on_click(move |_, w, cx| {
+                    if let Some(ref u) = url {
+                        if !u.is_empty() {
+                            cx.open_url(u.as_ref());
+                        }
+                    }
+                    if let Some(ref cb) = on_click {
+                        cb(w, cx);
+                    }
                 });
-            if let Some(cb) = self.on_click {
-                el = el.on_click(move |_, w, cx| cb(w, cx));
-            }
         }
-        el.child(self.label)
+        let mut label_el = div().child(self.label);
+        if self.enabled {
+            label_el = label_el.underline();
+        }
+        el.child(label_el)
     }
 }
 
@@ -438,7 +795,34 @@ pub fn hyperlink_button(
     HyperlinkButton::new(id, label)
 }
 
-/// WinUI 3 `DropDownButton` with animated down-chevron bounce (`flux_rec_combo_chevron`).
+#[derive(Default)]
+struct DropDownMenuStore {
+    open: HashMap<u64, bool>,
+}
+
+impl Global for DropDownMenuStore {}
+
+impl DropDownMenuStore {
+    fn ensure(cx: &mut App) -> &mut Self {
+        if !cx.has_global::<Self>() {
+            cx.set_global(Self::default());
+        }
+        cx.global_mut::<Self>()
+    }
+
+    fn is_open(key: u64, cx: &App) -> bool {
+        cx.try_global::<Self>()
+            .and_then(|s| s.open.get(&key).copied())
+            .unwrap_or(false)
+    }
+
+    fn set_open(key: u64, open: bool, cx: &mut App) {
+        Self::ensure(cx).open.insert(key, open);
+    }
+}
+
+/// WinUI 3 `DropDownButton` ported 1-to-1 from `flux_button_record.c::flux_rec_build_dropdown`
+/// and `flux_host_menu.c`, with animated down-chevron bounce and optional integrated `MenuFlyout`.
 #[derive(IntoElement)]
 pub struct DropDownButton {
     id: ElementId,
@@ -446,6 +830,8 @@ pub struct DropDownButton {
     icon: Option<SharedString>,
     enabled: bool,
     on_click: Option<ClickCallback>,
+    menu_entries: Option<Vec<MenuFlyoutEntry>>,
+    on_select: Option<IndexCallback>,
 }
 
 impl DropDownButton {
@@ -456,6 +842,8 @@ impl DropDownButton {
             icon: None,
             enabled: true,
             on_click: None,
+            menu_entries: None,
+            on_select: None,
         }
     }
 
@@ -473,11 +861,24 @@ impl DropDownButton {
         self.on_click = Some(Rc::new(f));
         self
     }
+
+    /// Attach an integrated `MenuFlyout` that opens beneath the button with exact C
+    /// `flux_host_menu.c` placement (`PopupPlacement::Bottom`) and 250ms menu reveal.
+    pub fn menu(
+        mut self,
+        entries: Vec<MenuFlyoutEntry>,
+        on_select: impl Fn(usize, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.menu_entries = Some(entries);
+        self.on_select = Some(Rc::new(on_select));
+        self
+    }
 }
 
 impl RenderOnce for DropDownButton {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let key = anim_key(&self.id);
+        let id_str = self.id.to_string();
         let theme = cx.fluent_theme();
         let is_dark = theme.is_dark();
         let colors = theme.colors.clone();
@@ -509,19 +910,26 @@ impl RenderOnce for DropDownButton {
         } else {
             colors.text_primary
         };
+        let chev_color = if self.enabled {
+            colors.text_secondary
+        } else {
+            colors.text_disabled
+        };
         let use_elevation = self.enabled && !pressed;
+        let has_menu = self.menu_entries.is_some();
 
-        let mut el = div()
+        let mut btn = div()
             .id(self.id)
             .relative()
             .min_h(px(32.0))
-            .px(px(11.0))
-            .py(px(5.0))
+            .px(px(metrics::BTN_PAD_LEFT))
+            .pt(px(metrics::BTN_PAD_TOP))
+            .pb(px(metrics::BTN_PAD_BOTTOM))
             .rounded(px(metrics::CORNER_RADIUS))
             .flex()
             .items_center()
-            .gap(px(8.0))
-            .text_size(px(14.0))
+            .gap(px(metrics::BTN_CONTENT_GAP))
+            .text_size(px(metrics::FONT_SIZE_DEFAULT))
             .text_color(fg)
             .flex_shrink_0()
             .child(control_chrome_layer(
@@ -534,8 +942,13 @@ impl RenderOnce for DropDownButton {
                 colors,
             ));
 
+        if has_menu {
+            btn = btn.child(anchor_bounds_tracker(key));
+        }
+
         if self.enabled {
-            el = el
+            let on_click = self.on_click;
+            btn = btn
                 .on_hover(move |h, w, cx| FluentAnimator::set_hovered(key, *h, w, cx))
                 .on_mouse_down(MouseButton::Left, move |_: &MouseDownEvent, w, cx| {
                     FluentAnimator::set_pressed(key, true, w, cx);
@@ -545,20 +958,96 @@ impl RenderOnce for DropDownButton {
                 })
                 .on_mouse_up_out(MouseButton::Left, move |_: &MouseUpEvent, w, cx| {
                     FluentAnimator::set_pressed(key, false, w, cx);
+                })
+                .on_click(move |_, w, cx| {
+                    if has_menu {
+                        let next = !DropDownMenuStore::is_open(key, cx);
+                        DropDownMenuStore::set_open(key, next, cx);
+                        w.refresh();
+                    }
+                    if let Some(ref cb) = on_click {
+                        cb(w, cx);
+                    }
                 });
-            if let Some(cb) = self.on_click {
-                el = el.on_click(move |_, w, cx| cb(w, cx));
-            }
         }
         if let Some(icon) = self.icon {
-            el = el.child(font_icon(icon).size(16.0).color(fg));
+            btn = btn.child(font_icon(icon).size(16.0).color(fg));
         }
-        el.child(self.label).child(
+        btn = btn.child(self.label).child(
             div()
                 .relative()
                 .top(px(bounce_y))
-                .child(font_icon("ChevronDown").size(12.0).color(fg)),
-        )
+                .w(px(12.0))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(font_icon("ChevronDown").size(10.0).color(chev_color)),
+        );
+
+        let Some(entries) = self.menu_entries else {
+            return btn.into_any_element();
+        };
+
+        let is_open = self.enabled && DropDownMenuStore::is_open(key, cx);
+        let fly_id = ElementId::Name(format!("{id_str}-flyout").into());
+        let fly_key = anim_key(&fly_id);
+        let popup_anim =
+            step_popup_open_progress(fly_key, is_open, PopupAnimStyle::Menu, window, cx);
+
+        let mut wrap = div().relative().flex().items_center().child(btn);
+        if let Some((eased, _)) = popup_anim {
+            if let Some(anchor) = FluentAnimator::anchor_bounds(key, cx) {
+                let fly_w = MenuFlyout::measured_width(&entries);
+                let fly_h = MenuFlyout::estimated_height(&entries);
+                let pos = compute_popup_position(
+                    anchor,
+                    fly_w,
+                    fly_h,
+                    PopupPlacement::Bottom,
+                    window.viewport_size(),
+                );
+                let upward = pos.final_placement.is_top();
+                let reveal = eval_popup_menu_frame_directed(fly_h, eased, upward);
+                let draw_y = if upward && eased < 0.999 {
+                    pos.y + (fly_h - reveal.visible_h)
+                } else {
+                    pos.y
+                };
+                let on_select = self.on_select;
+                let mut mf = MenuFlyout::new(fly_id, entries)
+                    .width(fly_w)
+                    .upward(upward)
+                    .progress(eased);
+                if let Some(cb) = on_select {
+                    mf = mf.on_select(move |idx, w, cx| {
+                        DropDownMenuStore::set_open(key, false, cx);
+                        cb(idx, w, cx);
+                        w.refresh();
+                    });
+                }
+                let popup_wrap = div()
+                    .on_mouse_down_out(move |ev, w, cx| {
+                        if anchor.contains(&ev.position) {
+                            return;
+                        }
+                        DropDownMenuStore::set_open(key, false, cx);
+                        w.refresh();
+                    })
+                    .child(mf);
+                wrap = wrap.child(
+                    deferred(
+                        anchored()
+                            .position(point(px(pos.x), px(draw_y)))
+                            .snap_to_window()
+                            .child(popup_wrap),
+                    )
+                    .with_priority(10),
+                );
+            } else {
+                FluentAnimator::schedule_frame(window, cx);
+            }
+        }
+        wrap.into_any_element()
     }
 }
 
