@@ -1,29 +1,50 @@
 use fluent_gpui_components::{
     ActiveFluentTheme, ButtonStyle, CommandBarItem, ConnectedKind, ConnectedRect, FluentAnimator,
     ImageStretch, ImplicitTarget, MenuBarGroup, MenuFlyoutEntry, NavTransitionKind,
-    ReducedMotionOverride, ThemeTransitionKind, TypeStyle, anim_key, button, card, command_bar,
-    content_dialog, fluent_image, fluent_text, hyperlink_button, lerpf, menu_bar, person_picture,
-    prop_mask, radio_buttons, rgb_bytes, rgba_bytes, rgba_u32, teaching_tip,
+    ReducedMotionOverride, ScaledTwoLineCard, ThemeTransitionKind, TransformedCard, TypeStyle,
+    anim_key, button, card, checkbox, command_bar, connected_shadow, content_dialog, fluent_image,
+    fluent_text, hyperlink_button, menu_bar, person_picture, prop_mask, rgb_bytes, rgba_u32,
+    teaching_tip,
 };
 use gpui::{
-    AnyElement, Context, ElementId, FontWeight, IntoElement, ParentElement, Styled, Window, div, px,
+    AnyElement, Context, ElementId, FontWeight, IntoElement, ParentElement, Styled, Window, canvas,
+    div, px,
 };
 
-use crate::pages::home_settings::{example_section, page_header};
+use crate::gallery_assets;
+use crate::pages::home_settings::{example_plain, example_section, page_header};
 use crate::state::GalleryApp;
 
-pub fn render_image(app: &GalleryApp, _w: &mut Window, cx: &mut Context<GalleryApp>) -> AnyElement {
-    let modes = [
-        ImageStretch::None,
-        ImageStretch::Fill,
-        ImageStretch::Uniform,
-        ImageStretch::UniformToFill,
-    ];
-    let cur_idx = modes
-        .iter()
-        .position(|m| *m == app.image_stretch)
-        .unwrap_or(2);
-    let v = cx.entity().clone();
+fn labeled_image(img: impl IntoElement, caption: &str) -> gpui::Div {
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(6.0))
+        .child(img)
+        .child(fluent_text(caption.to_string()).size(12.0))
+}
+
+/// 1:1 port of `vendor/fluxent/examples/gallery_decl/pages/media/image.c`.
+pub fn render_image(
+    _app: &GalleryApp,
+    _w: &mut Window,
+    _cx: &mut Context<GalleryApp>,
+) -> AnyElement {
+    let source = gallery_assets::wallpaper();
+    let logo = gallery_assets::logo_svg();
+    let spinner = gallery_assets::spinner_gif();
+    let bounce = gallery_assets::bounce_apng();
+    let frame = gallery_assets::frame_png();
+
+    let stretch_col = |id: &str, stretch: ImageStretch, label: &str| {
+        labeled_image(
+            fluent_image(source.clone())
+                .id(id.to_string())
+                .size(180.0, 110.0)
+                .stretch(stretch),
+            label,
+        )
+    };
 
     div()
         .w_full()
@@ -32,40 +53,109 @@ pub fn render_image(app: &GalleryApp, _w: &mut Window, cx: &mut Context<GalleryA
         .gap(px(20.0))
         .child(page_header(
             "Image",
-            "Fluent image frame supporting None, Fill, Uniform, and UniformToFill stretch modes.",
+            "WIC-decoded images with the WinUI stretch modes.",
         ))
-        .child(example_section(
-            "Switch stretch mode to inspect how content fits the frame.",
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(14.0))
-                .child(
-                    radio_buttons("img-stretch", ["None", "Fill", "Uniform", "UniformToFill"])
-                        .horizontal(true)
-                        .selected(cur_idx)
-                        .on_select(move |i, _, cx| {
-                            v.update(cx, |a, cx| {
-                                a.image_stretch = modes[i];
-                                cx.notify();
-                            });
-                        }),
-                )
-                .child(
-                    fluent_image(260.0, 150.0)
-                        .stretch(app.image_stretch)
-                        .caption(app.image_stretch.label()),
-                ),
-            Some(format!("Stretch: {}", app.image_stretch.label())),
+        .child(example_plain(
+            "The same source under each Stretch mode.",
+            card().w_full().child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap(px(24.0))
+                    .child(stretch_col("img-s-uni", ImageStretch::Uniform, "Uniform"))
+                    .child(stretch_col("img-s-fill", ImageStretch::Fill, "Fill"))
+                    .child(stretch_col(
+                        "img-s-utf",
+                        ImageStretch::UniformToFill,
+                        "UniformToFill",
+                    )),
+            ),
+            None,
+        ))
+        .child(example_plain(
+            "No Width or Height: each image measures to its natural size once its header is decoded off the UI thread.",
+            card().w_full().child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_end()
+                    .gap(px(24.0))
+                    .child(labeled_image(
+                        fluent_image(logo.clone())
+                            .id("img-nat-svg")
+                            .stretch(ImageStretch::Uniform),
+                        "SVG",
+                    ))
+                    .child(labeled_image(
+                        fluent_image(spinner)
+                            .id("img-nat-gif")
+                            .stretch(ImageStretch::Uniform),
+                        "Animated GIF",
+                    ))
+                    .child(labeled_image(
+                        fluent_image(bounce)
+                            .id("img-nat-apng")
+                            .stretch(ImageStretch::Uniform),
+                        "APNG",
+                    ))
+                    .child(labeled_image(
+                        fluent_image(logo)
+                            .id("img-nat-svg-192")
+                            .size(192.0, 192.0)
+                            .stretch(ImageStretch::Uniform),
+                        "SVG at 192 × 192",
+                    )),
+            ),
+            None,
+        ))
+        .child(example_plain(
+            "NineGrid = 12: corners keep their size, edges and center stretch.",
+            card().w_full().child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap(px(24.0))
+                    .child(labeled_image(
+                        fluent_image(frame.clone())
+                            .id("img-9g-fill")
+                            .size(240.0, 80.0)
+                            .stretch(ImageStretch::Fill),
+                        "Fill",
+                    ))
+                    .child(labeled_image(
+                        fluent_image(frame)
+                            .id("img-9g-nine")
+                            .size(240.0, 80.0)
+                            .stretch(ImageStretch::Fill)
+                            .nine_grid_uniform(12.0),
+                        "Fill + NineGrid",
+                    )),
+            ),
+            None,
         ))
         .into_any_element()
 }
 
+fn avatar_labeled(caption: &str, avatar: impl IntoElement) -> impl IntoElement {
+    div()
+        .flex()
+        .flex_col()
+        .items_center()
+        .gap(px(8.0))
+        .child(avatar)
+        .child(fluent_text(caption.to_string()).size(12.0))
+}
+
+/// 1:1 port of `vendor/fluxent/examples/gallery_decl/pages/media/avatar.c`.
 pub fn render_person_picture(
-    _app: &GalleryApp,
+    app: &GalleryApp,
     _w: &mut Window,
-    _cx: &mut Context<GalleryApp>,
+    cx: &mut Context<GalleryApp>,
 ) -> AnyElement {
+    let v_dec = cx.entity().clone();
+    let v_inc = cx.entity().clone();
+    let v_grp = cx.entity().clone();
+
     div()
         .w_full()
         .flex()
@@ -73,33 +163,111 @@ pub fn render_person_picture(
         .gap(px(20.0))
         .child(page_header(
             "PersonPicture",
-            "Circular user avatars with automatic initials, deterministic Fluent colors, and badges.",
+            "A circular avatar that shows a profile photo, initials derived from a display name, or a placeholder glyph — with an optional badge.",
         ))
-        .child(example_section(
-            "Sizes, initials, icon fallback, and notification badges.",
+        .child(example_plain(
+            "Content modes.",
             div()
                 .flex()
                 .flex_wrap()
-                .items_center()
-                .gap(px(20.0))
-                .child(person_picture("Ada Lovelace").size(64.0).badge_number(3))
-                .child(person_picture("Grace Hopper").size(56.0).badge_icon("Accept"))
-                .child(person_picture("Linus Torvalds").size(48.0))
-                .child(person_picture("QuickLook").initials("QL").size(44.0))
-                .child(person_picture("").size(40.0)),
+                .items_start()
+                .gap(px(24.0))
+                .child(avatar_labeled("Display name", person_picture("John Smith")))
+                .child(avatar_labeled("Initials", person_picture("").initials("AB")))
+                .child(avatar_labeled("Placeholder", person_picture("")))
+                .child(avatar_labeled("Group", person_picture("").group(true))),
+            None,
+        ))
+        .child(example_plain(
+            "Badges.",
+            div()
+                .pt(px(4.0))
+                .flex()
+                .flex_wrap()
+                .items_start()
+                .gap(px(24.0))
+                .child(avatar_labeled(
+                    "Number",
+                    person_picture("Ada Lovelace")
+                        .badge_number(4)
+                        .badge_text("messages"),
+                ))
+                .child(avatar_labeled(
+                    "Overflow",
+                    person_picture("Grace Hopper").badge_number(128),
+                ))
+                .child(avatar_labeled(
+                    "Glyph",
+                    person_picture("Alan Turing").badge_glyph("Mail"),
+                ))
+                .child(avatar_labeled(
+                    "Image",
+                    person_picture("Katherine Johnson")
+                        .badge_image(gallery_assets::wallpaper())
+                        .badge_text("landscape photo"),
+                )),
+            None,
+        ))
+        .child(example_plain(
+            "Live badge + group toggle.",
+            card().w_full().gap(16.0).child(
+                div()
+                    .w_full()
+                    .pt(px(4.0))
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap(px(16.0))
+                    .child(
+                        person_picture("Fluxent User")
+                            .size(96.0)
+                            .badge_number(app.pp_badge)
+                            .group(app.pp_group),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .gap(px(12.0))
+                            .child(button("pp-badge-dec", "Badge -").on_click(move |_, cx| {
+                                v_dec.update(cx, |a, cx| {
+                                    a.pp_badge = (a.pp_badge - 1).max(0);
+                                    cx.notify();
+                                });
+                            }))
+                            .child(fluent_text(format!("Badge: {}", app.pp_badge)).size(13.0))
+                            .child(button("pp-badge-inc", "Badge +").on_click(move |_, cx| {
+                                v_inc.update(cx, |a, cx| {
+                                    a.pp_badge += 1;
+                                    cx.notify();
+                                });
+                            })),
+                    )
+                    .child(
+                        checkbox("pp-group", "Group mode")
+                            .checked(app.pp_group)
+                            .on_change(move |v, _, cx| {
+                                v_grp.update(cx, |a, cx| {
+                                    a.pp_group = v;
+                                    cx.notify();
+                                });
+                            }),
+                    ),
+            ),
             None,
         ))
         .into_any_element()
 }
 
-/// 1:1 interactive port of `vendor/oxent/oxent/examples/gallery/pages/motion.rs`
+/// 1:1 port of `vendor/fluxent/examples/gallery_decl/pages/shell/motion.c`
 /// driven at 60-120fps by `FluentAnimator` (`flux_motion_*.c` pure-Rust port).
 pub fn render_motion(
     app: &GalleryApp,
     window: &mut Window,
     cx: &mut Context<GalleryApp>,
 ) -> AnyElement {
-    let colors = cx.fluent_theme().colors.clone();
+    let is_dark = cx.fluent_theme().is_dark();
     let root_entity = cx.entity().clone();
 
     let pill = |id: &str,
@@ -121,7 +289,7 @@ pub fn render_motion(
             })
     };
 
-    // 1. Implicit Property Transitions (mid-flight retargeting on all 9 properties!)
+    // 1. Implicit Property Transitions (mid-flight retargeting on all 9 properties, with real 2D rotation & scale!)
     let imp_target = match app.imp_step {
         1 => ImplicitTarget {
             opacity: 0.72,
@@ -160,7 +328,7 @@ pub fn render_motion(
     let imp_key = anim_key(&ElementId::Name("motion-implicit-target".into()));
     let imp = FluentAnimator::step_implicit(imp_key, &imp_target, app.imp_mask, window, cx);
 
-    let implicit_sec = example_section(
+    let implicit_sec = example_plain(
         "Implicit Property Transitions (click states rapidly to verify mid-flight retargeting)",
         div()
             .w_full()
@@ -235,85 +403,134 @@ pub fn render_motion(
                     )),
             )
             .child(
-                div().relative().w_full().h(px(92.0)).child(
-                    div()
-                        .absolute()
-                        .left(px(imp.tx))
-                        .top(px(8.0 + imp.ty))
-                        .w(px(180.0 * imp.sx))
-                        .h(px(64.0 * imp.sy))
-                        .rounded(px(imp.corner_radius))
-                        .bg(imp.background)
-                        .border_2()
-                        .border_color(imp.border_color)
+                div().relative().w_full().h(px(104.0)).pt(px(8.0)).child(
+                    TransformedCard::new(180.0, 64.0, "Implicit Target")
+                        .translate(imp.tx, imp.ty)
+                        .scale(imp.sx, imp.sy)
+                        .rotation(imp.rotation)
+                        .corner_radius(imp.corner_radius)
+                        .background(imp.background)
+                        .border(imp.border_color, 1.5)
                         .opacity(imp.opacity)
-                        .px(px(14.0))
-                        .flex()
-                        .flex_col()
-                        .justify_center()
-                        .child(
-                            div()
-                                .text_size(px(13.0))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(rgb_bytes(255, 255, 255))
-                                .child("Implicit Target"),
-                        )
-                        .child(
-                            div()
-                                .text_size(px(11.0))
-                                .text_color(rgba_bytes(255, 255, 255, 0xd8))
-                                .child(format!(
-                                    "x:{:.0} s:{:.2} r:{:.0}px rot:{:.1}°",
-                                    imp.tx, imp.sx, imp.corner_radius, imp.rotation
-                                )),
-                        ),
+                        .font_size(13.0)
+                        .text_color(rgb_bytes(255, 255, 255))
+                        .align_center(true),
                 ),
             ),
         None,
     );
 
-    // 2. Enter, Exit & Reorder Theme Transitions (PVL stagger + retiring ghosts + reorder delta!)
+    // 2. Enter, Exit & Reorder Theme Transitions (PVL stagger + in-place retiring ghosts + 2D reorder delta!)
     let list_key = anim_key(&ElementId::Name("motion-theme-list".into()));
     let item_visuals = FluentAnimator::step_theme_list(
         list_key,
         &app.motion_items,
         app.theme_kind,
-        96.0,
+        84.0,
         window,
         cx,
     );
-    let mut items_row = div().flex().flex_wrap().gap(px(8.0)).min_h(px(48.0));
+
+    let mut live_row = div()
+        .w_full()
+        .flex()
+        .flex_wrap()
+        .gap(px(8.0))
+        .min_h(px(40.0));
+    let mut ghost_layer = div().absolute().inset_0();
+    let mut has_ghosts = false;
+
     for vis in item_visuals {
-        items_row = items_row.child(
+        if vis.retiring {
+            if let Some(rect) = vis.ghost_rect {
+                has_ghosts = true;
+                ghost_layer = ghost_layer.child(
+                    div()
+                        .absolute()
+                        .left(px(rect.x))
+                        .top(px(rect.y))
+                        .w(px(rect.w))
+                        .h(px(rect.h))
+                        .opacity(vis.opacity)
+                        .child(
+                            card()
+                                .w_full()
+                                .h_full()
+                                .px(px(12.0))
+                                .py(px(8.0))
+                                .child(fluent_text(format!("Item #{}", vis.id)).size(13.0)),
+                        ),
+                );
+            }
+            continue;
+        }
+        let item_id = vis.id;
+        let vis_tx = vis.tx;
+        let vis_ty = vis.ty;
+        live_row = live_row.child(
             div()
                 .relative()
                 .left(px(vis.tx))
                 .top(px(vis.ty))
                 .opacity(vis.opacity)
-                .w(px(88.0))
-                .h(px(38.0))
-                .rounded(px(6.0))
-                .bg(if vis.retiring {
-                    colors.info_error.bg
-                } else {
-                    colors.layer_alt
-                })
-                .border_1()
-                .border_color(colors.card_stroke_default)
-                .flex()
-                .items_center()
-                .justify_center()
-                .text_size(px(13.0))
-                .text_color(colors.text_primary)
-                .child(format!("Item #{}", vis.id)),
+                .child(
+                    card()
+                        .px(px(12.0))
+                        .py(px(8.0))
+                        .child(fluent_text(format!("Item #{}", vis.id)).size(13.0)),
+                )
+                .child(
+                    canvas(
+                        move |bounds, _, cx| {
+                            // Record the item's true un-offset layout slot for 2D reorder & ghost positioning.
+                            FluentAnimator::record_theme_list_item(
+                                list_key,
+                                item_id,
+                                f32::from(bounds.origin.x) - vis_tx,
+                                f32::from(bounds.origin.y) - vis_ty,
+                                f32::from(bounds.size.width),
+                                f32::from(bounds.size.height),
+                                cx,
+                            );
+                        },
+                        |_, _, _, _| {},
+                    )
+                    .absolute()
+                    .inset_0(),
+                ),
         );
+    }
+
+    let mut items_stage = div()
+        .relative()
+        .w_full()
+        .min_h(px(40.0))
+        .child(
+            canvas(
+                move |bounds, _, cx| {
+                    FluentAnimator::record_theme_list_container(
+                        list_key,
+                        f32::from(bounds.origin.x),
+                        f32::from(bounds.origin.y),
+                        f32::from(bounds.size.width),
+                        cx,
+                    );
+                },
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .inset_0(),
+        )
+        .child(live_row);
+    if has_ghosts {
+        items_stage = items_stage.child(ghost_layer);
     }
 
     let v_add = cx.entity().clone();
     let v_rem = cx.entity().clone();
     let v_shf = cx.entity().clone();
-    let enter_exit_sec = example_section(
-        "Enter, Exit & Reorder Theme Transitions (PVL stagger, unloading ghosts & reorder glide)",
+    let enter_exit_sec = example_plain(
+        "Enter, Exit & Reorder Theme Transitions (with PVL stagger & unloading ghost storage)",
         div()
             .w_full()
             .flex()
@@ -384,7 +601,7 @@ pub fn render_motion(
                         });
                     })),
             )
-            .child(items_row),
+            .child(items_stage),
         None,
     );
 
@@ -400,54 +617,40 @@ pub fn render_motion(
         cx,
     );
 
-    let subpage_card = |idx: usize, pose: fluent_gpui_components::FramePose| {
+    let subpage_card = |idx: usize, is_back: bool, pose: fluent_gpui_components::FramePose| {
         let title = SUB_TITLES[idx & 3];
-        let base_w = 460.0;
-        let base_h = 84.0;
-        let w = base_w * pose.scale;
-        let h = base_h * pose.scale;
-        let cx_off = (base_w - w) * 0.5;
-        let cy_off = (base_h - h) * 0.5;
-        div()
-            .absolute()
-            .left(px(pose.tx + cx_off))
-            .top(px(pose.ty + cy_off))
-            .w(px(w))
-            .h(px(h))
-            .opacity(pose.opacity)
-            .child(
-                card()
-                    .w_full()
-                    .h_full()
-                    .padding(14.0)
-                    .gap(4.0)
-                    .child(
-                        fluent_text(format!("Subpage {title}"))
-                            .style(TypeStyle::BodyStrong)
-                            .size(16.0),
-                    )
-                    .child(
-                        fluent_text(if app.frame_back {
-                            "Direction: Back"
-                        } else {
-                            "Direction: Forward"
-                        })
-                        .size(12.0)
-                        .secondary(),
-                    ),
-            )
+        let dir_text = if is_back {
+            "Direction: Back"
+        } else {
+            "Direction: Forward"
+        };
+        div().absolute().top_0().left_0().child(
+            ScaledTwoLineCard::new(480.0, 90.0, format!("Subpage {title}"), dir_text)
+                .translate(pose.tx, pose.ty)
+                .scale(pose.scale, pose.scale)
+                .opacity(pose.opacity)
+                .font_sizes(16.0, 12.0)
+                .padding(16.0, 14.0),
+        )
     };
 
     let v_fb = cx.entity().clone();
     let v_fn = cx.entity().clone();
-    let mut frame_stage = div().relative().w(px(480.0)).h(px(94.0)).overflow_hidden();
+    let mut frame_stage = div().relative().w(px(480.0)).h(px(90.0)).overflow_hidden();
     if let Some((out_key, out_pose)) = frame_sample.outgoing {
-        frame_stage =
-            frame_stage.child(subpage_card((out_key.saturating_sub(1)) as usize, out_pose));
+        frame_stage = frame_stage.child(subpage_card(
+            (out_key.saturating_sub(1)) as usize,
+            frame_sample.outgoing_back,
+            out_pose,
+        ));
     }
-    frame_stage = frame_stage.child(subpage_card(app.frame_page, frame_sample.incoming));
+    frame_stage = frame_stage.child(subpage_card(
+        app.frame_page,
+        app.frame_back,
+        frame_sample.incoming,
+    ));
 
-    let frame_sec = example_section(
+    let frame_sec = example_plain(
         "Frame NavigationTransitionInfo (all 6 WinUI transition kinds & Back direction)",
         div()
             .w_full()
@@ -523,17 +726,17 @@ pub fn render_motion(
         None,
     );
 
-    // 4. Connected Animation (Gravity dip & dynamic elevation shadow, Direct, Basic + Coordinated Details!)
+    // 4. Connected Animation (Gravity dip & dual-layer shadow, Direct, Basic + Coordinated Details!)
     let conn_key = anim_key(&ElementId::Name("motion-hero-flight".into()));
     let thumb_rect = ConnectedRect {
         x: 0.0,
-        y: 18.0,
+        y: 36.0,
         w: 96.0,
         h: 64.0,
     };
     let detail_rect = ConnectedRect {
         x: 244.0,
-        y: 8.0,
+        y: 18.0,
         w: 200.0,
         h: 100.0,
     };
@@ -548,76 +751,55 @@ pub fn render_motion(
     );
 
     let v_conn = cx.entity().clone();
-    let coord_opacity = if app.conn_detail {
-        flight.progress
-    } else {
-        1.0 - flight.progress
-    };
-    let coord_tx = if app.conn_detail {
-        lerpf(-24.0, 0.0, flight.progress)
-    } else {
-        0.0
-    };
-
-    let mut conn_stage = div().relative().w(px(480.0)).h(px(164.0));
+    let mut conn_stage = div().relative().w_full().h(px(140.0));
 
     if app.conn_detail {
+        let coord_dst = ConnectedRect {
+            x: 0.0,
+            y: 44.0,
+            w: 220.0,
+            h: 48.0,
+        };
+        let cp = flight.coord_pose(coord_dst);
         conn_stage = conn_stage.child(
-            div()
-                .absolute()
-                .left(px(coord_tx))
-                .top(px(28.0))
-                .w(px(220.0))
-                .opacity(coord_opacity)
-                .flex()
-                .flex_col()
-                .gap(px(4.0))
-                .child(
-                    fluent_text("Coordinated Details")
-                        .style(TypeStyle::BodyStrong)
-                        .size(15.0),
+            div().absolute().top_0().left_0().child(
+                ScaledTwoLineCard::new(
+                    coord_dst.w,
+                    coord_dst.h,
+                    "Coordinated Details",
+                    "Flies along alongside the hero element",
                 )
-                .child(
-                    fluent_text("Flies smoothly alongside the hero element")
-                        .size(12.0)
-                        .secondary(),
-                ),
+                .card_surface(false)
+                .pivot_origin()
+                .translate(cp.x, cp.y)
+                .scale(cp.scale_x, cp.scale_y)
+                .opacity(cp.opacity)
+                .font_sizes(15.0, 12.0)
+                .padding(0.0, 0.0),
+            ),
         );
     } else {
         conn_stage = conn_stage.child(
             div()
                 .absolute()
-                .left(px(116.0))
-                .top(px(40.0))
-                .opacity(if flight.active {
-                    1.0 - flight.progress
-                } else {
-                    1.0
-                })
+                .left(px(112.0))
+                .top(px(58.0))
+                .opacity(if flight.active { flight.progress } else { 1.0 })
                 .child(
-                    fluent_text(
-                        "Thumbnail state — pick Gravity / Direct / Basic and click Expand detail",
-                    )
-                    .size(12.0)
-                    .secondary(),
+                    fluent_text("Thumbnail state - select a mode and click Expand detail")
+                        .size(12.0),
                 ),
         );
     }
 
-    // Dynamic Z elevation shadow matching `flux_motion_paint_shadow`!
+    // Exact dual-layer Z elevation shadow matching `flux_motion_paint_shadow`.
     if flight.shadow_z > 0.5 {
-        let dir_off = flight.shadow_z * 0.4;
-        let dir_pad = flight.shadow_z * 0.35;
-        conn_stage = conn_stage.child(
-            div()
-                .absolute()
-                .left(px(flight.rect.x - dir_pad))
-                .top(px(flight.rect.y + dir_off - dir_pad * 0.5))
-                .w(px(flight.rect.w + dir_pad * 2.0))
-                .h(px(flight.rect.h + dir_pad * 1.5))
-                .rounded(px(10.0 + dir_pad * 0.5))
-                .bg(rgba_bytes(0, 0, 0, (flight.shadow_z * 1.4).min(56.0) as u8)),
-        );
+        conn_stage = conn_stage.child(connected_shadow(
+            flight.shadow_rect,
+            flight.shadow_z,
+            10.0,
+            is_dark,
+        ));
     }
 
     conn_stage = conn_stage.child(
@@ -629,9 +811,8 @@ pub fn render_motion(
             .h(px(flight.rect.h))
             .rounded(px(10.0))
             .bg(rgba_u32(0x0078_D4E0))
-            .border_1()
-            .border_color(rgba_u32(0x60CD_FFCC))
-            .p(px(12.0))
+            .px(px(12.0))
+            .py(px(10.0))
             .flex()
             .items_start()
             .child(
@@ -643,7 +824,7 @@ pub fn render_motion(
             ),
     );
 
-    let connected_sec = example_section(
+    let connected_sec = example_plain(
         "Connected Animation (Gravity dip & shadow, Direct, Basic + coordinated elements)",
         div()
             .w_full()
@@ -697,11 +878,12 @@ pub fn render_motion(
 
     // 5. Reduced Motion (UISettings.AnimationsEnabled override)
     let anim_active = FluentAnimator::global(cx).animations_enabled();
-    let reduced_sec = example_section(
+    let reduced_sec = example_plain(
         "Reduced Motion (UISettings.AnimationsEnabled)",
         div()
             .flex()
             .flex_wrap()
+            .items_center()
             .gap(px(8.0))
             .child(pill(
                 "rm-sys",
@@ -729,15 +911,28 @@ pub fn render_motion(
                     a.reduced_override = ReducedMotionOverride::ForceOn;
                     FluentAnimator::set_override(ReducedMotionOverride::ForceOn, cx);
                 }),
-            )),
-        Some(
-            if anim_active {
-                "Active: Enabled"
-            } else {
-                "Active: Reduced Motion (Disabled)"
-            }
-            .into(),
-        ),
+            ))
+            .child(
+                div()
+                    .w(px(260.0))
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.0))
+                    .child(
+                        fluent_text("Output:")
+                            .style(TypeStyle::BodyStrong)
+                            .size(12.0),
+                    )
+                    .child(
+                        fluent_text(if anim_active {
+                            "Active: Enabled"
+                        } else {
+                            "Active: Reduced Motion (Disabled)"
+                        })
+                        .size(14.0),
+                    ),
+            ),
+        None,
     );
 
     div()
@@ -747,7 +942,7 @@ pub fn render_motion(
         .gap(px(20.0))
         .child(page_header(
             "Motion",
-            "Implicit property transitions, enter/exit/reorder theme transitions, Frame NavigationTransitionInfo, ConnectedAnimation, and Reduced Motion — 1:1 port of vendor/fluxent.",
+            "Implicit property transitions, enter/exit/reorder theme transitions, Frame NavigationTransitionInfo, ConnectedAnimation, and UISettings.AnimationsEnabled.",
         ))
         .child(implicit_sec)
         .child(enter_exit_sec)

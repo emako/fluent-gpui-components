@@ -16,14 +16,14 @@ pub use icon::{
 };
 pub use motion::{
     ANIM_EPS, ANIM_FAST_SECS, ANIM_NORMAL_SECS, ANIM_PRESS_SECS, ANIM_SLOW_SECS, ColorTween,
-    ConnectedFlightSample, ConnectedKind, ConnectedRect, Easing, FluentAnimator, FramePose,
-    FrameTransitionSample, ImplicitTarget, ImplicitValues, MotionTween, NavIndicatorVisual,
-    NavTransitionKind, ReducedMotionOverride, SCROLL_ACTIVITY_FADE_SECS, SCROLL_ACTIVITY_HOLD_SECS,
-    SCROLL_EDGE_HOVER_PX, SCROLL_EXPANSION_RATE, SCROLL_WHEEL_DURATION_SECS,
-    SCROLLBAR_SMALL_CHANGE, SmoothScrollState, StateAnimValues, ThemeItemVisual,
-    ThemeTransitionKind, anim_key, chevron, cubic_bezier, curves, ease_out_cubic, ease_out_quad,
-    eval_frame_pose, exp_in, exp_out, frame_duration_for, lerp_color, lerpf, motion_seg,
-    nav_transition, prop_mask,
+    ConnectedCoordPose, ConnectedFlightSample, ConnectedKind, ConnectedRect, Easing,
+    FluentAnimator, FramePose, FrameTransitionSample, ImplicitTarget, ImplicitValues, MotionTween,
+    NavIndicatorVisual, NavTransitionKind, ReducedMotionOverride, SCROLL_ACTIVITY_FADE_SECS,
+    SCROLL_ACTIVITY_HOLD_SECS, SCROLL_EDGE_HOVER_PX, SCROLL_EXPANSION_RATE,
+    SCROLL_WHEEL_DURATION_SECS, SCROLLBAR_SMALL_CHANGE, SmoothScrollState, StateAnimValues,
+    ThemeItemLayout, ThemeItemVisual, ThemeTransitionKind, anim_key, chevron, cubic_bezier, curves,
+    ease_out_cubic, ease_out_quad, eval_frame_pose, exp_in, exp_out, frame_duration_for,
+    lerp_color, lerpf, motion_seg, nav_transition, prop_mask, query_system_animations_enabled,
 };
 pub use theme::{
     ActiveFluentTheme, Backdrop, FlowDirection, FluentTheme, FluentThemeColors, SeverityPalette,
@@ -39,4 +39,5 @@ pub fn init(cx: &mut gpui::App) {
     ]);
     FluentTheme::init(cx);
     FluentAnimator::init(cx);
+    FluentImageStore::init(cx);
 }

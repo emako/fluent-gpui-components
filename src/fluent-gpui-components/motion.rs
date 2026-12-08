@@ -89,6 +89,33 @@ pub enum ConnectedKind {
     Basic,
 }
 
+/// Query OS reduced-motion setting (`SPI_GETCLIENTAREAANIMATION` on Windows),
+/// matching `vendor/fluxent/src/theme/flux_theme_manager.c::theme_query_system_animations`.
+pub fn query_system_animations_enabled() -> bool {
+    #[cfg(target_os = "windows")]
+    {
+        const SPI_GETCLIENTAREAANIMATION: u32 = 0x1042;
+        #[link(name = "user32")]
+        unsafe extern "system" {
+            fn SystemParametersInfoW(
+                ui_action: u32,
+                ui_param: u32,
+                pv_param: *mut i32,
+                f_win_ini: u32,
+            ) -> i32;
+        }
+        let mut enabled: i32 = 1;
+        unsafe {
+            let _ = SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &mut enabled, 0);
+        }
+        enabled != 0
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        true
+    }
+}
+
 /// Reduced-motion override matching `flux_set_animations_override`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ReducedMotionOverride {
@@ -1615,7 +1642,9 @@ pub fn eval_frame_pose(
 pub struct FrameTransitionState {
     pub initialized: bool,
     pub current_key: u64,
+    pub current_back: bool,
     pub outgoing_key: Option<u64>,
+    pub outgoing_back: bool,
     pub kind: NavTransitionKind,
     pub is_back: bool,
     pub start_time: f64,
@@ -1627,6 +1656,7 @@ pub struct FrameTransitionState {
 pub struct FrameTransitionSample {
     pub incoming: FramePose,
     pub outgoing: Option<(u64, FramePose)>,
+    pub outgoing_back: bool,
     pub active: bool,
 }
 
@@ -1642,19 +1672,25 @@ impl FrameTransitionState {
         if !self.initialized {
             self.initialized = true;
             self.current_key = page_key;
+            self.current_back = is_back;
             self.outgoing_key = None;
+            self.outgoing_back = is_back;
             return FrameTransitionSample {
                 incoming: FramePose::default(),
                 outgoing: None,
+                outgoing_back: is_back,
                 active: false,
             };
         }
 
         if page_key != self.current_key {
             let prev = self.current_key;
+            let prev_back = self.current_back;
             self.current_key = page_key;
+            self.current_back = is_back;
             if animate && kind != NavTransitionKind::Suppress {
                 self.outgoing_key = Some(prev);
+                self.outgoing_back = prev_back;
                 self.kind = kind;
                 self.is_back = is_back;
                 self.start_time = now;
@@ -1674,6 +1710,7 @@ impl FrameTransitionState {
             return FrameTransitionSample {
                 incoming: FramePose::default(),
                 outgoing: None,
+                outgoing_back: self.outgoing_back,
                 active: false,
             };
         }
@@ -1701,6 +1738,7 @@ impl FrameTransitionState {
         FrameTransitionSample {
             incoming,
             outgoing,
+            outgoing_back: self.outgoing_back,
             active: in_active || out_active,
         }
     }
@@ -1715,12 +1753,62 @@ pub struct ConnectedRect {
     pub h: f32,
 }
 
+/// Interpolated pose for a coordinated element flying alongside a connected hero,
+/// matching `flux_motion_connected.c::resolve_flight_coords` + `collect_coords_for_flight`.
+#[derive(Clone, Copy, Debug)]
+pub struct ConnectedCoordPose {
+    pub x: f32,
+    pub y: f32,
+    pub scale_x: f32,
+    pub scale_y: f32,
+    pub opacity: f32,
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct ConnectedFlightSample {
     pub rect: ConnectedRect,
+    pub shadow_rect: ConnectedRect,
     pub shadow_z: f32,
     pub progress: f32,
+    pub linear_progress: f32,
+    pub src: ConnectedRect,
+    pub dst: ConnectedRect,
     pub active: bool,
+}
+
+impl ConnectedFlightSample {
+    /// Compute the exact coordinated-element pose for a target rect `coord_dst`,
+    /// ported 1:1 from `flux_motion_connected.c::resolve_flight_coords` & `collect_coords_for_flight`.
+    pub fn coord_pose(&self, coord_dst: ConnectedRect) -> ConnectedCoordPose {
+        if !self.active
+            || self.dst.w <= 0.0
+            || self.dst.h <= 0.0
+            || coord_dst.w <= 0.0
+            || coord_dst.h <= 0.0
+        {
+            return ConnectedCoordPose {
+                x: coord_dst.x,
+                y: coord_dst.y,
+                scale_x: 1.0,
+                scale_y: 1.0,
+                opacity: 1.0,
+            };
+        }
+        let sx = self.src.w / self.dst.w;
+        let sy = self.src.h / self.dst.h;
+        let start_x = self.src.x + (coord_dst.x - self.dst.x) * sx;
+        let start_y = self.src.y + (coord_dst.y - self.dst.y) * sy;
+        let start_w = coord_dst.w * sx;
+        let start_h = coord_dst.h * sy;
+        let p = self.progress;
+        ConnectedCoordPose {
+            x: lerpf(start_x, coord_dst.x, p),
+            y: lerpf(start_y, coord_dst.y, p),
+            scale_x: lerpf(start_w / coord_dst.w, 1.0, p),
+            scale_y: lerpf(start_h / coord_dst.h, 1.0, p),
+            opacity: p,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default)]
@@ -1752,8 +1840,12 @@ impl ConnectedFlightState {
             self.active = false;
             return ConnectedFlightSample {
                 rect: target,
+                shadow_rect: target,
                 shadow_z: 0.0,
                 progress: 1.0,
+                linear_progress: 1.0,
+                src: target,
+                dst: target,
                 active: false,
             };
         }
@@ -1782,8 +1874,12 @@ impl ConnectedFlightState {
         if !self.active {
             return ConnectedFlightSample {
                 rect: target,
+                shadow_rect: target,
                 shadow_z: 0.0,
                 progress: 1.0,
+                linear_progress: 1.0,
+                src: target,
+                dst: target,
                 active: false,
             };
         }
@@ -1804,8 +1900,12 @@ impl ConnectedFlightState {
             self.active = false;
             return ConnectedFlightSample {
                 rect: dst,
+                shadow_rect: dst,
                 shadow_z: 0.0,
                 progress: 1.0,
+                linear_progress: 1.0,
+                src,
+                dst,
                 active: false,
             };
         }
@@ -1816,6 +1916,8 @@ impl ConnectedFlightState {
             cubic_bezier(lin, 0.8, 0.0, 0.2, 1.0)
         };
 
+        // Exact `eval_gravity_dip` + `uniform_scale` check from `flux_motion_connected.c:50-69, 331`.
+        let uniform_scale = (src.w - dst.w).abs() < 1.0 && (src.h - dst.h).abs() < 1.0;
         let (dip_y, dip_z, dip_s) = if self.kind == ConnectedKind::Gravity {
             let t_peak = 0.66;
             let arc = if lin <= t_peak {
@@ -1823,15 +1925,20 @@ impl ConnectedFlightState {
             } else {
                 1.0 - cubic_bezier((lin - t_peak) / (1.0 - t_peak), 0.45, 0.0, 0.55, 1.0)
             };
-            (80.0 * arc, 32.0 * arc, 1.0 + 0.08 * arc)
+            let s = if uniform_scale { 1.0 + 0.1 * arc } else { 1.0 };
+            (80.0 * arc, 32.0 * arc, s)
         } else {
             (0.0, 0.0, 1.0)
         };
 
-        let cur_w = lerpf(src.w, dst.w, p) * dip_s;
-        let cur_h = lerpf(src.h, dst.h, p) * dip_s;
+        let base_w = lerpf(src.w, dst.w, p);
+        let base_h = lerpf(src.h, dst.h, p);
+        let cur_w = base_w * dip_s;
+        let cur_h = base_h * dip_s;
         let cur_x = lerpf(src.x, dst.x, p);
         let cur_y = lerpf(src.y, dst.y, p) + dip_y;
+        let sh_x = cur_x - (cur_w - base_w) * 0.5;
+        let sh_y = cur_y - (cur_h - base_h) * 0.5;
 
         ConnectedFlightSample {
             rect: ConnectedRect {
@@ -1840,11 +1947,29 @@ impl ConnectedFlightState {
                 w: cur_w,
                 h: cur_h,
             },
+            shadow_rect: ConnectedRect {
+                x: sh_x,
+                y: sh_y,
+                w: cur_w,
+                h: cur_h,
+            },
             shadow_z: dip_z,
             progress: p,
+            linear_progress: lin,
+            src,
+            dst,
             active: true,
         }
     }
+}
+
+/// Measured item box relative to the list container, used for 2D reorder delta & ghost placement.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ThemeItemLayout {
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
 }
 
 /// Exact port of `flux_motion_lifecycle.c` (Enter/Exit PVL stagger, Retiring ghosts, Reorder delta glide).
@@ -1855,6 +1980,7 @@ pub struct ThemeItemVisual {
     pub tx: f32,
     pub ty: f32,
     pub retiring: bool,
+    pub ghost_rect: Option<ThemeItemLayout>,
 }
 
 #[derive(Clone, Debug)]
@@ -1867,26 +1993,104 @@ struct ThemeItemAnim {
     reorder: bool,
 }
 
+#[derive(Clone, Debug)]
+struct ThemeRetiringGhost {
+    id: i32,
+    anim: ThemeItemAnim,
+    rect: Option<ThemeItemLayout>,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct ThemeTransitionListState {
     known_slots: HashMap<i32, usize>,
+    item_layouts: HashMap<i32, ThemeItemLayout>,
+    container_origin: (f32, f32),
+    container_width: f32,
     anims: HashMap<i32, ThemeItemAnim>,
-    retiring: Vec<(i32, ThemeItemAnim)>,
+    retiring: Vec<ThemeRetiringGhost>,
 }
 
 impl ThemeTransitionListState {
     fn stagger_delay(idx: usize) -> f64 {
-        // PVL stagger: 40ms base, 0.85 reduction factor, 240ms cap
-        let mut total = 0.0;
-        let mut step = 0.040;
+        // PVL stagger matching `flux_theme_anim.c::flux_themeanim_stagger_delay`:
+        // 40ms base, 0.85 reduction factor, 240ms cap.
+        let mut step = 40.0_f64;
+        let mut total = step;
         for _ in 0..idx {
-            total += step;
             step *= 0.85;
-            if total >= 0.240 {
-                return 0.240;
-            }
+            total += step;
         }
-        total
+        total.min(240.0) / 1000.0
+    }
+
+    /// Exact port of `flux_motion_lifecycle.c::reorder_remaining_offset`.
+    fn reorder_remaining_offset(a: &ThemeItemAnim, now: f64) -> (f32, f32) {
+        if !a.reorder {
+            return (0.0, 0.0);
+        }
+        let el = now - a.start_time - a.delay;
+        if el >= a.duration {
+            return (0.0, 0.0);
+        }
+        let p = if el <= 0.0 {
+            0.0
+        } else {
+            cubic_bezier((el / a.duration) as f32, 0.1, 0.9, 0.2, 1.0)
+        };
+        let scale = 1.0 - p;
+        (a.from_x * scale, a.from_y * scale)
+    }
+
+    pub fn record_container(&mut self, origin_x: f32, origin_y: f32, width: f32) {
+        self.container_origin = (origin_x, origin_y);
+        self.container_width = width;
+    }
+
+    pub fn record_item(&mut self, id: i32, abs_x: f32, abs_y: f32, w: f32, h: f32) {
+        self.item_layouts.insert(
+            id,
+            ThemeItemLayout {
+                x: abs_x - self.container_origin.0,
+                y: abs_y - self.container_origin.1,
+                w,
+                h,
+            },
+        );
+    }
+
+    /// Predict the wrapped flex-row position of each id using previously measured sizes
+    /// so Reorder deltas start immediately on the exact frame the order mutates (zero 1-frame flash).
+    fn predict_positions(
+        &self,
+        ids: &[i32],
+        gap: f32,
+        fallback_pitch: f32,
+    ) -> HashMap<i32, (f32, f32)> {
+        let mut out = HashMap::with_capacity(ids.len());
+        let max_w = if self.container_width > 1.0 {
+            self.container_width
+        } else {
+            f32::INFINITY
+        };
+        let mut cx = 0.0f32;
+        let mut cy = 0.0f32;
+        let mut row_h = 0.0f32;
+        for &id in ids {
+            let (w, h) = self
+                .item_layouts
+                .get(&id)
+                .map(|r| (r.w, r.h))
+                .unwrap_or((fallback_pitch - gap, 36.0));
+            if cx > 0.0 && cx + w > max_w {
+                cx = 0.0;
+                cy += row_h + gap;
+                row_h = 0.0;
+            }
+            out.insert(id, (cx, cy));
+            cx += w + gap;
+            row_h = row_h.max(h);
+        }
+        out
     }
 
     pub fn update(
@@ -1898,6 +2102,8 @@ impl ThemeTransitionListState {
         animate: bool,
     ) -> (Vec<ThemeItemVisual>, bool) {
         let mut new_enter_idx = 0usize;
+        let gap = 8.0f32;
+        let predicted = self.predict_positions(ids, gap, slot_pitch_x);
 
         // Detect newly added or reordered live items
         for (slot, &id) in ids.iter().enumerate() {
@@ -1929,39 +2135,52 @@ impl ThemeTransitionListState {
                 }
                 Some(prev_slot) if prev_slot != slot => {
                     if animate && kind == ThemeTransitionKind::Reorder {
-                        let dx = (prev_slot as f32 - slot as f32) * slot_pitch_x;
-                        self.anims.insert(
-                            id,
-                            ThemeItemAnim {
-                                start_time: now,
-                                delay: 0.0,
-                                duration: 0.25,
-                                from_x: dx,
-                                from_y: 0.0,
-                                reorder: true,
-                            },
-                        );
+                        let (mut dx, mut dy) =
+                            match (self.item_layouts.get(&id), predicted.get(&id)) {
+                                (Some(prev), Some(&(nx, ny))) => (prev.x - nx, prev.y - ny),
+                                _ => ((prev_slot as f32 - slot as f32) * slot_pitch_x, 0.0),
+                            };
+                        if let Some(prev_anim) = self.anims.get(&id) {
+                            let (rx, ry) = Self::reorder_remaining_offset(prev_anim, now);
+                            dx += rx;
+                            dy += ry;
+                        }
+                        if dx.abs() >= 0.5 || dy.abs() >= 0.5 {
+                            self.anims.insert(
+                                id,
+                                ThemeItemAnim {
+                                    start_time: now,
+                                    delay: 0.0,
+                                    duration: 0.25,
+                                    from_x: dx,
+                                    from_y: dy,
+                                    reorder: true,
+                                },
+                            );
+                        }
                     }
                 }
                 _ => {}
             }
         }
 
-        // Detect removed items -> move to unloading ghost storage (`retiring`)
+        // Detect removed items -> move to unloading ghost storage (`retiring`), fading in-place
+        // (`from_y = 0`, 167ms, exact `flux_motion_lifecycle.c::flux_motion_try_retire`).
         let old_ids: Vec<i32> = self.known_slots.keys().copied().collect();
         for old_id in old_ids {
             if !ids.contains(&old_id) {
                 self.known_slots.remove(&old_id);
                 self.anims.remove(&old_id);
+                let last_rect = self.item_layouts.remove(&old_id);
                 if animate
                     && !matches!(
                         kind,
                         ThemeTransitionKind::None | ThemeTransitionKind::Reorder
                     )
                 {
-                    self.retiring.push((
-                        old_id,
-                        ThemeItemAnim {
+                    self.retiring.push(ThemeRetiringGhost {
+                        id: old_id,
+                        anim: ThemeItemAnim {
                             start_time: now,
                             delay: 0.0,
                             duration: 0.167,
@@ -1969,7 +2188,8 @@ impl ThemeTransitionListState {
                             from_y: 0.0,
                             reorder: false,
                         },
-                    ));
+                        rect: last_rect,
+                    });
                 }
             }
         }
@@ -2012,21 +2232,23 @@ impl ThemeTransitionListState {
                 tx,
                 ty,
                 retiring: false,
+                ghost_rect: None,
             });
         }
 
-        self.retiring.retain(|(id, a)| {
-            let el = now - a.start_time - a.delay;
-            if !animate || el >= a.duration {
+        self.retiring.retain(|g| {
+            let el = now - g.anim.start_time - g.anim.delay;
+            if !animate || el >= g.anim.duration {
                 false
             } else {
-                let p = cubic_bezier((el / a.duration).max(0.0) as f32, 0.1, 0.9, 0.2, 1.0);
+                let p = cubic_bezier((el / g.anim.duration).max(0.0) as f32, 0.1, 0.9, 0.2, 1.0);
                 visuals.push(ThemeItemVisual {
-                    id: *id,
+                    id: g.id,
                     opacity: (1.0 - p).max(0.0),
                     tx: 0.0,
-                    ty: 12.0 * p,
+                    ty: 0.0,
                     retiring: true,
+                    ghost_rect: g.rect,
                 });
                 any_active = true;
                 true
@@ -2169,7 +2391,7 @@ impl Default for FluentAnimator {
             epoch: Instant::now(),
             frame_scheduled: false,
             override_mode: ReducedMotionOverride::System,
-            system_animations_enabled: true,
+            system_animations_enabled: query_system_animations_enabled(),
             controls: HashMap::new(),
             nav_indicators: HashMap::new(),
             implicits: HashMap::new(),
@@ -2962,6 +3184,42 @@ impl FluentAnimator {
         }
         visuals
     }
+
+    pub fn record_theme_list_container(
+        key: u64,
+        origin_x: f32,
+        origin_y: f32,
+        width: f32,
+        cx: &mut App,
+    ) {
+        if !cx.has_global::<Self>() {
+            return;
+        }
+        Self::global_mut(cx)
+            .theme_lists
+            .entry(key)
+            .or_default()
+            .record_container(origin_x, origin_y, width);
+    }
+
+    pub fn record_theme_list_item(
+        key: u64,
+        id: i32,
+        abs_x: f32,
+        abs_y: f32,
+        w: f32,
+        h: f32,
+        cx: &mut App,
+    ) {
+        if !cx.has_global::<Self>() {
+            return;
+        }
+        Self::global_mut(cx)
+            .theme_lists
+            .entry(key)
+            .or_default()
+            .record_item(id, abs_x, abs_y, w, h);
+    }
 }
 
 /// Compute navigation transition direction between page indices, matching `oxent::nav_transition`.
@@ -3064,5 +3322,57 @@ mod tests {
         assert_eq!(overlay_expansion_target(false, 0.4), 0.4);
         assert_eq!(overlay_expansion_target(true, 0.0), 1.0);
         assert_eq!(overlay_expansion_target(false, 2.0), 1.0);
+    }
+
+    #[test]
+    fn connected_gravity_matches_c_dip_and_coord_pose() {
+        let mut st = ConnectedFlightState::default();
+        let thumb = ConnectedRect {
+            x: 0.0,
+            y: 18.0,
+            w: 96.0,
+            h: 64.0,
+        };
+        let detail = ConnectedRect {
+            x: 244.0,
+            y: 18.0,
+            w: 200.0,
+            h: 100.0,
+        };
+        let _ = st.update(false, ConnectedKind::Gravity, thumb, detail, 0.0, true);
+        let start = st.update(true, ConnectedKind::Gravity, thumb, detail, 0.0, true);
+        assert!(start.active);
+        // At peak (~0.66 * 0.30 = 0.198s): dip_y ~ 80px, shadow_z ~ 32px, dip_s == 1.0 because sizes differ
+        let peak = st.update(true, ConnectedKind::Gravity, thumb, detail, 0.198, true);
+        assert!(peak.active);
+        assert!((peak.rect.y - 18.0 - 80.0).abs() < 1.5);
+        assert!((peak.shadow_z - 32.0).abs() < 1.0);
+        let expected_w = lerpf(thumb.w, detail.w, peak.progress);
+        assert!((peak.rect.w - expected_w).abs() < 0.05);
+
+        let coord_dst = ConnectedRect {
+            x: 0.0,
+            y: 28.0,
+            w: 220.0,
+            h: 44.0,
+        };
+        let coord = peak.coord_pose(coord_dst);
+        assert!(coord.x < 0.0 && coord.opacity > 0.0 && coord.opacity < 1.0);
+    }
+
+    #[test]
+    fn theme_list_retires_in_place_and_retargets_reorder() {
+        let mut st = ThemeTransitionListState::default();
+        st.record_container(0.0, 0.0, 600.0);
+        st.record_item(1, 0.0, 0.0, 80.0, 36.0);
+        st.record_item(2, 88.0, 0.0, 80.0, 36.0);
+        st.record_item(3, 176.0, 0.0, 80.0, 36.0);
+        let _ = st.update(&[1, 2, 3], ThemeTransitionKind::AddDelete, 88.0, 0.0, true);
+        let (vis, active) = st.update(&[1, 2], ThemeTransitionKind::AddDelete, 88.0, 0.05, true);
+        assert!(active);
+        let ghost = vis.iter().find(|v| v.retiring).expect("retiring ghost");
+        assert_eq!(ghost.id, 3);
+        assert_eq!(ghost.ty, 0.0);
+        assert!((ghost.ghost_rect.unwrap().x - 176.0).abs() < 0.1);
     }
 }

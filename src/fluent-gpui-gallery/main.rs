@@ -1,5 +1,6 @@
 #![windows_subsystem = "windows"]
 
+mod gallery_assets;
 mod gallery_pages;
 mod pages;
 mod state;

@@ -1,10 +1,9 @@
 use std::collections::HashSet;
 
 use fluent_gpui_components::{
-    CalendarDate, CheckState, ClockTime, ConnectedKind, ImageStretch, NavPaneMode,
-    NavTransitionKind, ProgressState, ReducedMotionOverride, SortDir, SplitViewDisplayMode,
-    SplitViewPlacement, TabItem, TextInputEvent, TextInputState, ThemeTransitionKind, TreeNode,
-    prop_mask, rgb_bytes,
+    CalendarDate, CheckState, ClockTime, ConnectedKind, NavPaneMode, NavTransitionKind,
+    ProgressState, ReducedMotionOverride, SortDir, SplitViewDisplayMode, SplitViewPlacement,
+    TabItem, TextInputEvent, TextInputState, ThemeTransitionKind, TreeNode, prop_mask, rgb_bytes,
 };
 use gpui::{AppContext, Context, Entity, Hsla, Subscription};
 
@@ -95,8 +94,9 @@ pub struct GalleryApp {
     pub scroll_h: f64,
     pub scroll_v: f64,
 
-    // Media & motion (1:1 port of vendor/oxent/oxent/examples/gallery/pages/motion.rs)
-    pub image_stretch: ImageStretch,
+    // Media & motion (1:1 port of vendor/fluxent gallery_decl pages/media + pages/shell/motion.c)
+    pub pp_badge: i32,
+    pub pp_group: bool,
     pub imp_mask: u32,
     pub imp_step: usize,
     pub theme_kind: ThemeTransitionKind,
@@ -312,7 +312,8 @@ impl GalleryApp {
             scroll_h: 0.0,
             scroll_v: 200.0,
 
-            image_stretch: ImageStretch::Uniform,
+            pp_badge: 0,
+            pp_group: false,
             imp_mask: prop_mask::ALL,
             imp_step: 0,
             theme_kind: ThemeTransitionKind::Entrance,
