@@ -3085,6 +3085,21 @@ pub const ICON_OPTICAL_SCALE: f32 = 1.15;
 /// `fluxent`'s `8.0 × 6.0 px` ScrollBar / PipsPager / FlipView carets.
 const CARET_SOLID_OPTICAL_SCALE: f32 = 1.97;
 
+/// Optical scales for Windows caption button aliases (`ChromeMinimize`,
+/// `ChromeMaximize`, `ChromeRestore`, `ChromeClose`).
+///
+/// In `Segoe Fluent Icons` (`U+E921`, `U+E922`, `U+E923`, `U+E8BB`), all four
+/// glyphs fill `1.000em` across, so C `fluxent`'s `10.0` DIP font renders a full
+/// `10.0` DIP (`15px` @ 150% DPI) symbol. In `FluentSystemIcons-Regular`
+/// (`UPEM = 500`), their actual ink contours have large per-glyph insets:
+/// - `ChromeMinimize` (`U+EBD0`): `x = [75..425]` (`0.700em`) -> `1.43x`
+/// - `ChromeMaximize` (`U+E7EB`): `x,y = [75..425]` (`0.700em`) -> `1.43x`
+/// - `ChromeRestore`  (`U+EB96`): `x,y = [50..450]` (`0.800em`) -> `1.25x`
+/// - `ChromeClose`    (`U+F369`): `x,y = [100..400]` (`0.600em`) -> `1.67x`
+const CHROME_MIN_MAX_OPTICAL_SCALE: f32 = 1.43;
+const CHROME_RESTORE_OPTICAL_SCALE: f32 = 1.25;
+const CHROME_CLOSE_OPTICAL_SCALE: f32 = 1.67;
+
 /// Converts a WinUI 3 / `fluxent` logical icon size (DIPs) to the font size
 /// needed for `FluentSystemIcons-Regular` to match `Segoe Fluent Icons` visually.
 pub fn icon_optical_size(size: f32) -> f32 {
@@ -3092,13 +3107,14 @@ pub fn icon_optical_size(size: f32) -> f32 {
 }
 
 fn icon_optical_size_for(name_or_glyph: &str, size: f32) -> f32 {
-    if matches!(
-        name_or_glyph,
-        "CaretSolidUp" | "CaretSolidDown" | "CaretSolidLeft" | "CaretSolidRight"
-    ) {
-        size * CARET_SOLID_OPTICAL_SCALE
-    } else {
-        icon_optical_size(size)
+    match name_or_glyph {
+        "CaretSolidUp" | "CaretSolidDown" | "CaretSolidLeft" | "CaretSolidRight" => {
+            size * CARET_SOLID_OPTICAL_SCALE
+        }
+        "ChromeMinimize" | "ChromeMaximize" => size * CHROME_MIN_MAX_OPTICAL_SCALE,
+        "ChromeRestore" => size * CHROME_RESTORE_OPTICAL_SCALE,
+        "ChromeClose" => size * CHROME_CLOSE_OPTICAL_SCALE,
+        _ => icon_optical_size(size),
     }
 }
 
@@ -3201,6 +3217,11 @@ mod tests {
             let px_size = icon_optical_size_for(name, 8.0);
             assert!((px_size - 15.76).abs() < 0.01);
         }
+        // Chrome caption glyphs compensate for per-glyph insets so 10.0 DIP renders a full 10.0 DIP symbol.
+        assert!((icon_optical_size_for("ChromeMinimize", 10.0) - 14.3).abs() < 0.01);
+        assert!((icon_optical_size_for("ChromeMaximize", 10.0) - 14.3).abs() < 0.01);
+        assert!((icon_optical_size_for("ChromeRestore", 10.0) - 12.5).abs() < 0.01);
+        assert!((icon_optical_size_for("ChromeClose", 10.0) - 16.7).abs() < 0.01);
         assert!((icon_optical_size_for("Home", 16.0) - 16.0 * ICON_OPTICAL_SCALE).abs() < 0.01);
     }
 

@@ -29,6 +29,7 @@ pub const TB_TITLE_MARGIN: f32 = 8.0;
 pub const TB_SUBTITLE_MARGIN: f32 = 16.0;
 pub const TB_CAPTION_W: f32 = 46.0;
 pub const TB_RIGHT_DRAG_RESERVE: f32 = 48.0;
+pub const TB_TRAILING_MARGIN: f32 = 8.0;
 
 struct TitleBarState {
     back_focus: FocusHandle,
@@ -41,6 +42,7 @@ struct TitleBarState {
     left_slot_w: f32,
     center_slot_w: f32,
     right_slot_w: f32,
+    trailing_slot_w: f32,
 }
 
 impl TitleBarState {
@@ -56,6 +58,7 @@ impl TitleBarState {
             left_slot_w: 0.0,
             center_slot_w: 0.0,
             right_slot_w: 0.0,
+            trailing_slot_w: 0.0,
         }
     }
 }
@@ -149,7 +152,8 @@ fn width_observer(key: u64, slot: u8) -> AnyElement {
                         0 => st.bar_width = w,
                         1 => st.left_slot_w = w,
                         2 => st.center_slot_w = w,
-                        _ => st.right_slot_w = w,
+                        3 => st.right_slot_w = w,
+                        _ => st.trailing_slot_w = w,
                     });
                 },
                 |_, _, _, _| {},
@@ -186,6 +190,7 @@ pub struct TitleBar {
     left_header_slot: Option<AnyElement>,
     center_slot: Option<AnyElement>,
     right_header_slot: Option<AnyElement>,
+    trailing_slot: Option<AnyElement>,
     on_back: Option<Callback>,
     on_pane_toggle: Option<Callback>,
 }
@@ -205,6 +210,7 @@ impl TitleBar {
             left_header_slot: None,
             center_slot: None,
             right_header_slot: None,
+            trailing_slot: None,
             on_back: None,
             on_pane_toggle: None,
         }
@@ -279,9 +285,9 @@ impl TitleBar {
         self
     }
 
-    /// Alias for [`TitleBar::right_header`].
+    /// Trailing slot placed adjacent to the caption buttons with a compact `8px` right margin.
     pub fn trailing(mut self, el: impl IntoElement) -> Self {
-        self.right_header_slot = Some(el.into_any_element());
+        self.trailing_slot = Some(el.into_any_element());
         self
     }
 
@@ -304,7 +310,8 @@ impl RenderOnce for TitleBar {
         let has_left = self.left_header_slot.is_some();
         let has_center = self.center_slot.is_some();
         let has_right = self.right_header_slot.is_some();
-        let has_slots = has_left || has_center || has_right;
+        let has_trailing = self.trailing_slot.is_some();
+        let has_slots = has_left || has_center || has_right || has_trailing;
         let is_tall = self.tall.unwrap_or(has_slots);
         let height = if is_tall { TB_TALL_HEIGHT } else { TB_HEIGHT };
         let btn_h = (height - 2.0 * TB_BTN_MARGIN).max(0.0);
@@ -325,6 +332,7 @@ impl RenderOnce for TitleBar {
             left_slot_w,
             center_slot_w,
             right_slot_w,
+            trailing_slot_w,
         ) = TitleBarStore::with_state(key, cx, |st| {
             let back_focused = st.back_focus.is_focused(window);
             if back_focused && !st.back_was_focused {
@@ -351,6 +359,7 @@ impl RenderOnce for TitleBar {
                 st.left_slot_w,
                 st.center_slot_w,
                 st.right_slot_w,
+                st.trailing_slot_w,
             )
         });
 
@@ -385,10 +394,17 @@ impl RenderOnce for TitleBar {
         }
         let title_x = x;
         let caption_w = if integrated { 3.0 * TB_CAPTION_W } else { 0.0 };
-        let right_header_x = bar_width
-            - caption_w
-            - TB_RIGHT_DRAG_RESERVE
-            - if has_right { right_slot_w } else { 0.0 };
+        let trailing_extent = if has_trailing {
+            trailing_slot_w + TB_TRAILING_MARGIN
+        } else {
+            0.0
+        };
+        let right_header_extent = if has_right {
+            right_slot_w + TB_RIGHT_DRAG_RESERVE
+        } else {
+            0.0
+        };
+        let right_header_x = bar_width - caption_w - trailing_extent - right_header_extent;
         let compact_text = titlebar_should_compact_text(
             bar_width,
             title_x,
@@ -706,7 +722,7 @@ impl RenderOnce for TitleBar {
             center = center.child(make_drag_spacer(integrated));
         }
 
-        // Right cluster: `[right_header] [48px drag reserve] [Min] [Max] [Close]`
+        // Right cluster: `[right_header] [48px drag reserve] [trailing] [8px margin] [Min] [Max] [Close]`
         let mut right = div().h_full().flex().items_center().flex_shrink_0();
         if let Some(right_hdr) = self.right_header_slot {
             right = right.child(
@@ -724,6 +740,23 @@ impl RenderOnce for TitleBar {
                 reserve = reserve.window_control_area(WindowControlArea::Drag);
             }
             right = right.child(reserve);
+        }
+        if let Some(trailing) = self.trailing_slot {
+            right = right.child(
+                div()
+                    .relative()
+                    .h_full()
+                    .flex()
+                    .items_center()
+                    .overflow_hidden()
+                    .child(width_observer(key, 4))
+                    .child(trailing),
+            );
+            let mut gap = div().w(px(TB_TRAILING_MARGIN)).h_full().flex_shrink_0();
+            if integrated {
+                gap = gap.window_control_area(WindowControlArea::Drag);
+            }
+            right = right.child(gap);
         }
 
         if integrated {
