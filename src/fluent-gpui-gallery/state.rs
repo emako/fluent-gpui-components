@@ -159,7 +159,6 @@ impl GalleryApp {
     pub fn new(cx: &mut Context<Self>) -> Self {
         let mut expanded_groups = HashSet::new();
         expanded_groups.insert(Page::CatBasic);
-        expanded_groups.insert(Page::CatStatus);
 
         let search_input = cx.new(|cx| TextInputState::new("", cx));
         let suggest_input = cx.new(|cx| TextInputState::new("", cx));
