@@ -1371,6 +1371,270 @@ impl NavIndicatorAnim {
     }
 }
 
+/// Indicator placement matching `FluxNavItemPlace` (`flux_nav_view_data.h:62-67`) plus
+/// separate tracking for Left main list vs Footer so cross-container stretches work cleanly.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NavIndicatorPlace {
+    Left,
+    Footer,
+    Top,
+}
+
+/// Real laid-out pill anchor collected during GPUI prepaint, matching `FluxNavIndicator`
+/// (`flux_nav_view.c::nav_indicator_at`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct NavIndicatorAnchor {
+    pub item_id: usize,
+    pub place: NavIndicatorPlace,
+    /// Exact window-space logical pixel top-left of the pill (from GPUI `prepaint` bounds).
+    pub x: f32,
+    pub y: f32,
+    /// Pill extent along the primary axis (`16.0` vertical for Left/Footer, `16.0` horizontal for Top).
+    pub extent: f32,
+}
+
+/// Per-item indicator transform matching `FluxNavIndicatorFrame`
+/// (`flux_nav_view_data.h:103-109` & `flux_nav_view.c::flux_nav_indicator_frame`).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct NavIndicatorFrame {
+    pub scale: f32,
+    pub offset: f32,
+    pub opacity: f32,
+    pub horizontal: bool,
+    pub visible: bool,
+}
+
+/// Exact port of `vendor/fluxent/src/controls/behavior/flux_nav_view.c` layout-driven
+/// indicator tracker (`nav_indicator_tick`, `nav_indicator_transition`,
+/// `nav_same_level_frame`, `nav_cross_level_frame`).
+///
+/// Instead of estimating row `y` positions by summing hardcoded heights (which drifts on
+/// fractional DPI scales like 125%/150% due to Taffy pixel snapping), each item records its
+/// actual laid-out `Bounds` during `prepaint` and paints its own pill in `paint`.
+#[derive(Clone, Debug, Default)]
+pub struct NavIndicatorTracker {
+    pub indicator: Option<NavIndicatorAnchor>,
+    pub outgoing: Option<NavIndicatorAnchor>,
+    pub active: bool,
+    pub start_time: f64,
+    pub same_level: bool,
+    pub travel: f32,
+    pub down: bool,
+    pub mode_tag: Option<u8>,
+
+    pub frame_seq: u64,
+    pub resolved_seq: u64,
+    pub frame_selected: Option<usize>,
+    pub frame_horizontal: bool,
+    pub frame_anchors: Vec<NavIndicatorAnchor>,
+}
+
+impl NavIndicatorTracker {
+    pub const DURATION: f64 = 0.600;
+
+    pub fn reset(&mut self) {
+        self.indicator = None;
+        self.outgoing = None;
+        self.active = false;
+        self.same_level = false;
+        self.travel = 0.0;
+        self.down = false;
+    }
+
+    pub fn begin_frame(&mut self, mode_tag: u8, selected: Option<usize>, horizontal: bool) {
+        if self.mode_tag != Some(mode_tag) {
+            self.mode_tag = Some(mode_tag);
+            self.reset();
+        }
+        self.frame_seq = self.frame_seq.wrapping_add(1);
+        self.frame_selected = selected;
+        self.frame_horizontal = horizontal;
+        self.frame_anchors.clear();
+    }
+
+    pub fn record_anchor(&mut self, anchor: NavIndicatorAnchor) {
+        self.frame_anchors.push(anchor);
+    }
+
+    /// Resolve the transition state once per frame after all items have prepainted.
+    /// Mirrors `flux_nav_view.c::nav_indicator_tick` & `nav_indicator_transition`.
+    pub fn resolve_frame(&mut self, now: f64, animate: bool) {
+        if self.resolved_seq == self.frame_seq {
+            return;
+        }
+        self.resolved_seq = self.frame_seq;
+
+        if self.active && (now - self.start_time) >= Self::DURATION {
+            self.active = false;
+            self.outgoing = None;
+        }
+
+        let next = self.frame_selected.and_then(|sel| {
+            self.frame_anchors
+                .iter()
+                .copied()
+                .find(|a| a.item_id == sel)
+        });
+
+        let prev = self.indicator.map(|old| {
+            self.frame_anchors
+                .iter()
+                .copied()
+                .find(|a| a.item_id == old.item_id && a.place == old.place)
+                .unwrap_or(old)
+        });
+
+        let same = match (prev, next) {
+            (Some(a), Some(b)) => a.item_id == b.item_id && a.place == b.place,
+            (None, None) => true,
+            _ => false,
+        };
+
+        if !same {
+            self.active = false;
+            self.outgoing = None;
+            if animate {
+                if let (Some(p), Some(n)) = (prev, next) {
+                    let dx = n.x - p.x;
+                    let dy = n.y - p.y;
+                    let top = self.frame_horizontal;
+                    let same_level = if top { dy.abs() < 0.5 } else { dx.abs() < 0.5 };
+                    let travel = if top { dx } else { dy };
+                    if travel.abs() > 0.5 || !same_level {
+                        self.outgoing = Some(p);
+                        self.same_level = same_level;
+                        self.travel = travel;
+                        self.down = dy > 0.0;
+                        self.start_time = now;
+                        self.active = true;
+                    }
+                }
+            }
+        }
+
+        self.indicator = next;
+    }
+
+    /// Sample the indicator transform for a single item (`flux_nav_view.c::flux_nav_indicator_frame`).
+    pub fn sample_item(
+        &self,
+        item_id: usize,
+        place: NavIndicatorPlace,
+        now: f64,
+    ) -> NavIndicatorFrame {
+        let incoming = self
+            .indicator
+            .is_some_and(|a| a.item_id == item_id && a.place == place);
+        let horizontal = place == NavIndicatorPlace::Top;
+
+        if !self.active {
+            if !incoming {
+                return NavIndicatorFrame::default();
+            }
+            return NavIndicatorFrame {
+                scale: 1.0,
+                offset: 0.0,
+                opacity: 1.0,
+                horizontal,
+                visible: true,
+            };
+        }
+
+        let outgoing = self
+            .outgoing
+            .is_some_and(|a| a.item_id == item_id && a.place == place);
+        if !incoming && !outgoing {
+            return NavIndicatorFrame::default();
+        }
+
+        let t = ((now - self.start_time) / Self::DURATION).clamp(0.0, 1.0) as f32;
+        if self.same_level {
+            self.same_level_frame(outgoing, t)
+        } else {
+            self.cross_level_frame(outgoing, t)
+        }
+    }
+
+    fn same_level_frame(&self, outgoing: bool, t: f32) -> NavIndicatorFrame {
+        // Exact port of `flux_nav_view.c::nav_same_level_frame`
+        let horizontal = self.frame_horizontal;
+        let begin = self.outgoing.map_or(16.0, |a| a.extent).max(1.0);
+        let end = self.indicator.map_or(16.0, |a| a.extent).max(1.0);
+        let dimension = if outgoing { begin } else { end };
+        let begin_scale = begin / dimension;
+        let end_scale = end / dimension;
+        let travel = self.travel;
+        let from = if outgoing { 0.0 } else { -travel };
+        let to = from + travel;
+        let forward = travel > 0.0;
+
+        let stretch = 1.0_f32 / 3.0;
+        let peak = travel.abs() / dimension + if forward { end_scale } else { begin_scale };
+        let fade = cubic_bezier(
+            ((t - stretch) / (1.0 - stretch)).max(0.0),
+            0.1,
+            0.9,
+            0.2,
+            1.0,
+        );
+        let first = cubic_bezier((t / stretch).min(1.0), 0.9, 0.1, 1.0, 0.2);
+        let scale = begin_scale + (peak - begin_scale) * first + (end_scale - peak) * fade;
+
+        let start = if forward {
+            from
+        } else {
+            from + dimension * (begin_scale - 1.0)
+        };
+        let finish = if forward {
+            to + dimension * (end_scale - 1.0)
+        } else {
+            to
+        };
+        let in_first_phase = t < stretch;
+        let position = if in_first_phase { start } else { finish };
+        let pivot = if in_first_phase != forward {
+            dimension
+        } else {
+            0.0
+        };
+        let opacity = if outgoing { 1.0 - fade } else { 1.0 };
+
+        NavIndicatorFrame {
+            scale,
+            offset: position + pivot * (1.0 - scale),
+            opacity,
+            horizontal,
+            visible: scale > 0.0 && opacity > 0.0,
+        }
+    }
+
+    fn cross_level_frame(&self, outgoing: bool, t: f32) -> NavIndicatorFrame {
+        // Exact port of `flux_nav_view.c::nav_cross_level_frame`
+        let anchor = if outgoing {
+            self.outgoing
+        } else {
+            self.indicator
+        };
+        let horizontal = anchor.is_some_and(|a| a.place == NavIndicatorPlace::Top);
+        let progress = cubic_bezier(t, 0.41, 0.52, 0.0, 0.94);
+        let scale = if outgoing { 1.0 - progress } else { progress };
+        let end_pivot = !horizontal && (outgoing == self.down);
+        let pivot = anchor.map_or(16.0, |a| a.extent);
+
+        NavIndicatorFrame {
+            scale,
+            offset: if end_pivot {
+                pivot * (1.0 - scale)
+            } else {
+                0.0
+            },
+            opacity: 1.0,
+            horizontal,
+            visible: scale > 0.001,
+        }
+    }
+}
+
 /// Exact port of `flux_motion_implicit.c` (mid-flight retargetable implicit property transitions).
 #[derive(Clone, Debug)]
 pub struct ImplicitTarget {
@@ -2374,6 +2638,7 @@ pub struct FluentAnimator {
     pub system_animations_enabled: bool,
     pub controls: HashMap<u64, ControlAnimCache>,
     pub nav_indicators: HashMap<u64, NavIndicatorAnim>,
+    pub nav_indicator_trackers: HashMap<u64, NavIndicatorTracker>,
     pub implicits: HashMap<u64, ImplicitMotionState>,
     pub frames: HashMap<u64, FrameTransitionState>,
     pub connected: HashMap<u64, ConnectedFlightState>,
@@ -2394,6 +2659,7 @@ impl Default for FluentAnimator {
             system_animations_enabled: query_system_animations_enabled(),
             controls: HashMap::new(),
             nav_indicators: HashMap::new(),
+            nav_indicator_trackers: HashMap::new(),
             implicits: HashMap::new(),
             frames: HashMap::new(),
             connected: HashMap::new(),
@@ -3107,6 +3373,57 @@ impl FluentAnimator {
         if let Some(entry) = Self::global_mut(cx).nav_indicators.get_mut(&key) {
             entry.reset();
         }
+        if let Some(tracker) = Self::global_mut(cx).nav_indicator_trackers.get_mut(&key) {
+            tracker.reset();
+        }
+    }
+
+    /// Begin a new render frame for a layout-driven `NavigationView` indicator tracker.
+    pub fn begin_nav_indicator_frame(
+        key: u64,
+        mode_tag: u8,
+        selected: Option<usize>,
+        horizontal: bool,
+        cx: &mut App,
+    ) {
+        let tracker = Self::global_mut(cx)
+            .nav_indicator_trackers
+            .entry(key)
+            .or_default();
+        tracker.begin_frame(mode_tag, selected, horizontal);
+    }
+
+    /// Record a row's actual prepainted pill anchor (window-space logical pixels).
+    pub fn record_nav_indicator_anchor(key: u64, anchor: NavIndicatorAnchor, cx: &mut App) {
+        let tracker = Self::global_mut(cx)
+            .nav_indicator_trackers
+            .entry(key)
+            .or_default();
+        tracker.record_anchor(anchor);
+    }
+
+    /// Resolve the current frame once all prepaints have finished, then sample the
+    /// indicator transform for `(item_id, place)`. Schedules the next frame while active.
+    pub fn sample_nav_indicator_frame(
+        key: u64,
+        item_id: usize,
+        place: NavIndicatorPlace,
+        window: &Window,
+        cx: &mut App,
+    ) -> NavIndicatorFrame {
+        let (frame, active) = {
+            let anim = Self::global_mut(cx);
+            let now = anim.now();
+            let animate = anim.animations_enabled();
+            let tracker = anim.nav_indicator_trackers.entry(key).or_default();
+            tracker.resolve_frame(now, animate);
+            let frame = tracker.sample_item(item_id, place, now);
+            (frame, tracker.active)
+        };
+        if active {
+            Self::schedule_frame(window, cx);
+        }
+        frame
     }
 
     pub fn step_implicit(
@@ -3292,6 +3609,110 @@ mod tests {
         assert!(!done.active);
         assert!((done.top_px - 128.0).abs() < 0.1);
         assert!((done.length_px - 16.0).abs() < 0.1);
+    }
+
+    #[test]
+    fn nav_indicator_tracker_matches_flux_nav_view_c() {
+        let mut tracker = NavIndicatorTracker::default();
+
+        // Frame 1: resting on item 0 at y = 100.4 (fractional DPI snapped coord)
+        tracker.begin_frame(0, Some(0), false);
+        tracker.record_anchor(NavIndicatorAnchor {
+            item_id: 0,
+            place: NavIndicatorPlace::Left,
+            x: 4.0,
+            y: 100.4,
+            extent: 16.0,
+        });
+        tracker.record_anchor(NavIndicatorAnchor {
+            item_id: 10,
+            place: NavIndicatorPlace::Left,
+            x: 4.0,
+            y: 480.4,
+            extent: 16.0,
+        });
+        tracker.resolve_frame(1.0, true);
+        assert!(!tracker.active);
+        let rest = tracker.sample_item(0, NavIndicatorPlace::Left, 1.0);
+        assert!(rest.visible);
+        assert!((rest.scale - 1.0).abs() < 1e-5);
+        assert!(rest.offset.abs() < 1e-5);
+
+        // Frame 2: select same-level item 10 -> starts 600ms stretch transition
+        tracker.begin_frame(0, Some(10), false);
+        tracker.record_anchor(NavIndicatorAnchor {
+            item_id: 0,
+            place: NavIndicatorPlace::Left,
+            x: 4.0,
+            y: 100.4,
+            extent: 16.0,
+        });
+        tracker.record_anchor(NavIndicatorAnchor {
+            item_id: 10,
+            place: NavIndicatorPlace::Left,
+            x: 4.0,
+            y: 480.4,
+            extent: 16.0,
+        });
+        tracker.resolve_frame(1.0, true);
+        assert!(tracker.active);
+        assert!(tracker.same_level);
+        assert!((tracker.travel - 380.0).abs() < 1e-3);
+
+        // At t = 0: incoming pill starts exactly at prev.y (480.4 + (-380.0) = 100.4)
+        let f0 = tracker.sample_item(10, NavIndicatorPlace::Left, 1.0);
+        assert!(f0.visible);
+        assert!((f0.scale - 1.0).abs() < 1e-3);
+        assert!((f0.offset + 380.0).abs() < 1e-2);
+
+        // At t = 1/3 (0.2s): reaches peak stretch spanning prev.y..next.y+16
+        let f_peak = tracker.sample_item(10, NavIndicatorPlace::Left, 1.2);
+        assert!(f_peak.visible);
+        assert!((f_peak.offset + 380.0).abs() < 0.5);
+        assert!((f_peak.scale * 16.0 - 396.0).abs() < 0.5);
+
+        // After 600ms: settles cleanly on item 10 with zero offset
+        tracker.begin_frame(0, Some(10), false);
+        tracker.record_anchor(NavIndicatorAnchor {
+            item_id: 10,
+            place: NavIndicatorPlace::Left,
+            x: 4.0,
+            y: 480.4,
+            extent: 16.0,
+        });
+        tracker.resolve_frame(1.65, true);
+        assert!(!tracker.active);
+        let done = tracker.sample_item(10, NavIndicatorPlace::Left, 1.65);
+        assert!(done.visible);
+        assert!((done.scale - 1.0).abs() < 1e-5);
+        assert!(done.offset.abs() < 1e-5);
+
+        // Cross-level transition (parent x=4 -> child x=35)
+        tracker.begin_frame(0, Some(11), false);
+        tracker.record_anchor(NavIndicatorAnchor {
+            item_id: 10,
+            place: NavIndicatorPlace::Left,
+            x: 4.0,
+            y: 480.4,
+            extent: 16.0,
+        });
+        tracker.record_anchor(NavIndicatorAnchor {
+            item_id: 11,
+            place: NavIndicatorPlace::Left,
+            x: 35.0,
+            y: 520.4,
+            extent: 16.0,
+        });
+        tracker.resolve_frame(2.0, true);
+        assert!(tracker.active);
+        assert!(!tracker.same_level);
+        assert!(tracker.down);
+        let mid_out = tracker.sample_item(10, NavIndicatorPlace::Left, 2.3);
+        let mid_in = tracker.sample_item(11, NavIndicatorPlace::Left, 2.3);
+        assert!(mid_out.visible && mid_out.scale > 0.0 && mid_out.scale < 1.0);
+        assert!(mid_in.visible && mid_in.scale > 0.0 && mid_in.scale < 1.0);
+        assert!(mid_out.offset > 0.0); // moving down: outgoing collapses toward bottom
+        assert!(mid_in.offset.abs() < 1e-5); // moving down: incoming grows from top
     }
 
     #[test]

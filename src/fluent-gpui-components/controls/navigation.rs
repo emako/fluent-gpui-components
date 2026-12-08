@@ -1,8 +1,9 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, Corners, Edges, ElementId, FontWeight, InteractiveElement, IntoElement,
-    ParentElement, RenderOnce, SharedString, StatefulInteractiveElement, Styled, Window, div, px,
+    AnyElement, App, BorderStyle, Bounds, Corners, Edges, ElementId, FontWeight, Hsla,
+    InteractiveElement, IntoElement, ParentElement, Pixels, RenderOnce, SharedString,
+    StatefulInteractiveElement, Styled, Window, canvas, div, point, px, quad,
 };
 
 use crate::controls::layout::scroll_viewer;
@@ -10,7 +11,9 @@ use crate::controls::primitives::{
     hairline_px, inner_border_stroke_layer, inner_border_surface_layer,
 };
 use crate::icon::font_icon;
-use crate::motion::{Easing, FluentAnimator, anim_key};
+use crate::motion::{
+    Easing, FluentAnimator, NavIndicatorAnchor, NavIndicatorFrame, NavIndicatorPlace, anim_key,
+};
 use crate::theme::{ActiveFluentTheme, metrics};
 
 type IndexCallback = Rc<dyn Fn(usize, &mut Window, &mut App)>;
@@ -676,6 +679,166 @@ impl NavigationView {
     }
 }
 
+// Exact WinUI 3 / `vendor/fluxent` NavigationView geometry constants
+// (`flux_control_draw.h:226-251`, `flux_adv_record.c:15-18`, `flux_nav_view.c:469-477`).
+const NAV_PANE_COMPACT_W: f32 = 48.0;
+const NAV_ITEM_H: f32 = 36.0;
+const NAV_ITEM_GAP: f32 = 4.0;
+const NAV_PANE_PAD_X: f32 = 4.0;
+const NAV_GRID_MARGIN_Y: f32 = 4.0;
+const NAV_SEP_H: f32 = 8.0;
+const NAV_HEADER_H: f32 = 40.0;
+const NAV_ICON_BOX: f32 = 40.0;
+const NAV_ICON_GLYPH: f32 = 16.0;
+const NAV_ICON_COLLAPSED: f32 = 8.0;
+const NAV_LEFT_TEXT_LEAD: f32 = 4.0;
+const NAV_CHILD_INDENT: f32 = 31.0;
+const NAV_INDICATOR_W: f32 = 3.0;
+const NAV_INDICATOR_H: f32 = 16.0;
+const NAV_INDICATOR_R: f32 = 1.5;
+const NAV_TOP_IND_W: f32 = 16.0;
+const NAV_TOP_IND_H: f32 = 3.0;
+
+/// Exact port of `flux_nav_indicator_rect` (`vendor/fluxent/src/controls/behavior/flux_nav_view.c:469-477`).
+fn nav_indicator_rect(row: Bounds<Pixels>, place: NavIndicatorPlace, depth: u8) -> Bounds<Pixels> {
+    let rx = f32::from(row.origin.x);
+    let ry = f32::from(row.origin.y);
+    let rw = f32::from(row.size.width);
+    let rh = f32::from(row.size.height);
+    if place == NavIndicatorPlace::Top {
+        let x = rx + (rw - NAV_TOP_IND_W) * 0.5;
+        let y = ry + rh - 1.0 - NAV_TOP_IND_H;
+        return Bounds::from_corners(
+            point(px(x), px(y)),
+            point(px(x + NAV_TOP_IND_W), px(y + NAV_TOP_IND_H)),
+        );
+    }
+    let x = rx + depth as f32 * NAV_CHILD_INDENT;
+    let y = ry + (rh - NAV_INDICATOR_H) * 0.5;
+    Bounds::from_corners(
+        point(px(x), px(y)),
+        point(px(x + NAV_INDICATOR_W), px(y + NAV_INDICATOR_H)),
+    )
+}
+
+/// Exact port of `nav_rec_item_indicator` (`vendor/fluxent/src/controls/draw/flux_adv_record.c:660-670`).
+fn paint_nav_indicator_pill(
+    pill: Bounds<Pixels>,
+    frame: NavIndicatorFrame,
+    accent: Hsla,
+    window: &mut Window,
+) {
+    if !frame.visible || frame.scale <= 0.0 || frame.opacity <= 0.001 {
+        return;
+    }
+    let px0 = f32::from(pill.origin.x);
+    let py0 = f32::from(pill.origin.y);
+    let pw = f32::from(pill.size.width);
+    let ph = f32::from(pill.size.height);
+    let (x, y, w, h) = if frame.horizontal {
+        (px0 + frame.offset, py0, pw * frame.scale, ph)
+    } else {
+        (px0, py0 + frame.offset, pw, ph * frame.scale)
+    };
+    if w <= 0.01 || h <= 0.01 {
+        return;
+    }
+    let radius = (w * 0.5).min(h * 0.5).min(NAV_INDICATOR_R);
+    let fill = accent.opacity(frame.opacity);
+    let mut transparent = fill;
+    transparent.a = 0.0;
+    window.paint_quad(quad(
+        Bounds::from_corners(point(px(x), px(y)), point(px(x + w), px(y + h))),
+        Corners::all(px(radius)),
+        fill,
+        Edges::default(),
+        transparent,
+        BorderStyle::Solid,
+    ));
+}
+
+/// Per-item indicator overlay that captures the item's actual GPUI-laid-out `Bounds` during
+/// `prepaint` and paints the indicator relative to that exact row in `paint`.
+fn nav_indicator_layer(
+    key: u64,
+    item_id: usize,
+    place: NavIndicatorPlace,
+    depth: u8,
+    accent: Hsla,
+) -> impl IntoElement {
+    div().absolute().inset_0().child(
+        canvas(
+            move |bounds: Bounds<Pixels>, _window, cx| {
+                let pill = nav_indicator_rect(bounds, place, depth);
+                if f32::from(bounds.size.width) > 0.0 && f32::from(bounds.size.height) > 0.0 {
+                    FluentAnimator::record_nav_indicator_anchor(
+                        key,
+                        NavIndicatorAnchor {
+                            item_id,
+                            place,
+                            x: f32::from(pill.origin.x),
+                            y: f32::from(pill.origin.y),
+                            extent: if place == NavIndicatorPlace::Top {
+                                f32::from(pill.size.width)
+                            } else {
+                                f32::from(pill.size.height)
+                            },
+                        },
+                        cx,
+                    );
+                }
+                pill
+            },
+            move |_bounds, pill, window, cx| {
+                let frame =
+                    FluentAnimator::sample_nav_indicator_frame(key, item_id, place, window, cx);
+                paint_nav_indicator_pill(pill, frame, accent, window);
+            },
+        )
+        .size_full(),
+    )
+}
+
+/// Mirrors `nav_indicator_climb` (`flux_nav_view.c:436-449`): if the selected `NavKind::Child`
+/// is hidden (parent collapsed, Compact mode, or Top mode), climb to its owning parent item.
+fn resolve_effective_selected(
+    items: &[NavItem],
+    selected: usize,
+    compact: bool,
+    top: bool,
+) -> Option<usize> {
+    let mut owning_parent: Option<usize> = None;
+    for item in items {
+        if item.kind == NavKind::Item {
+            owning_parent = if item.has_children && item.visible {
+                Some(item.id)
+            } else {
+                None
+            };
+        } else if item.kind != NavKind::Child {
+            owning_parent = None;
+        }
+
+        if item.id == selected {
+            let rendered = if top {
+                item.visible && matches!(item.kind, NavKind::Item | NavKind::Footer)
+            } else {
+                item.visible
+                    && !(compact && item.kind == NavKind::Child)
+                    && matches!(item.kind, NavKind::Item | NavKind::Child | NavKind::Footer)
+            };
+            if rendered {
+                return Some(item.id);
+            }
+            if item.kind == NavKind::Child {
+                return owning_parent;
+            }
+            return None;
+        }
+    }
+    None
+}
+
 impl RenderOnce for NavigationView {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let colors = cx.fluent_theme().colors.clone();
@@ -689,9 +852,19 @@ impl RenderOnce for NavigationView {
         let divider_color = colors.divider_stroke_default;
         let layer_bg = colors.layer_default;
         let card_border = colors.card_stroke_default;
-        let selected = self.selected;
 
-        if self.mode == NavPaneMode::Top {
+        let is_top = self.mode == NavPaneMode::Top;
+        let compact = self.mode == NavPaneMode::Compact;
+        let mode_tag = match self.mode {
+            NavPaneMode::Top => 2,
+            NavPaneMode::Compact => 1,
+            NavPaneMode::Left | NavPaneMode::Auto => 0,
+        };
+        let effective_selected =
+            resolve_effective_selected(&self.items, self.selected, compact, is_top);
+        FluentAnimator::begin_nav_indicator_frame(key, mode_tag, effective_selected, is_top, cx);
+
+        if is_top {
             let mut top_bar = div()
                 .w_full()
                 .px(px(12.0))
@@ -708,7 +881,7 @@ impl RenderOnce for NavigationView {
                 .into_iter()
                 .filter(|it| it.visible && matches!(it.kind, NavKind::Item | NavKind::Footer))
             {
-                let is_sel = item.id == selected;
+                let is_sel = effective_selected == Some(item.id);
                 let item_id = item.id;
                 let cb = self.on_select.clone();
                 let mut btn = div()
@@ -727,7 +900,7 @@ impl RenderOnce for NavigationView {
                     })
                     .hover(move |s| s.bg(hover_bg));
                 if let Some(icon) = item.icon {
-                    btn = btn.child(font_icon(icon).size(16.0).color(text_primary));
+                    btn = btn.child(font_icon(icon).size(NAV_ICON_GLYPH).color(text_primary));
                 }
                 btn = btn.child(
                     div()
@@ -735,18 +908,13 @@ impl RenderOnce for NavigationView {
                         .text_color(text_primary)
                         .child(item.label),
                 );
-                if is_sel {
-                    btn = btn.child(
-                        div()
-                            .absolute()
-                            .bottom(px(1.0))
-                            .left(px(10.0))
-                            .right(px(10.0))
-                            .h(px(3.0))
-                            .rounded_full()
-                            .bg(accent),
-                    );
-                }
+                btn = btn.child(nav_indicator_layer(
+                    key,
+                    item_id,
+                    NavIndicatorPlace::Top,
+                    0,
+                    accent,
+                ));
                 if let Some(cb) = cb {
                     btn = btn.on_click(move |_, w, cx| cb(item_id, w, cx));
                 }
@@ -773,8 +941,11 @@ impl RenderOnce for NavigationView {
                 );
         }
 
-        let compact = self.mode == NavPaneMode::Compact;
-        let target_pane_w = if compact { 52.0 } else { self.pane_width };
+        let target_pane_w = if compact {
+            NAV_PANE_COMPACT_W
+        } else {
+            self.pane_width
+        };
         let pane_w = FluentAnimator::step_scalar(
             key,
             target_pane_w,
@@ -784,74 +955,20 @@ impl RenderOnce for NavigationView {
             cx,
         );
 
-        // Compute exact pixel Y of every visible main row inside `inner_list` (which has
-        // py=4, gap=2, and flex_shrink_0 on every item: row=36, separator=9, header=28).
-        const ROW_H: f32 = 36.0;
-        const SEP_H: f32 = 9.0;
-        const HDR_H: f32 = 28.0;
-        const GAP: f32 = 2.0;
-        const PAD_TOP: f32 = 4.0;
-        const PILL_LEN: f32 = 16.0;
-
-        let mut selected_main_pill_top: Option<f32> = None;
-        let mut y_acc: f32 = PAD_TOP;
-        let mut visible_count: usize = 0;
-
-        for item in &self.items {
-            if !item.visible || item.kind == NavKind::Footer {
-                continue;
-            }
-            if compact && item.kind == NavKind::Child {
-                continue;
-            }
-            if item.kind == NavKind::Header && compact {
-                continue;
-            }
-            if visible_count > 0 {
-                y_acc += GAP;
-            }
-            visible_count += 1;
-
-            match item.kind {
-                NavKind::Separator => {
-                    y_acc += SEP_H;
-                }
-                NavKind::Header => {
-                    y_acc += HDR_H;
-                }
-                NavKind::Item | NavKind::Child => {
-                    if item.id == selected {
-                        selected_main_pill_top = Some(y_acc + (ROW_H - PILL_LEN) * 0.5);
-                    }
-                    y_acc += ROW_H;
-                }
-                NavKind::Footer => {}
-            }
-        }
-
-        let ind_visual = if let Some(target_top) = selected_main_pill_top {
-            let ind =
-                FluentAnimator::step_nav_indicator(key, selected, target_top, PILL_LEN, window, cx);
-            Some((ind.top_px, ind.length_px))
-        } else {
-            FluentAnimator::reset_nav_indicator(key, cx);
-            None
-        };
-
         let mut inner_list = div()
             .relative()
             .w_full()
             .flex()
             .flex_col()
-            .gap(px(GAP))
-            .px(px(6.0))
-            .py(px(PAD_TOP));
+            .gap(px(NAV_ITEM_GAP))
+            .px(px(NAV_PANE_PAD_X))
+            .py(px(NAV_GRID_MARGIN_Y));
 
         let mut footer_items = div()
             .flex()
             .flex_col()
-            .gap(px(2.0))
-            .px(px(6.0))
+            .gap(px(NAV_ITEM_GAP))
+            .px(px(NAV_PANE_PAD_X))
             .py(px(6.0))
             .border_t_1()
             .border_color(divider_color)
@@ -866,7 +983,7 @@ impl RenderOnce for NavigationView {
                 inner_list = inner_list.child(
                     div()
                         .w_full()
-                        .h(px(SEP_H))
+                        .h(px(NAV_SEP_H))
                         .px(px(8.0))
                         .flex()
                         .items_center()
@@ -879,12 +996,12 @@ impl RenderOnce for NavigationView {
                 if !compact {
                     inner_list = inner_list.child(
                         div()
-                            .h(px(HDR_H))
+                            .h(px(NAV_HEADER_H))
                             .px(px(12.0))
                             .flex()
                             .items_center()
                             .flex_shrink_0()
-                            .text_size(px(12.0))
+                            .text_size(px(14.0))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(text_secondary)
                             .child(item.label),
@@ -896,9 +1013,16 @@ impl RenderOnce for NavigationView {
                 continue;
             }
 
-            let is_sel = item.id == selected;
+            let is_sel = effective_selected == Some(item.id);
             let item_id = item.id;
             let is_child = item.kind == NavKind::Child;
+            let depth: u8 = if is_child { 1 } else { 0 };
+            let indent = depth as f32 * NAV_CHILD_INDENT;
+            let place = if item.kind == NavKind::Footer {
+                NavIndicatorPlace::Footer
+            } else {
+                NavIndicatorPlace::Left
+            };
             let has_children = item.has_children;
             let expanded = item.expanded;
             let cb_sel = self.on_select.clone();
@@ -908,13 +1032,11 @@ impl RenderOnce for NavigationView {
                 .id(ElementId::Name(format!("{id_str}-nav-{item_id}").into()))
                 .relative()
                 .w_full()
-                .h(px(ROW_H))
-                .px(px(if is_child { 36.0 } else { 10.0 }))
+                .h(px(NAV_ITEM_H))
                 .rounded(px(4.0))
                 .flex()
                 .items_center()
                 .justify_between()
-                .gap(px(10.0))
                 .flex_shrink_0()
                 .bg(if is_sel {
                     hover_bg
@@ -924,27 +1046,39 @@ impl RenderOnce for NavigationView {
                 .hover(move |s| s.bg(hover_bg))
                 .active(move |s| s.bg(active_bg));
 
-            // Footer items render their own pill; main items share the 600ms elastic pill overlay
-            if is_sel && item.kind == NavKind::Footer {
-                row = row.child(
-                    div()
-                        .absolute()
-                        .left(px(0.0))
-                        .top(px((ROW_H - PILL_LEN) * 0.5))
-                        .w(px(3.0))
-                        .h(px(PILL_LEN))
-                        .rounded_full()
-                        .bg(accent),
-                );
-            }
-
-            let mut left = div().flex().items_center().gap(px(12.0)).overflow_hidden();
+            // Layout icon & label matching `flux_adv_record.c::nav_rec_left_item`:
+            // `indent = depth * 31`, icon sits in a centered 40px box (`FLUX_NAV_ICON_BOX`),
+            // and label starts after `(has_icon ? 40 : 8) + 4` (`NAV_LEFT_TEXT_LEAD`).
+            let has_icon = item.icon.is_some();
+            let mut left = div()
+                .h_full()
+                .flex_1()
+                .min_w_0()
+                .pl(px(indent))
+                .flex()
+                .items_center()
+                .overflow_hidden();
             if let Some(icon) = item.icon {
-                left = left.child(font_icon(icon).size(16.0).color(text_primary));
-            }
-            if pane_w > 90.0 {
                 left = left.child(
                     div()
+                        .w(px(NAV_ICON_BOX))
+                        .h_full()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .flex_shrink_0()
+                        .child(font_icon(icon).size(NAV_ICON_GLYPH).color(text_primary)),
+                );
+            }
+            if pane_w > 90.0 {
+                let text_lead = if has_icon {
+                    NAV_LEFT_TEXT_LEAD
+                } else {
+                    NAV_ICON_COLLAPSED + NAV_LEFT_TEXT_LEAD
+                };
+                left = left.child(
+                    div()
+                        .ml(px(text_lead))
                         .text_size(px(14.0))
                         .font_weight(FontWeight::NORMAL)
                         .text_color(text_primary)
@@ -957,9 +1091,19 @@ impl RenderOnce for NavigationView {
 
             if has_children && pane_w > 90.0 {
                 row = row.child(
-                    font_icon(if expanded { "ChevronUp" } else { "ChevronDown" })
-                        .size(12.0)
-                        .color(text_secondary),
+                    div()
+                        .w(px(28.0))
+                        .h_full()
+                        .pr(px(12.0))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .flex_shrink_0()
+                        .child(
+                            font_icon(if expanded { "ChevronUp" } else { "ChevronDown" })
+                                .size(12.0)
+                                .color(text_secondary),
+                        ),
                 );
                 if let Some(cb) = cb_grp {
                     row = row.on_click(move |_, w, cx| cb(item_id, w, cx));
@@ -970,27 +1114,15 @@ impl RenderOnce for NavigationView {
                 row = row.on_click(move |_, w, cx| cb(item_id, w, cx));
             }
 
+            // Per-item indicator overlay matching `flux_rec_navitem` (`flux_adv_record.c:729`).
+            row = row.child(nav_indicator_layer(key, item_id, place, depth, accent));
+
             if item.kind == NavKind::Footer {
                 has_footer = true;
                 footer_items = footer_items.child(row);
             } else {
                 inner_list = inner_list.child(row);
             }
-        }
-
-        // Paint the elastic stretch-and-snap WinUI 3 accent indicator pill inside `inner_list`
-        // so it aligns pixel-perfectly with rows and scrolls 1:1 with the list.
-        if let Some((pill_top, pill_h)) = ind_visual {
-            inner_list = inner_list.child(
-                div()
-                    .absolute()
-                    .left(px(6.0))
-                    .top(px(pill_top))
-                    .w(px(3.0))
-                    .h(px(pill_h))
-                    .rounded_full()
-                    .bg(accent),
-            );
         }
 
         let main_items = scroll_viewer(ElementId::Name(format!("{id_str}-scroll").into()))
