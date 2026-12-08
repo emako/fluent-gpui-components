@@ -752,10 +752,13 @@ impl RenderOnce for TitleBar {
             let min_fg_key = anim_key(&ElementId::Name(format!("{id_str}-min-fg").into()));
             let (min_anim_bg, min_anim_fg) =
                 step_tb_colors(min_key, min_fg_key, min_bg, min_fg, window, cx);
+            // Caption rects are the full title-bar height (`flux_titlebar_layout`: `b->h`).
+            // Min/Close are wrapped in a tooltip host with indefinite height, so `h_full()`
+            // resolves to the glyph line box (~11.5px) instead of the bar.
             let min_btn = div()
                 .id(min_id)
                 .w(px(TB_CAPTION_W))
-                .h_full()
+                .h(px(height))
                 .bg(min_anim_bg)
                 .flex()
                 .items_center()
@@ -802,7 +805,7 @@ impl RenderOnce for TitleBar {
             let max_btn = div()
                 .id(max_id)
                 .w(px(TB_CAPTION_W))
-                .h_full()
+                .h(px(height))
                 .bg(max_anim_bg)
                 .flex()
                 .items_center()
@@ -843,7 +846,7 @@ impl RenderOnce for TitleBar {
             let close_btn = div()
                 .id(close_id)
                 .w(px(TB_CAPTION_W))
-                .h_full()
+                .h(px(height))
                 .bg(cls_anim_bg)
                 .flex()
                 .items_center()
