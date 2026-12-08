@@ -676,38 +676,68 @@ pub fn render_tooltip(
         .into_any_element()
 }
 
+/// Exact 1:1 port of `vendor/fluxent/examples/gallery_decl/pages/text/suggest.c`.
 pub fn render_autosuggest(
     app: &GalleryApp,
     _w: &mut Window,
     cx: &mut Context<GalleryApp>,
 ) -> AnyElement {
-    let catalog = [
-        "Apple",
-        "Apricot",
-        "Avocado",
-        "Banana",
-        "Blueberry",
-        "Cherry",
-        "Dragonfruit",
-        "Grapefruit",
-        "Kiwi",
-        "Mango",
-        "Orange",
-        "Peach",
-        "Strawberry",
+    const CITIES: [&str; 38] = [
+        "Amsterdam",
+        "Athens",
+        "Auckland",
+        "Bangkok",
+        "Barcelona",
+        "Beijing",
+        "Berlin",
+        "Boston",
+        "Brussels",
+        "Budapest",
+        "Cairo",
+        "Chicago",
+        "Dublin",
+        "Helsinki",
+        "Istanbul",
+        "Jakarta",
+        "Lisbon",
+        "London",
+        "Madrid",
+        "Melbourne",
+        "Mumbai",
+        "Munich",
+        "Nairobi",
+        "Oslo",
+        "Paris",
+        "Prague",
+        "Rome",
+        "Seattle",
+        "Seoul",
+        "Shanghai",
+        "Singapore",
+        "Stockholm",
+        "Sydney",
+        "Tokyo",
+        "Toronto",
+        "Vienna",
+        "Warsaw",
+        "Zurich",
     ];
     let q = app.suggest_input.read(cx).text().to_lowercase();
     let matches: Vec<&str> = if q.is_empty() {
         Vec::new()
     } else {
-        catalog
+        CITIES
             .iter()
             .copied()
-            .filter(|item| item.to_lowercase().contains(&q))
-            .take(6)
+            .filter(|city| city.to_lowercase().starts_with(&q))
+            .take(8)
             .collect()
     };
-    let v = cx.entity().clone();
+    let status = match app.suggest_query.as_deref() {
+        Some(submitted) => format!("Submitted: {submitted}"),
+        None => "Type a city name.".to_string(),
+    };
+    let v_query = cx.entity().clone();
 
     div()
         .w_full()
@@ -716,32 +746,40 @@ pub fn render_autosuggest(
         .gap(px(20.0))
         .child(page_header(
             "AutoSuggestBox",
-            "Live-filtered search input with anchored Fluent suggestions dropdown.",
+            "Typing posts the text; the model filters its data; the next frame's suggestions open the list. Down/Up preview, Enter or the query button submit.",
         ))
-        .child(example_section(
-            "Type a fruit name (e.g. 'ap' or 'ba') and click a suggestion.",
-            auto_suggest_box("as-fruit", app.suggest_input.clone())
-                .placeholder("Type to search fruits...")
-                .suggestions(matches)
-                .width(300.0)
-                .on_pick(move |picked, _, cx| {
-                    v.update(cx, |a, cx| {
-                        a.suggest_picked = picked.to_string();
-                        cx.notify();
-                    });
-                }),
-            Some(format!("Picked: {}", app.suggest_picked)),
+        .child(example_plain(
+            "Prefix search over city names.",
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(12.0))
+                .child(
+                    auto_suggest_box("as-cities", app.suggest_input.clone())
+                        .placeholder("Search cities...")
+                        .suggestions(matches)
+                        .query_icon("Search")
+                        .width(320.0)
+                        .on_query(move |submitted, _, _, cx| {
+                            v_query.update(cx, |a, cx| {
+                                a.suggest_query = Some(submitted.to_string());
+                                cx.notify();
+                            });
+                        }),
+                )
+                .child(fluent_text(status).size(13.0)),
+            None,
         ))
         .into_any_element()
 }
 
+/// Exact 1:1 port of `vendor/fluxent/examples/gallery_decl/pages/text/number.c`.
 pub fn render_numberbox(
     app: &GalleryApp,
     _w: &mut Window,
     cx: &mut Context<GalleryApp>,
 ) -> AnyElement {
-    let v1 = cx.entity().clone();
-    let v2 = cx.entity().clone();
+    let v = cx.entity().clone();
     div()
         .w_full()
         .flex()
@@ -749,48 +787,25 @@ pub fn render_numberbox(
         .gap(px(20.0))
         .child(page_header(
             "NumberBox",
-            "Numeric input with WinUI 3 inline spin buttons, clamping, and decimal precision.",
+            "Use a NumberBox for numeric input with spin buttons, wheel, and keyboard support.",
         ))
         .child(example_section(
-            "Integer and decimal NumberBox controls.",
-            div()
-                .flex()
-                .flex_wrap()
-                .gap(px(20.0))
-                .child(
-                    number_box("nb-int", app.number_val)
-                        .header("Integer (0..100)")
-                        .range(0.0, 100.0)
-                        .step(1.0)
-                        .precision(0)
-                        .on_change(move |v, _, cx| {
-                            v1.update(cx, |a, cx| {
-                                a.number_val = v;
-                                cx.notify();
-                            });
-                        }),
-                )
-                .child(
-                    number_box("nb-dec", app.number_step_val)
-                        .header("Scale (0.5..4.0)")
-                        .range(0.5, 4.0)
-                        .step(0.25)
-                        .precision(2)
-                        .on_change(move |v, _, cx| {
-                            v2.update(cx, |a, cx| {
-                                a.number_step_val = v;
-                                cx.notify();
-                            });
-                        }),
-                ),
-            Some(format!(
-                "Int: {:.0} | Scale: {:.2}",
-                app.number_val, app.number_step_val
-            )),
+            "A NumberBox with spin buttons (0–100).",
+            number_box("nb-qty", app.quantity)
+                .range(0.0, 100.0)
+                .step(1.0)
+                .on_change(move |val, _, cx| {
+                    v.update(cx, |a, cx| {
+                        a.quantity = val;
+                        cx.notify();
+                    });
+                }),
+            Some(format!("Quantity: {:.0}", app.quantity)),
         ))
         .into_any_element()
 }
 
+/// Exact 1:1 port of `vendor/fluxent/examples/gallery_decl/pages/text/typography.c`.
 pub fn render_typography(
     _app: &GalleryApp,
     _w: &mut Window,
@@ -806,7 +821,7 @@ pub fn render_typography(
         ("Title Large — 40 SemiBold", TypeStyle::TitleLarge),
         ("Display — 68 SemiBold", TypeStyle::Display),
     ];
-    let mut ramp_card = card().gap(8.0);
+    let mut ramp_card = card().w_full().gap(10.0);
     for (lbl, st) in ramp {
         ramp_card = ramp_card.child(fluent_text(lbl).style(st));
     }
@@ -818,15 +833,14 @@ pub fn render_typography(
         .gap(px(20.0))
         .child(page_header(
             "Typography",
-            "The WinUI 3 type ramp, explicit font_family overrides, and bundled Fluent System Icon glyphs.",
+            "The WinUI 3 type ramp, explicit font_family, and FontIcon.",
         ))
         .child(ramp_card)
-        .child(example_section(
+        .child(example_plain(
             "Text with explicit font_family.",
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(6.0))
+            card()
+                .w_full()
+                .gap(8.0)
                 .child(
                     fluent_text("Cascadia Code — Monospace sample")
                         .font_family("Cascadia Code")
@@ -844,60 +858,68 @@ pub fn render_typography(
                 ),
             None,
         ))
-        .child(example_section(
-            "FontIcon glyphs, sizes, and custom tints.",
-            div()
-                .flex()
-                .flex_wrap()
-                .items_center()
-                .gap(px(18.0))
-                .child(font_icon("Home").size(20.0))
-                .child(font_icon("Settings").size(20.0))
-                .child(font_icon("Search").size(20.0))
-                .child(font_icon("Heart").size(26.0).color(rgba_u32(0xC42B_1CFF)))
-                .child(font_icon("Refresh").size(26.0).color(rgba_u32(0x0078_D4FF)))
-                .child(font_icon("Star").size(24.0))
-                .child(font_icon("Forward").size(20.0).mirror_rtl(true)),
+        .child(example_plain(
+            "FontIcon glyphs, sizes, colors, and RTL mirroring.",
+            card().w_full().child(
+                div()
+                    .w_full()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(px(16.0))
+                    .child(font_icon("Home").size(20.0))
+                    .child(font_icon("Settings").size(20.0))
+                    .child(font_icon("Search").size(20.0))
+                    .child(font_icon("Heart").size(28.0).color(rgba_u32(0xC42B_1CFF)))
+                    .child(font_icon("Refresh").size(28.0).color(rgba_u32(0x0078_D4FF)))
+                    .child(font_icon("\u{F70F}").size(24.0))
+                    .child(font_icon("Forward").size(20.0).mirror_rtl(true)),
+            ),
             None,
         ))
         .into_any_element()
 }
 
+/// Exact 1:1 port of `vendor/fluxent/examples/gallery_decl/pages/text/textbox.c`.
 pub fn render_textbox(
     app: &GalleryApp,
     _w: &mut Window,
-    cx: &mut Context<GalleryApp>,
+    _cx: &mut Context<GalleryApp>,
 ) -> AnyElement {
-    let txt_val = app.textbox_input.read(cx).text().to_string();
-    let pwd_len = app.password_input.read(cx).text().chars().count();
+    let name = app.textbox_input.read(_cx).text().to_string();
+    let pass_chars = app.password_input.read(_cx).text().chars().count();
+    let hello = if name.is_empty() {
+        "Waiting for input…".to_string()
+    } else {
+        format!("Hello, {name}!")
+    };
+    let pass_out = format!(
+        "{pass_chars} character{}",
+        if pass_chars == 1 { "" } else { "s" }
+    );
+
     div()
         .w_full()
         .flex()
         .flex_col()
         .gap(px(20.0))
         .child(page_header(
-            "TextBox & PasswordBox",
-            "Pure-Rust GPUI text inputs with focus underline, clear button, clipboard shortcuts, and password reveal.",
+            "TextBox",
+            "A TextBox posts its content on every edit; the model decides what to keep.",
         ))
         .child(example_section(
-            "Click inside to focus and type (supports Backspace, Delete, arrows, Ctrl+C/V/X).",
-            div()
-                .flex()
-                .flex_wrap()
-                .gap(px(20.0))
-                .child(
-                    text_box("tb-main", app.textbox_input.clone())
-                        .header("TextBox")
-                        .placeholder("Enter text...")
-                        .width(280.0),
-                )
-                .child(
-                    password_box("pb-main", app.password_input.clone())
-                        .header("PasswordBox")
-                        .placeholder("Enter password...")
-                        .width(280.0),
-                ),
-            Some(format!("Text: \"{txt_val}\" | Password length: {pwd_len}")),
+            "A simple TextBox.",
+            text_box("tb-name", app.textbox_input.clone())
+                .placeholder("Enter your name")
+                .width(300.0),
+            Some(hello),
+        ))
+        .child(example_section(
+            "A PasswordBox hides what you type.",
+            password_box("pb-pass", app.password_input.clone())
+                .placeholder("Enter a password")
+                .width(300.0),
+            Some(pass_out),
         ))
         .into_any_element()
 }

@@ -141,11 +141,10 @@ pub struct GalleryApp {
     pub progress_val: f32,
     pub progress_indet: bool,
 
-    // Text
+    // Text (1:1 port of vendor/fluxent gallery_model.c)
     pub suggest_input: Entity<TextInputState>,
-    pub suggest_picked: String,
-    pub number_val: f64,
-    pub number_step_val: f64,
+    pub suggest_query: Option<String>,
+    pub quantity: f64,
     pub textbox_input: Entity<TextInputState>,
     pub password_input: Entity<TextInputState>,
 
@@ -163,8 +162,8 @@ impl GalleryApp {
 
         let search_input = cx.new(|cx| TextInputState::new("", cx));
         let suggest_input = cx.new(|cx| TextInputState::new("", cx));
-        let textbox_input = cx.new(|cx| TextInputState::new("Hello Fluent GPUI!", cx));
-        let password_input = cx.new(|cx| TextInputState::new("QuickLookV5!", cx));
+        let textbox_input = cx.new(|cx| TextInputState::new("", cx));
+        let password_input = cx.new(|cx| TextInputState::new("", cx));
         let combo_edit_input = cx.new(|cx| TextInputState::new("", cx));
         let nav_demo_search = cx.new(|cx| TextInputState::new("", cx));
 
@@ -183,7 +182,7 @@ impl GalleryApp {
             ),
             cx.subscribe(&suggest_input, |this, _, event: &TextInputEvent, cx| {
                 if let TextInputEvent::Submit(text) = event {
-                    this.suggest_picked = text.clone();
+                    this.suggest_query = Some(text.clone());
                 }
                 cx.notify();
             }),
@@ -368,9 +367,8 @@ impl GalleryApp {
             progress_indet: false,
 
             suggest_input,
-            suggest_picked: "Nothing selected".into(),
-            number_val: 42.0,
-            number_step_val: 1.5,
+            suggest_query: None,
+            quantity: 1.0,
             textbox_input,
             password_input,
 

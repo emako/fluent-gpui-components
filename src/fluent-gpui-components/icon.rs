@@ -1,5 +1,6 @@
 use gpui::{
-    App, Hsla, IntoElement, ParentElement, RenderOnce, SharedString, Styled, Window, div, px,
+    App, FontWeight, Hsla, IntoElement, ParentElement, RenderOnce, SharedString, Styled, Window,
+    div, px,
 };
 
 use crate::theme::ActiveFluentTheme;
@@ -3021,8 +3022,10 @@ pub struct FontIcon {
     glyph: SharedString,
     font_family: Option<SharedString>,
     size: f32,
+    weight: FontWeight,
     color: Option<Hsla>,
     mirror_rtl: bool,
+    enabled: bool,
 }
 
 impl FontIcon {
@@ -3031,13 +3034,20 @@ impl FontIcon {
             glyph: glyph.into(),
             font_family: None,
             size: 16.0,
+            weight: FontWeight::NORMAL,
             color: None,
             mirror_rtl: false,
+            enabled: true,
         }
     }
 
     pub fn size(mut self, size: f32) -> Self {
         self.size = size;
+        self
+    }
+
+    pub fn weight(mut self, weight: FontWeight) -> Self {
+        self.weight = weight;
         self
     }
 
@@ -3053,6 +3063,11 @@ impl FontIcon {
 
     pub fn mirror_rtl(mut self, mirror: bool) -> Self {
         self.mirror_rtl = mirror;
+        self
+    }
+
+    pub fn enabled(mut self, enabled: bool) -> Self {
+        self.enabled = enabled;
         self
     }
 }
@@ -3108,7 +3123,11 @@ impl RenderOnce for FontIcon {
             let (glyph, default_family) = resolve_icon(&self.glyph);
             (glyph, SharedString::from(default_family))
         };
-        let fg = self.color.unwrap_or(theme.colors.text_primary);
+        let fg = if !self.enabled {
+            theme.colors.text_disabled
+        } else {
+            self.color.unwrap_or(theme.colors.text_primary)
+        };
 
         let mut el = div()
             .flex()
@@ -3116,6 +3135,7 @@ impl RenderOnce for FontIcon {
             .justify_center()
             .flex_shrink_0()
             .font_family(family)
+            .font_weight(self.weight)
             .text_size(px(render_size))
             .line_height(px(render_size))
             .text_color(fg)
