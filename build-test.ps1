@@ -8,7 +8,7 @@ $root = $PSScriptRoot
 
 $gpui = Join-Path $root "target\debug\fluent-gpui-gallery.exe"
 $flux = Join-Path $root "vendor\fluxent\build\mingw\x86_64\release\fluxent_gallery_decl.exe"
-$winui = Join-Path $root "vendor\microsoft-ui-xaml\BuildOutput\obj\amd64\Samples\WinUIGallery\WinUIGallery\net9.0-windows10.0.22621.0\win-x64\publish\WinUIGallery.exe"
+$winui = Join-Path $root "vendor\microsoft-ui-xaml\BuildOutput\WinUIGallery\WinUIGallery.exe"
 
 Write-Host "已打开:"
 foreach ($item in @(
