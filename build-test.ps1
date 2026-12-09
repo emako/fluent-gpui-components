@@ -1,4 +1,5 @@
-﻿# 打开 GPUI Gallery 与 Fluxent 声明式 Gallery，便于对照。
+﻿# 打开 GPUI Gallery、Fluxent 声明式 Gallery 与 WinUI Gallery，便于对照。
+# 任一程序打开失败（文件不存在或启动异常）都不报错。
 # 用法:
 #   .\build-test.ps1
 
@@ -7,19 +8,23 @@ $root = $PSScriptRoot
 
 $gpui = Join-Path $root "target\debug\fluent-gpui-gallery.exe"
 $flux = Join-Path $root "vendor\fluxent\build\mingw\x86_64\release\fluxent_gallery_decl.exe"
-
-foreach ($exe in @($gpui, $flux)) {
-    if (-not (Test-Path -LiteralPath $exe)) {
-        throw "找不到可执行文件: $exe"
-    }
-}
-
-Stop-Process -Name "fluent-gpui-gallery" -Force -ErrorAction SilentlyContinue
-Stop-Process -Name "fluxent_gallery_decl" -Force -ErrorAction SilentlyContinue
-
-Start-Process -FilePath $gpui -WorkingDirectory (Split-Path -Parent $gpui)
-Start-Process -FilePath $flux -WorkingDirectory (Split-Path -Parent $flux)
+$winui = Join-Path $root "vendor\microsoft-ui-xaml\BuildOutput\obj\amd64\Samples\WinUIGallery\WinUIGallery\net9.0-windows10.0.22621.0\win-x64\publish\WinUIGallery.exe"
 
 Write-Host "已打开:"
-Write-Host "  $gpui"
-Write-Host "  $flux"
+foreach ($item in @(
+        @{ Name = "fluent-gpui-gallery"; Exe = $gpui },
+        @{ Name = "fluxent_gallery_decl"; Exe = $flux },
+        @{ Name = "WinUIGallery"; Exe = $winui }
+    )) {
+    $exe = $item.Exe
+    try {
+        if (-not (Test-Path -LiteralPath $exe)) {
+            continue
+        }
+        Stop-Process -Name $item.Name -Force -ErrorAction SilentlyContinue
+        Start-Process -FilePath $exe -WorkingDirectory (Split-Path -Parent $exe) -ErrorAction Stop
+        Write-Host "  $exe"
+    } catch {
+        # 打开失败不报错
+    }
+}
