@@ -1,6 +1,6 @@
 # Fluent GPUI Workspace Guide
 
-This workspace hosts the pure-Rust GPUI Fluent Design (WinUI 3) component library (`fluent-gpui-components`) and its interactive showcase (`fluent-gpui-gallery`), refactored from the two vendor repositories under `vendor/` (git submodules of the Project Xent upstreams).
+This workspace hosts the pure-Rust GPUI Fluent Design (WinUI 3) component library (`fluent-gpui-components`) and its interactive showcase (`fluent-gpui-gallery`), refactored from the Project Xent vendor repositories under `vendor/` (`fluxent`, `oxent`). `vendor/microsoft-ui-xaml` is the WinUI 3 source submodule.
 
 ## Upstream Vendor Provenance (Commit SHAs)
 
@@ -12,6 +12,10 @@ This workspace hosts the pure-Rust GPUI Fluent Design (WinUI 3) component librar
   - Commit SHA: `48ba926ac749d5b2f8b49e89b4122c69305c81db`
   - Date: `2026-11-30 16:02:28 +0800`
   - Subject: `feat: on_move for TabView and the SplitView page after the official sample`
+- **`vendor/microsoft-ui-xaml`** (`https://github.com/microsoft/microsoft-ui-xaml.git`):
+  - Commit SHA: `e07a84fb6b69dd1fb674470dcc767889a8137159`
+  - Date: `2026-12-08 10:55:10 -0800`
+  - Subject: `Don't fail fast when SetTitleBar gets an element that isn't in the live tree yet (#12957)`
 
 See `src/fluent-gpui-components/AGENTS.md` for detailed module mapping, architecture, and sync instructions.
 

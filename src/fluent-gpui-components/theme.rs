@@ -152,7 +152,73 @@ pub(crate) mod win32_dwm {
     #[link(name = "kernel32")]
     unsafe extern "system" {
         fn GetModuleHandleW(lp_module_name: *const u16) -> *mut c_void;
+        fn LoadLibraryW(lp_lib_file_name: *const u16) -> *mut c_void;
         fn GetProcAddress(h_module: *mut c_void, lp_proc_name: *const u8) -> *const c_void;
+    }
+
+    type SetPreferredAppModeFn = unsafe extern "system" fn(i32) -> i32;
+    type FlushMenuThemesFn = unsafe extern "system" fn();
+
+    struct UxThemeMenuFns {
+        set_preferred_app_mode: Option<SetPreferredAppModeFn>,
+        flush_menu_themes: Option<FlushMenuThemesFn>,
+    }
+
+    fn uxtheme_menu_fns() -> &'static UxThemeMenuFns {
+        static FNS: OnceLock<UxThemeMenuFns> = OnceLock::new();
+        FNS.get_or_init(|| unsafe {
+            let name: Vec<u16> = "uxtheme.dll\0".encode_utf16().collect();
+            let ux = LoadLibraryW(name.as_ptr());
+            if ux.is_null() {
+                return UxThemeMenuFns {
+                    set_preferred_app_mode: None,
+                    flush_menu_themes: None,
+                };
+            }
+            let set = GetProcAddress(ux, 135usize as *const u8);
+            let flush = GetProcAddress(ux, 136usize as *const u8);
+            UxThemeMenuFns {
+                set_preferred_app_mode: if set.is_null() {
+                    None
+                } else {
+                    Some(std::mem::transmute::<*const c_void, SetPreferredAppModeFn>(
+                        set,
+                    ))
+                },
+                flush_menu_themes: if flush.is_null() {
+                    None
+                } else {
+                    Some(std::mem::transmute::<*const c_void, FlushMenuThemesFn>(
+                        flush,
+                    ))
+                },
+            }
+        })
+    }
+
+    /// Configures Win32 native popup/system menu theming via `uxtheme.dll` ordinals
+    /// `SetPreferredAppMode` (135) and `FlushMenuThemes` (136) on Windows 10 1903+.
+    /// `PreferredAppMode`: 0 = Default, 2 = ForceDark, 3 = ForceLight.
+    pub fn apply_menu_theme(dark: bool) {
+        if os_build() < 18362 {
+            return;
+        }
+        let mode = if is_high_contrast() {
+            0
+        } else if dark {
+            2
+        } else {
+            3
+        };
+        let fns = uxtheme_menu_fns();
+        unsafe {
+            if let Some(set) = fns.set_preferred_app_mode {
+                set(mode);
+            }
+            if let Some(flush) = fns.flush_menu_themes {
+                flush();
+            }
+        }
     }
 
     pub fn hwnd_of(window: &Window) -> Option<isize> {
@@ -208,6 +274,7 @@ pub(crate) mod win32_dwm {
     }
 
     pub fn apply_dark_mode(window: &Window, dark: bool) {
+        apply_menu_theme(dark);
         let Some(hwnd) = hwnd_of(window) else {
             return;
         };
@@ -801,9 +868,14 @@ impl FluentTheme {
     }
 
     pub fn set_mode(mode: ThemeMode, cx: &mut App) {
-        let theme = Self::global_mut(cx);
-        theme.mode = mode;
-        theme.rebuild();
+        let resolved_dark = {
+            let theme = Self::global_mut(cx);
+            theme.mode = mode;
+            theme.rebuild();
+            theme.is_dark()
+        };
+        #[cfg(target_os = "windows")]
+        win32_dwm::apply_menu_theme(resolved_dark);
     }
 
     /// Immediately configures the initial window backdrop before first presentation.

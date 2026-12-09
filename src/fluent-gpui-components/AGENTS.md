@@ -8,12 +8,13 @@ Both crates are refactored from the C/Direct2D/WinRT + Rust-binding vendor repos
 
 ## Upstream Vendor Provenance (Commit SHAs)
 
-This refactor was built directly from the following exact upstream vendor commits:
+This refactor was built directly from the Project Xent commits below. `vendor/microsoft-ui-xaml` pins the WinUI 3 source for checking control behavior.
 
 | Vendor Repo | Upstream / Fork URL | Commit SHA | Commit Date | Commit Subject |
 | --- | --- | --- | --- | --- |
 | `vendor/fluxent` | `https://github.com/Project-Xent/fluxent.git` (`fork`: `https://github.com/emako/fluxent.git`) | `330985260e9c735ed247e0198edee0d9d5a704de` | `2026-11-30 16:38:55 +0800` | `fix: include stdlib.h where flux_host_txn.c uses malloc and free` |
 | `vendor/oxent` | `https://github.com/Project-Xent/oxent.git` (`fork`: `https://github.com/emako/oxent.git`) | `48ba926ac749d5b2f8b49e89b4122c69305c81db` | `2026-11-30 16:02:28 +0800` | `feat: on_move for TabView and the SplitView page after the official sample` |
+| `vendor/microsoft-ui-xaml` | `https://github.com/microsoft/microsoft-ui-xaml.git` | `e07a84fb6b69dd1fb674470dcc767889a8137159` | `2026-12-08 10:55:10 -0800` | `Don't fail fast when SetTitleBar gets an element that isn't in the live tree yet (#12957)` |
 
 ## What Was Ported from Each Vendor
 
@@ -39,7 +40,7 @@ This refactor was built directly from the following exact upstream vendor commit
 ```text
 Cargo.toml                      # Workspace root (excludes vendor/)
 AGENTS.md                       # Workspace provenance & build guide
-vendor/                         # git submodules (fluxent, oxent)
+vendor/                         # git submodules (fluxent, oxent, microsoft-ui-xaml)
 src/
 ├── fluent-gpui-components/     # Pure-Rust Fluent Design GPUI library
 │   ├── AGENTS.md               # This file

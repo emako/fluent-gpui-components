@@ -75,7 +75,8 @@ mod win32_system_menu {
 
     use gpui::{App, Pixels, Point as GpuiPoint, Window};
 
-    use crate::theme::win32_dwm::hwnd_of;
+    use crate::theme::ActiveFluentTheme;
+    use crate::theme::win32_dwm::{apply_menu_theme, hwnd_of};
 
     const GWL_STYLE: i32 = -16;
     const WS_THICKFRAME: u32 = 0x0004_0000;
@@ -150,7 +151,8 @@ mod win32_system_menu {
     }
 
     /// Mirrors `window_open_system_menu` in `vendor/fluxent/src/window/flux_window.c:850-867`.
-    fn open_system_menu_blocking(hwnd: isize, x: i32, y: i32) {
+    fn open_system_menu_blocking(hwnd: isize, x: i32, y: i32, dark: bool) {
+        apply_menu_theme(dark);
         unsafe {
             let menu = GetSystemMenu(hwnd, 0);
             if menu.is_null() {
@@ -214,10 +216,11 @@ mod win32_system_menu {
                 ClientToScreen(hwnd, &mut pt);
             }
         }
+        let dark = cx.fluent_theme().is_dark();
         window
             .spawn(cx, async move |_| {
                 let _guard = guard;
-                open_system_menu_blocking(hwnd, pt.x, pt.y);
+                open_system_menu_blocking(hwnd, pt.x, pt.y, dark);
             })
             .detach();
     }
