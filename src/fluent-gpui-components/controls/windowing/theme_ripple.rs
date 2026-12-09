@@ -308,6 +308,18 @@ impl ThemeRippleHost {
     }
 }
 
+/// Whether a theme ripple is still sweeping across the window.
+pub(crate) fn theme_ripple_running(cx: &App) -> bool {
+    let Some(active) = cx
+        .try_global::<ThemeRippleHost>()
+        .and_then(|h| h.active.as_ref())
+    else {
+        return false;
+    };
+    FluentAnimator::global(cx).animations_enabled()
+        && FluentAnimator::global(cx).now() - active.start_time < active.duration
+}
+
 /// Captures the pre-switch window frame and starts a full-window circular ripple transition
 /// expanding from `origin` (matching `SlimeNull/LightDarkModeSwitchAnimation`).
 pub(crate) fn start_theme_ripple(

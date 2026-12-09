@@ -83,8 +83,9 @@ impl Render for GalleryApp {
             .dim_when_window_inactive(true)
             .on_click(move |window, cx| {
                 let origin = window.mouse_position();
-                FluentTheme::set_mode_with_ripple(next_mode, origin, window, cx);
-                view_theme.update(cx, |_, cx| cx.notify());
+                if FluentTheme::set_mode_with_ripple(next_mode, origin, window, cx) {
+                    view_theme.update(cx, |_, cx| cx.notify());
+                }
             });
 
         let tb = title_bar("gallery-titlebar", "Fluent GPUI Gallery")

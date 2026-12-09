@@ -883,12 +883,18 @@ impl FluentTheme {
 
     /// Switches [`ThemeMode`] and triggers a full-window circular ripple transition expanding
     /// from `origin` whenever the resolved light/dark appearance actually changes.
+    ///
+    /// While a previous ripple is still running the request is ignored and `false` is returned,
+    /// so repeated clicks cannot restart the sweep from a half-revealed frame.
     pub fn set_mode_with_ripple(
         mode: ThemeMode,
         origin: Point<Pixels>,
         window: &Window,
         cx: &mut App,
-    ) {
+    ) -> bool {
+        if crate::controls::windowing::theme_ripple_running(cx) {
+            return false;
+        }
         let (was_dark, next_dark, accent) = {
             let theme = Self::global(cx);
             let was = theme.is_dark();
@@ -905,6 +911,7 @@ impl FluentTheme {
         Self::set_mode(mode, cx);
         #[cfg(target_os = "windows")]
         win32_dwm::apply_dark_mode(window, next_dark);
+        true
     }
 
     /// Immediately configures the initial window backdrop before first presentation.
