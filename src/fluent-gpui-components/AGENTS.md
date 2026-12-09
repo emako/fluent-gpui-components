@@ -8,7 +8,7 @@ Both crates are refactored from the C/Direct2D/WinRT + Rust-binding vendor repos
 
 ## Upstream Vendor Provenance (Commit SHAs)
 
-This refactor was built directly from the Project Xent commits below. `vendor/microsoft-ui-xaml` pins the WinUI 3 source for checking control behavior.
+This refactor was built directly from the Project Xent commits below. `vendor/microsoft-ui-xaml` pins the WinUI 3 source for checking control behavior. `vendor/community-toolkit-windows` pins the Windows Community Toolkit Gallery (`https://github.com/CommunityToolkit/Windows.git`, `141e405ebd79545e9a8436c87a1069a01db355b1`, nested `tooling` at `93c6518ea3a295d08f57c6796f89d3dfd834c23c`). It is a reference checkout, not a port source.
 
 | Vendor Repo | Upstream / Fork URL | Commit SHA | Commit Date | Commit Subject |
 | --- | --- | --- | --- | --- |
@@ -40,7 +40,7 @@ This refactor was built directly from the Project Xent commits below. `vendor/mi
 ```text
 Cargo.toml                      # Workspace root (excludes vendor/)
 AGENTS.md                       # Workspace provenance & build guide
-vendor/                         # git submodules (fluxent, oxent, microsoft-ui-xaml)
+vendor/                         # git submodules (fluxent, oxent, microsoft-ui-xaml, community-toolkit-windows)
 src/
 ├── fluent-gpui-components/     # Pure-Rust Fluent Design GPUI library
 │   ├── AGENTS.md               # This file

@@ -1,6 +1,6 @@
 # Fluent GPUI Workspace Guide
 
-This workspace hosts the pure-Rust GPUI Fluent Design (WinUI 3) component library (`fluent-gpui-components`) and its interactive showcase (`fluent-gpui-gallery`), refactored from the Project Xent vendor repositories under `vendor/` (`fluxent`, `oxent`, `cwinrt`, `xent-core`, `xent-kit`). `vendor/microsoft-ui-xaml` is the WinUI 3 source submodule.
+This workspace hosts the pure-Rust GPUI Fluent Design (WinUI 3) component library (`fluent-gpui-components`) and its interactive showcase (`fluent-gpui-gallery`), refactored from the Project Xent vendor repositories under `vendor/` (`fluxent`, `oxent`, `cwinrt`, `xent-core`, `xent-kit`). `vendor/microsoft-ui-xaml` is the WinUI 3 source submodule. `vendor/community-toolkit-windows` is the Windows Community Toolkit Gallery source, including its nested `tooling` submodule.
 
 ## Upstream Vendor Provenance (Commit SHAs)
 
@@ -28,6 +28,11 @@ This workspace hosts the pure-Rust GPUI Fluent Design (WinUI 3) component librar
   - Commit SHA: `e07a84fb6b69dd1fb674470dcc767889a8137159`
   - Date: `2026-12-08 10:55:10 -0800`
   - Subject: `Don't fail fast when SetTitleBar gets an element that isn't in the live tree yet (#12957)`
+- **`vendor/community-toolkit-windows`** (`https://github.com/CommunityToolkit/Windows.git`):
+  - Commit SHA: `141e405ebd79545e9a8436c87a1069a01db355b1`
+  - Date: `2026-12-08 14:00:19 -0800`
+  - Subject: `Make TokenizingTextBox and RichSuggestBox items bindable under AOT (#923)`
+  - Nested `tooling` (`https://github.com/CommunityToolkit/Tooling-Windows-Submodule.git`): `93c6518ea3a295d08f57c6796f89d3dfd834c23c` (`2026-12-07 11:38:03 -0800`, `Remove MSB4011 suppressions by fixing the duplicate imports (#333)`). The Gallery shell is `tooling/CommunityToolkit.App.Shared` and `tooling/ProjectHeads/AllComponents/Wasdk/CommunityToolkit.App.Wasdk.csproj`. Control samples stay in this repo under `components/`.
 
 See `src/fluent-gpui-components/AGENTS.md` for detailed module mapping, architecture, and sync instructions.
 
