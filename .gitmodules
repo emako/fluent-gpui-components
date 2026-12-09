@@ -7,3 +7,12 @@
 [submodule "vendor/microsoft-ui-xaml"]
 	path = vendor/microsoft-ui-xaml
 	url = https://github.com/microsoft/microsoft-ui-xaml.git
+[submodule "vendor/cwinrt"]
+	path = vendor/cwinrt
+	url = https://github.com/Project-Xent/cwinrt.git
+[submodule "vendor/xent-core"]
+	path = vendor/xent-core
+	url = https://github.com/Project-Xent/xent-core.git
+[submodule "vendor/xent-kit"]
+	path = vendor/xent-kit
+	url = https://github.com/Project-Xent/xent-kit.git

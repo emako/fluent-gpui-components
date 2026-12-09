@@ -1,6 +1,6 @@
 # Fluent GPUI Workspace Guide
 
-This workspace hosts the pure-Rust GPUI Fluent Design (WinUI 3) component library (`fluent-gpui-components`) and its interactive showcase (`fluent-gpui-gallery`), refactored from the Project Xent vendor repositories under `vendor/` (`fluxent`, `oxent`). `vendor/microsoft-ui-xaml` is the WinUI 3 source submodule.
+This workspace hosts the pure-Rust GPUI Fluent Design (WinUI 3) component library (`fluent-gpui-components`) and its interactive showcase (`fluent-gpui-gallery`), refactored from the Project Xent vendor repositories under `vendor/` (`fluxent`, `oxent`, `cwinrt`, `xent-core`, `xent-kit`). `vendor/microsoft-ui-xaml` is the WinUI 3 source submodule.
 
 ## Upstream Vendor Provenance (Commit SHAs)
 
@@ -12,6 +12,18 @@ This workspace hosts the pure-Rust GPUI Fluent Design (WinUI 3) component librar
   - Commit SHA: `48ba926ac749d5b2f8b49e89b4122c69305c81db`
   - Date: `2026-11-30 16:02:28 +0800`
   - Subject: `feat: on_move for TabView and the SplitView page after the official sample`
+- **`vendor/cwinrt`** (`https://github.com/Project-Xent/cwinrt.git`):
+  - Commit SHA: `85a5e6135f572cd889d58bc9a4592aab7bf7021d`
+  - Date: `2026-11-30 14:00:07 +0800`
+  - Subject: `chore: version 0.4.1`
+- **`vendor/xent-core`** (`https://github.com/Project-Xent/xent-core.git`):
+  - Commit SHA: `7297b90b8528e223e2a40dc1a511193d675f8595`
+  - Date: `2026-11-30 14:00:05 +0800`
+  - Subject: `chore: version 0.4.1`
+- **`vendor/xent-kit`** (`https://github.com/Project-Xent/xent-kit.git`):
+  - Commit SHA: `bc2a38517bd3d0b6b98a84aa5c2063b1f7f6f806`
+  - Date: `2026-11-30 16:02:26 +0800`
+  - Subject: `feat: tab move event and payload`
 - **`vendor/microsoft-ui-xaml`** (`https://github.com/microsoft/microsoft-ui-xaml.git`):
   - Commit SHA: `e07a84fb6b69dd1fb674470dcc767889a8137159`
   - Date: `2026-12-08 10:55:10 -0800`
