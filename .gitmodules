@@ -16,3 +16,6 @@
 [submodule "vendor/xent-kit"]
 	path = vendor/xent-kit
 	url = https://github.com/Project-Xent/xent-kit.git
+[submodule "vendor/community-toolkit-windows"]
+	path = vendor/community-toolkit-windows
+	url = https://github.com/CommunityToolkit/Windows.git
