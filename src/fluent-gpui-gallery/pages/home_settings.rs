@@ -279,13 +279,14 @@ pub fn render_settings(
                     radio_buttons("settings-theme", ["Use system setting", "Light", "Dark"])
                         .horizontal(true)
                         .selected(mode_idx)
-                        .on_select(move |i, _, cx| {
+                        .on_select(move |i, window, cx| {
                             let m = match i {
                                 1 => ThemeMode::Light,
                                 2 => ThemeMode::Dark,
                                 _ => ThemeMode::System,
                             };
-                            FluentTheme::set_mode(m, cx);
+                            let origin = window.mouse_position();
+                            FluentTheme::set_mode_with_ripple(m, origin, window, cx);
                             view_mode.update(cx, |_, cx| cx.notify());
                         }),
                 ),

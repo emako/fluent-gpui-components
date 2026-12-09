@@ -1,4 +1,7 @@
-use gpui::{App, Global, Hsla, Rgba, Window, WindowAppearance, WindowBackgroundAppearance, hsla};
+use gpui::{
+    App, Global, Hsla, Pixels, Point, Rgba, Window, WindowAppearance, WindowBackgroundAppearance,
+    hsla,
+};
 
 /// Exact WinUI 3 Fluent Design metrics ported from `vendor/fluxent/src/render/flux_fluent.h`.
 pub mod metrics {
@@ -876,6 +879,32 @@ impl FluentTheme {
         };
         #[cfg(target_os = "windows")]
         win32_dwm::apply_menu_theme(resolved_dark);
+    }
+
+    /// Switches [`ThemeMode`] and triggers a full-window circular ripple transition expanding
+    /// from `origin` whenever the resolved light/dark appearance actually changes.
+    pub fn set_mode_with_ripple(
+        mode: ThemeMode,
+        origin: Point<Pixels>,
+        window: &Window,
+        cx: &mut App,
+    ) {
+        let (was_dark, next_dark, accent) = {
+            let theme = Self::global(cx);
+            let was = theme.is_dark();
+            let next = match mode {
+                ThemeMode::Light => false,
+                ThemeMode::Dark => true,
+                ThemeMode::System => theme.system_dark,
+            };
+            (was, next, theme.colors.accent_default)
+        };
+        if was_dark != next_dark {
+            crate::controls::windowing::start_theme_ripple(origin, next_dark, accent, window, cx);
+        }
+        Self::set_mode(mode, cx);
+        #[cfg(target_os = "windows")]
+        win32_dwm::apply_dark_mode(window, next_dark);
     }
 
     /// Immediately configures the initial window backdrop before first presentation.

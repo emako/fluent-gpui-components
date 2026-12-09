@@ -8,7 +8,7 @@ mod state;
 use fluent_gpui_components::{
     ActiveFluentTheme, ButtonStyle, FluentAnimator, FluentTheme, NavItem, NavKind, NavPaneMode,
     ThemeMode, UI_FONT_FAMILY, anim_key, auto_suggest_box, icon_button, nav_transition,
-    navigation_view, scroll_viewer, title_bar,
+    navigation_view, scroll_viewer, theme_ripple_overlay, title_bar,
 };
 use gpui::{
     App, AppContext, Bounds, Context, ElementId, IntoElement, ParentElement, Render, Styled,
@@ -80,8 +80,9 @@ impl Render for GalleryApp {
         };
         let theme_toggle_btn = icon_button("tb-theme-toggle", theme_icon)
             .style(ButtonStyle::Subtle)
-            .on_click(move |_, cx| {
-                FluentTheme::set_mode(next_mode, cx);
+            .on_click(move |window, cx| {
+                let origin = window.mouse_position();
+                FluentTheme::set_mode_with_ripple(next_mode, origin, window, cx);
                 view_theme.update(cx, |_, cx| cx.notify());
             });
 
@@ -153,6 +154,7 @@ impl Render for GalleryApp {
             });
 
         div()
+            .relative()
             .size_full()
             .bg(bg)
             .font_family(UI_FONT_FAMILY)
@@ -161,6 +163,7 @@ impl Render for GalleryApp {
             .flex_col()
             .child(tb)
             .child(div().flex_1().w_full().overflow_hidden().child(shell))
+            .child(theme_ripple_overlay())
     }
 }
 
