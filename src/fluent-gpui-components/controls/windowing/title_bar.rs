@@ -370,7 +370,8 @@ fn width_observer(key: u64, slot: u8) -> AnyElement {
 /// - Optional window integration (`integrate_window(true)`): draggable caption area
 ///   (`WindowControlArea::Drag`) and `46px` Windows caption buttons (Min, Max/Restore with Snap
 ///   Layouts, Close with `#C42B1C` red hover and white glyph).
-/// - Inactive window visual dimming (`text_tertiary` & `0.5` icon opacity).
+/// - Inactive window visual dimming (`text_tertiary` & `0.5` icon opacity). A button in the
+///   trailing slot grays the same way when it calls `Button::dim_when_window_inactive`.
 #[derive(IntoElement)]
 pub struct TitleBar {
     id: ElementId,
@@ -481,6 +482,10 @@ impl TitleBar {
     }
 
     /// Trailing slot placed adjacent to the caption buttons with a compact `8px` right margin.
+    ///
+    /// Custom content keeps its own colors. A button in this slot should call
+    /// [`crate::Button::dim_when_window_inactive`] so its idle glyph uses `text_tertiary`
+    /// while the window is inactive, matching the caption buttons.
     pub fn trailing(mut self, el: impl IntoElement) -> Self {
         self.trailing_slot = Some(el.into_any_element());
         self

@@ -52,6 +52,8 @@ pub struct Button {
     width: Option<f32>,
     height: Option<f32>,
     full_width: bool,
+    /// Idle ink follows title-bar caption buttons while the window is inactive.
+    dim_when_window_inactive: bool,
     on_click: Option<ClickCallback>,
 }
 
@@ -66,6 +68,7 @@ impl Button {
             width: None,
             height: None,
             full_width: false,
+            dim_when_window_inactive: false,
             on_click: None,
         }
     }
@@ -92,6 +95,13 @@ impl Button {
 
     pub fn enabled(mut self, enabled: bool) -> Self {
         self.enabled = enabled;
+        self
+    }
+
+    /// Idle label and icon use caption ink (`text_tertiary`) while the window is inactive.
+    /// Hover and press keep their usual colors, matching title-bar caption buttons.
+    pub fn dim_when_window_inactive(mut self, dim: bool) -> Self {
+        self.dim_when_window_inactive = dim;
         self
     }
 
@@ -131,8 +141,9 @@ impl RenderOnce for Button {
         let is_accent = self.style == ButtonStyle::Accent;
         let is_subtle = self.style == ButtonStyle::Subtle;
         let use_elevation = self.enabled && !pressed && !is_subtle;
+        let inactive_idle = self.dim_when_window_inactive && !window.is_window_active();
 
-        let (target_bg, flat_stroke, fg) = if !self.enabled {
+        let (target_bg, flat_stroke, mut fg) = if !self.enabled {
             match self.style {
                 ButtonStyle::Accent => (
                     colors.accent_disabled,
@@ -190,7 +201,11 @@ impl RenderOnce for Button {
                         (
                             gpui::transparent_black(),
                             gpui::transparent_black(),
-                            colors.text_primary,
+                            if inactive_idle {
+                                colors.text_tertiary
+                            } else {
+                                colors.text_primary
+                            },
                         )
                     }
                 }
@@ -211,12 +226,27 @@ impl RenderOnce for Button {
                         (
                             colors.ctrl_fill_default,
                             colors.ctrl_stroke_default,
-                            colors.text_primary,
+                            if inactive_idle {
+                                colors.text_tertiary
+                            } else {
+                                colors.text_primary
+                            },
                         )
                     }
                 }
             }
         };
+
+        if self.dim_when_window_inactive {
+            fg = FluentAnimator::step_color(
+                button_ink_key(&self.id),
+                fg,
+                ANIM_FAST_SECS,
+                Easing::OutCubic,
+                window,
+                cx,
+            );
+        }
 
         // Exact 83ms linear-sRGB fill transition (`flux_rec_tweenfill`)
         let bg =
@@ -288,6 +318,13 @@ impl RenderOnce for Button {
 
 pub fn button(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Button {
     Button::new(id, label)
+}
+
+fn button_ink_key(id: &ElementId) -> u64 {
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    id.hash(&mut hasher);
+    "ink".hash(&mut hasher);
+    hasher.finish()
 }
 
 pub fn icon_button(id: impl Into<ElementId>, icon: impl Into<SharedString>) -> Button {

@@ -80,6 +80,7 @@ impl Render for GalleryApp {
         };
         let theme_toggle_btn = icon_button("tb-theme-toggle", theme_icon)
             .style(ButtonStyle::Subtle)
+            .dim_when_window_inactive(true)
             .on_click(move |window, cx| {
                 let origin = window.mouse_position();
                 FluentTheme::set_mode_with_ripple(next_mode, origin, window, cx);
