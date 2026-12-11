@@ -17,13 +17,14 @@ use std::rc::Rc;
 use gpui::{
     AnyElement, App, ElementId, FocusHandle, Global, Hsla, InteractiveElement, IntoElement,
     KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement,
-    RenderOnce, ScrollEvent, ScrollHandle, StatefulInteractiveElement, Styled, Window, div, px,
+    PathBuilder, RenderOnce, ScrollEvent, ScrollHandle, StatefulInteractiveElement, Styled, Window,
+    canvas, div, point, px,
 };
 
 use crate::controls::layout::{scroll_bar, scroll_event_delta};
-use crate::icon::{ICON_FONT_FAMILY, icon_optical_size, resolve_icon_glyph};
 use crate::motion::{
     ANIM_FAST_SECS, ANIM_PRESS_SECS, Easing, FluentAnimator, SCROLL_EDGE_HOVER_PX, anim_key,
+    lerp_color, lerpf,
 };
 use crate::theme::{ActiveFluentTheme, FluentThemeColors, metrics};
 
@@ -39,7 +40,69 @@ const BAND_STEP: f32 = 24.0;
 const TYPEAHEAD_WINDOW_SECS: f64 = 0.7;
 
 type ListSelectCallback = Rc<dyn Fn(Option<usize>, &mut Window, &mut App)>;
-type ListItemCallback = Rc<dyn Fn(usize) -> AnyElement>;
+type ListItemCallback = Rc<dyn Fn(usize, ListItemState) -> AnyElement>;
+type ListHeaderCallback = Rc<dyn Fn(usize) -> AnyElement>;
+
+/// Per-row interaction state passed to custom item renderers in `ListView` and `ListBox`.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ListItemState {
+    pub selected: bool,
+    pub hovered: bool,
+    pub pressed: bool,
+    pub focused: bool,
+    /// Animated Fluent selection pill progress (`0.0` unselected -> `1.0` selected,
+    /// shortening smoothly on press) driven by `FluentAnimator` (`OutCubic`).
+    pub pill_progress: f32,
+}
+
+impl ListItemState {
+    /// Animated Fluent selection pill height in logical pixels for a bar whose
+    /// resting selected height is `resting_height`.
+    pub fn pill_height(&self, resting_height: f32) -> f32 {
+        (resting_height.max(0.0) * self.pill_progress).max(0.0)
+    }
+}
+
+pub(crate) fn step_selection_pill_progress(
+    key: u64,
+    selected: bool,
+    pressed: bool,
+    window: &mut Window,
+    cx: &mut App,
+) -> f32 {
+    let target = if selected {
+        if pressed { 0.625 } else { 1.0 }
+    } else {
+        0.0
+    };
+    let dur = if pressed {
+        ANIM_PRESS_SECS
+    } else {
+        ANIM_FAST_SECS
+    };
+    FluentAnimator::step_scalar(key, target, dur, Easing::OutCubic, window, cx)
+}
+
+/// Visual chrome applied around each row in `ListView` and `ListBox`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ListItemStyle {
+    /// Standard WinUI 3 item container chrome (inset hover/selection fill,
+    /// selection indicator pill or multi-select checkbox, standard padding).
+    #[default]
+    Standard,
+    /// Unstyled item container: no default fill, pill, checkbox, or inner padding.
+    /// The item renderer receives `ListItemState` and draws the full row (e.g.
+    /// custom cards with accent bars and status pills).
+    Custom,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum ListHeight {
+    Fixed(f32),
+    Flex1,
+    Fill,
+    Max(f32),
+}
 
 /// Selection mode matching WinUI 3 `ListViewSelectionMode` / `XtkListSelMode`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -207,6 +270,7 @@ struct ListRuntime {
     scroll: ScrollHandle,
     focus: FocusHandle,
     width: f32,
+    viewport_h: f32,
     hover_item: Option<usize>,
     pressed_item: Option<usize>,
     focused_row: i32,
@@ -268,6 +332,7 @@ impl ListViewStore {
                     scroll,
                     focus,
                     width: 0.0,
+                    viewport_h: 0.0,
                     hover_item: None,
                     pressed_item: None,
                     focused_row: -1,
@@ -325,10 +390,11 @@ impl ListViewStore {
         }
     }
 
-    fn note_width(key: u64, width: f32, variable_height: bool, cx: &mut App) -> bool {
+    fn note_size(key: u64, width: f32, height: f32, variable_height: bool, cx: &mut App) -> bool {
         let Some(st) = cx.global_mut::<Self>().states.get_mut(&key) else {
             return false;
         };
+        let mut changed = false;
         if width > 1.0 && (st.width - width).abs() > 0.5 {
             st.width = width;
             if variable_height && (st.measured_width - width).abs() > 1.0 {
@@ -336,19 +402,35 @@ impl ListViewStore {
                 st.row_heights.clear();
                 st.measured_sum = 0.0;
             }
-            true
-        } else {
-            false
+            changed = true;
         }
+        if height > 1.0 && (st.viewport_h - height).abs() > 0.5 {
+            st.viewport_h = height;
+            changed = true;
+        }
+        changed
     }
 
-    fn record_row_heights(key: u64, heights: &[(usize, f32)], cx: &mut App) -> bool {
+    fn stored_height(key: u64, cx: &App) -> f32 {
+        cx.global::<Self>()
+            .states
+            .get(&key)
+            .map(|st| st.viewport_h)
+            .unwrap_or(0.0)
+    }
+
+    fn record_row_heights(
+        key: u64,
+        heights: &[(usize, f32)],
+        min_row_h: f32,
+        cx: &mut App,
+    ) -> bool {
         let Some(st) = cx.global_mut::<Self>().states.get_mut(&key) else {
             return false;
         };
         let mut changed = false;
         for &(row, h) in heights {
-            let h = h.max(LIST_DEFAULT_ITEM_H);
+            let h = h.max(min_row_h);
             if let Some(&prev) = st.row_heights.get(&row) {
                 if (prev - h).abs() > 0.5 {
                     st.measured_sum += (h - prev) as f64;
@@ -404,6 +486,12 @@ impl ListViewStore {
         }
     }
 
+    fn clear_keyboard_focus(key: u64, cx: &mut App) {
+        if let Some(st) = cx.global_mut::<Self>().states.get_mut(&key) {
+            st.keyboard_focus = false;
+        }
+    }
+
     fn focused_row(key: u64, cx: &App) -> i32 {
         cx.global::<Self>()
             .states
@@ -427,6 +515,7 @@ struct ListGeom {
     count: usize,
     item_h: Option<f32>,
     avg_h: f32,
+    gap: f32,
     groups: Vec<usize>,
     group_row: Vec<usize>,
     group_item: Vec<usize>,
@@ -442,7 +531,14 @@ struct StickyHeader {
 }
 
 impl ListGeom {
-    fn build(count: usize, item_h: Option<f32>, avg_h: f32, groups: &[i32]) -> Self {
+    fn build(
+        count: usize,
+        item_h: Option<f32>,
+        avg_h: f32,
+        min_row_h: f32,
+        gap: f32,
+        groups: &[i32],
+    ) -> Self {
         let mut group_sizes = Vec::with_capacity(groups.len());
         let mut group_row = Vec::with_capacity(groups.len());
         let mut group_item = Vec::with_capacity(groups.len());
@@ -465,7 +561,8 @@ impl ListGeom {
         Self {
             count: eff_count,
             item_h,
-            avg_h: avg_h.max(LIST_DEFAULT_ITEM_H),
+            avg_h: avg_h.max(min_row_h.max(1.0)),
+            gap: gap.max(0.0),
             groups: group_sizes,
             group_row,
             group_item,
@@ -546,14 +643,51 @@ impl ListGeom {
         }
     }
 
+    fn fixed_row_y(&self, row: usize) -> f32 {
+        row as f32 * (self.fixed_item_h() + self.gap)
+    }
+
+    fn fixed_extent(&self) -> f32 {
+        if self.total_rows == 0 {
+            return 0.0;
+        }
+        self.total_rows as f32 * self.fixed_item_h() + (self.total_rows - 1) as f32 * self.gap
+    }
+
+    fn fixed_row_at_y(&self, y: f32) -> Option<usize> {
+        if self.total_rows == 0 || y < 0.0 {
+            return None;
+        }
+        let h = self.fixed_item_h();
+        let stride = h + self.gap;
+        if stride <= 0.0 {
+            return None;
+        }
+        let row = (y / stride).floor() as usize;
+        if row >= self.total_rows {
+            return None;
+        }
+        let local_y = y - row as f32 * stride;
+        (local_y < h).then_some(row)
+    }
+
+    fn fixed_row_clamped_at_y(&self, y: f32) -> usize {
+        if self.total_rows == 0 || y <= 0.0 {
+            return 0;
+        }
+        let stride = (self.fixed_item_h() + self.gap).max(1.0);
+        ((y / stride).floor() as usize).min(self.total_rows - 1)
+    }
+
     /// Y offset of `row` in content coordinates.
     fn row_y(&self, row: usize, key: u64, cx: &App) -> f32 {
+        let gap_before = row as f32 * self.gap;
         if !self.is_grouped() {
-            if let Some(h) = self.item_h {
-                return row as f32 * h;
+            if self.item_h.is_some() {
+                return self.fixed_row_y(row);
             }
             // Variable-height: average estimate + delta for measured rows before `row`.
-            let base = row as f32 * self.avg_h;
+            let base = row as f32 * self.avg_h + gap_before;
             let Some(st) = cx.global::<ListViewStore>().states.get(&key) else {
                 return base;
             };
@@ -567,18 +701,21 @@ impl ListGeom {
         }
         let headers_before = self.group_row.partition_point(|&r| r < row);
         let items_before = row.saturating_sub(headers_before);
-        headers_before as f32 * LIST_GROUP_HEADER_H + items_before as f32 * self.fixed_item_h()
+        headers_before as f32 * LIST_GROUP_HEADER_H
+            + items_before as f32 * self.fixed_item_h()
+            + gap_before
     }
 
     fn extent(&self, key: u64, cx: &App) -> f32 {
         if self.total_rows == 0 {
             return 0.0;
         }
+        let total_gap = (self.total_rows - 1) as f32 * self.gap;
         if !self.is_grouped() {
-            if let Some(h) = self.item_h {
-                return self.total_rows as f32 * h;
+            if self.item_h.is_some() {
+                return self.fixed_extent();
             }
-            let base = self.total_rows as f64 * self.avg_h as f64;
+            let base = self.total_rows as f64 * self.avg_h as f64 + total_gap as f64;
             let Some(st) = cx.global::<ListViewStore>().states.get(&key) else {
                 return base as f32;
             };
@@ -592,7 +729,7 @@ impl ListGeom {
         }
         let headers = self.groups.len();
         let items = self.total_rows.saturating_sub(headers);
-        headers as f32 * LIST_GROUP_HEADER_H + items as f32 * self.fixed_item_h()
+        headers as f32 * LIST_GROUP_HEADER_H + items as f32 * self.fixed_item_h() + total_gap
     }
 
     fn row_at_y(&self, y: f32, key: u64, cx: &App) -> Option<usize> {
@@ -600,9 +737,8 @@ impl ListGeom {
             return None;
         }
         if !self.is_grouped() {
-            if let Some(h) = self.item_h {
-                let row = (y / h).floor() as usize;
-                return (row < self.total_rows).then_some(row);
+            if self.item_h.is_some() {
+                return self.fixed_row_at_y(y);
             }
             // Binary search over row_y for variable-height rows
             let mut lo = 0usize;
@@ -614,6 +750,9 @@ impl ListGeom {
                 if y < ry {
                     hi = mid;
                 } else if y >= ry + rh {
+                    if y < ry + rh + self.gap {
+                        return None;
+                    }
                     lo = mid + 1;
                 } else {
                     return Some(mid);
@@ -631,6 +770,9 @@ impl ListGeom {
             if y < ry {
                 hi = mid;
             } else if y >= ry + rh {
+                if y < ry + rh + self.gap {
+                    return None;
+                }
                 lo = mid + 1;
             } else {
                 return Some(mid);
@@ -640,13 +782,24 @@ impl ListGeom {
     }
 
     fn row_clamped_at_y(&self, y: f32, key: u64, cx: &App) -> usize {
-        if self.total_rows == 0 {
+        if self.total_rows == 0 || y <= 0.0 {
             return 0;
         }
-        if y <= 0.0 {
-            return 0;
+        if !self.is_grouped() && self.item_h.is_some() {
+            return self.fixed_row_clamped_at_y(y);
         }
-        self.row_at_y(y, key, cx).unwrap_or(self.total_rows - 1)
+        // Binary search for the last row with row_y(r) <= y (handles gaps accurately).
+        let mut lo = 0usize;
+        let mut hi = self.total_rows;
+        while lo < hi {
+            let mid = lo + (hi - lo) / 2;
+            if self.row_y(mid, key, cx) <= y {
+                lo = mid + 1;
+            } else {
+                hi = mid;
+            }
+        }
+        lo.saturating_sub(1).min(self.total_rows - 1)
     }
 
     fn visible_range(&self, scroll_y: f32, viewport_h: f32, key: u64, cx: &App) -> (usize, usize) {
@@ -883,40 +1036,125 @@ fn list_item_fill_color(
     gpui::transparent_black()
 }
 
-/// Exact WinUI 3 `list_checkbox_fill` from `flux_adv_record.c:71-80`.
-fn list_checkbox_colors(
+/// WinUI 3 animated multi-select checkbox matching `CheckBox` and `TreeView`:
+/// 4-channel state color interpolation + 3-point vector checkmark stroke trim
+/// animation (`19/60s` draw-on, `4/60s` erase-off via `FluentAnimator::step_check_trim`).
+fn render_list_checkbox(
+    cb_key: u64,
     colors: &FluentThemeColors,
     checked: bool,
     hovered: bool,
     pressed: bool,
-) -> (Hsla, Hsla, Hsla) {
-    if checked {
-        let fill = if pressed {
-            colors.accent_tertiary
-        } else if hovered {
-            colors.accent_secondary
-        } else {
-            colors.accent_default
-        };
-        let glyph = if pressed {
-            colors.text_on_accent_secondary
-        } else {
-            colors.text_on_accent_primary
-        };
-        (fill, gpui::transparent_black(), glyph)
-    } else {
-        (
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    FluentAnimator::set_hovered(cb_key, hovered, window, cx);
+    FluentAnimator::set_pressed(cb_key, pressed, window, cx);
+    let st = FluentAnimator::step_control_states(cb_key, true, false, checked, window, cx);
+    let (trim_from, trim_to) = FluentAnimator::step_check_trim(cb_key, checked, window, cx);
+
+    let off_bg = lerp_color(
+        lerp_color(
             colors.ctrl_alt_fill_secondary,
-            colors.ctrl_strong_stroke_default,
-            gpui::transparent_black(),
-        )
-    }
+            colors.ctrl_alt_fill_tertiary,
+            st.hover,
+        ),
+        colors.ctrl_alt_fill_quarternary,
+        st.press,
+    );
+    let on_bg = lerp_color(
+        lerp_color(colors.accent_default, colors.accent_secondary, st.hover),
+        colors.accent_tertiary,
+        st.press,
+    );
+    let box_bg = lerp_color(off_bg, on_bg, st.check);
+    let off_stroke = lerp_color(
+        colors.ctrl_strong_stroke_default,
+        colors.ctrl_strong_stroke_disabled,
+        st.press,
+    );
+    let box_border = lerp_color(off_stroke, on_bg, st.check);
+    let glyph_fg = lerp_color(
+        colors.text_on_accent_primary,
+        colors.text_on_accent_secondary,
+        st.press,
+    );
+
+    let check_canvas = canvas(
+        |_bounds, _w, _cx| (),
+        move |bounds, _, window, _cx| {
+            if trim_to <= trim_from + 0.001 {
+                return;
+            }
+            let bx = f32::from(bounds.origin.x);
+            let by = f32::from(bounds.origin.y);
+            let sz = f32::from(bounds.size.width).min(f32::from(bounds.size.height));
+            let check_map = |v: f32, origin: f32| -> f32 {
+                let c = (v * 0.7 + origin - 24.0) * 1.05 + 24.0;
+                c * sz / 48.0
+            };
+            let stroke_w = 4.0 * 0.7 * 1.05 * sz / 48.0;
+
+            const PTS: [(f32, f32); 3] = [(-15.172, 0.016), (-5.0, 10.188), (15.337, -10.337)];
+            let x = [
+                bx + check_map(PTS[0].0, 24.0),
+                bx + check_map(PTS[1].0, 24.0),
+                bx + check_map(PTS[2].0, 24.0),
+            ];
+            let y = [
+                by + check_map(PTS[0].1, 23.0) + 1.0,
+                by + check_map(PTS[1].1, 23.0) + 1.0,
+                by + check_map(PTS[2].1, 23.0) + 1.0,
+            ];
+            let l0 = (x[1] - x[0]).hypot(y[1] - y[0]);
+            let l1 = (x[2] - x[1]).hypot(y[2] - y[1]);
+            let total = l0 + l1;
+            let s0 = trim_from * total;
+            let s1 = trim_to * total;
+            let starts = [0.0, l0];
+            let lengths = [l0, l1];
+
+            for seg in 0..2 {
+                let base = starts[seg];
+                let len = lengths[seg].max(1e-4);
+                let a = ((s0 - base) / len).clamp(0.0, 1.0);
+                let e = ((s1 - base) / len).clamp(0.0, 1.0);
+                if e <= a {
+                    continue;
+                }
+                let ax = lerpf(x[seg], x[seg + 1], a);
+                let ay = lerpf(y[seg], y[seg + 1], a);
+                let ex = lerpf(x[seg], x[seg + 1], e);
+                let ey = lerpf(y[seg], y[seg + 1], e);
+                let mut pb = PathBuilder::stroke(px(stroke_w));
+                pb.move_to(point(px(ax), px(ay)));
+                pb.line_to(point(px(ex), px(ey)));
+                if let Ok(path) = pb.build() {
+                    window.paint_path(path, glyph_fg);
+                }
+            }
+        },
+    )
+    .size(px(metrics::CHECKBOX_SIZE));
+
+    div()
+        .size(px(metrics::CHECKBOX_SIZE))
+        .rounded(px(metrics::CHECKBOX_CORNER))
+        .bg(box_bg)
+        .border_1()
+        .border_color(box_border)
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(check_canvas)
+        .into_any_element()
 }
 
 fn list_place(
     y: f32,
     w: f32,
     h: Option<f32>,
+    min_h: Option<f32>,
     clip_top: f32,
     child: impl IntoElement,
 ) -> AnyElement {
@@ -942,7 +1180,11 @@ fn list_place(
                 );
         }
     } else {
-        wrap = wrap.top(px(y)).min_h(px(LIST_DEFAULT_ITEM_H)).child(child);
+        wrap = wrap.top(px(y));
+        if let Some(mh) = min_h {
+            wrap = wrap.min_h(px(mh));
+        }
+        wrap = wrap.child(child);
     }
     wrap.into_any_element()
 }
@@ -1009,6 +1251,7 @@ fn render_list_item(
     fixed_h: bool,
     selected: bool,
     multi: bool,
+    show_pill: bool,
     hovered: bool,
     pressed: bool,
     focused: bool,
@@ -1061,127 +1304,141 @@ fn render_list_item(
 
     // Single-select accent indicator pill: x+4, w=3, radius=1.5, h=max(16, row_h-40), -6 when pressed
     if !multi {
-        let base_pill_h = if row_h <= 16.0 {
-            row_h
-        } else {
-            (row_h - 40.0).max(16.0)
-        };
-        let target_pill_h = if selected {
-            (if pressed {
-                base_pill_h - 6.0
+        if show_pill {
+            let base_pill_h = if row_h <= 16.0 {
+                row_h
             } else {
-                base_pill_h
-            })
-            .max(3.0)
-        } else {
-            0.0
-        };
-        let pill_key = anim_key(&ElementId::Name(
-            format!("{list_id}-rpill-{item_idx}").into(),
-        ));
-        let pill_dur = if pressed {
-            ANIM_PRESS_SECS
-        } else {
-            ANIM_FAST_SECS
-        };
-        let pill_h = FluentAnimator::step_scalar(
-            pill_key,
-            target_pill_h,
-            pill_dur,
-            Easing::OutCubic,
-            window,
-            cx,
-        );
-        if pill_h > 0.5 {
-            cell = cell.child(
-                div()
-                    .absolute()
-                    .left(px(4.0))
-                    .top(px(0.0))
-                    .bottom(px(0.0))
-                    .w(px(3.0))
-                    .flex()
-                    .items_center()
-                    .child(
-                        div()
-                            .w(px(3.0))
-                            .h(px(pill_h))
-                            .rounded(px(1.5))
-                            .bg(colors.accent_default),
-                    ),
+                (row_h - 40.0).max(16.0)
+            };
+            let target_pill_h = if selected {
+                (if pressed {
+                    base_pill_h - 6.0
+                } else {
+                    base_pill_h
+                })
+                .max(3.0)
+            } else {
+                0.0
+            };
+            let pill_key = anim_key(&ElementId::Name(
+                format!("{list_id}-rpill-{item_idx}").into(),
+            ));
+            let pill_dur = if pressed {
+                ANIM_PRESS_SECS
+            } else {
+                ANIM_FAST_SECS
+            };
+            let pill_h = FluentAnimator::step_scalar(
+                pill_key,
+                target_pill_h,
+                pill_dur,
+                Easing::OutCubic,
+                window,
+                cx,
             );
+            if pill_h > 0.5 {
+                cell = cell.child(
+                    div()
+                        .absolute()
+                        .left(px(4.0))
+                        .top(px(0.0))
+                        .bottom(px(0.0))
+                        .w(px(3.0))
+                        .flex()
+                        .items_center()
+                        .child(
+                            div()
+                                .w(px(3.0))
+                                .h(px(pill_h))
+                                .rounded(px(1.5))
+                                .bg(colors.accent_default),
+                        ),
+                );
+            }
         }
     } else {
-        // Multi-select checkbox: {x+14, centered vertically, 20x20, radius 3}
-        let (target_cb_fill, target_cb_stroke, target_cb_glyph) =
-            list_checkbox_colors(colors, selected, hovered, pressed);
-        let cb_fill_key = anim_key(&ElementId::Name(
-            format!("{list_id}-rcbf-{item_idx}").into(),
-        ));
-        let cb_fill = FluentAnimator::step_color(
-            cb_fill_key,
-            target_cb_fill,
-            ANIM_PRESS_SECS,
-            Easing::Linear,
-            window,
-            cx,
-        );
-        let mut box_el = div()
-            .w(px(20.0))
-            .h(px(20.0))
-            .rounded(px(3.0))
-            .bg(cb_fill)
-            .flex()
-            .items_center()
-            .justify_center();
-        if !selected {
-            box_el = box_el.border_1().border_color(target_cb_stroke);
-        } else {
-            box_el = box_el.child(
-                div()
-                    .font_family(ICON_FONT_FAMILY)
-                    .text_size(px(icon_optical_size(12.0)))
-                    .line_height(px(icon_optical_size(12.0)))
-                    .text_color(target_cb_glyph)
-                    .child(resolve_icon_glyph("CheckMark")),
-            );
-        }
+        // Multi-select checkbox: {x+14, centered vertically, 20x20} with WinUI 3 check trim motion
+        let cb_key = anim_key(&ElementId::Name(format!("{list_id}-rcb-{item_idx}").into()));
+        let box_el = render_list_checkbox(cb_key, colors, selected, hovered, pressed, window, cx);
         cell = cell.child(
             div()
                 .absolute()
                 .left(px(14.0))
                 .top(px(0.0))
                 .bottom(px(0.0))
-                .w(px(20.0))
+                .w(px(metrics::CHECKBOX_SIZE))
                 .flex()
                 .items_center()
                 .child(box_el),
         );
     }
 
-    // Keyboard focus visual
+    // Keyboard focus visual (outset 3px around `ib` so it never covers the 3px selection pill)
     if focused {
         cell = cell.child(
             div()
                 .absolute()
-                .left(px(4.0))
-                .right(px(4.0))
-                .top(px(2.0))
-                .bottom(px(2.0))
-                .rounded(px(metrics::CORNER_RADIUS))
-                .border_1()
-                .border_color(colors.focus_stroke_outer),
+                .left(px(1.0))
+                .right(px(1.0))
+                .top(px(0.0))
+                .bottom(px(0.0))
+                .rounded(px(metrics::CORNER_RADIUS + 2.0))
+                .border_2()
+                .border_color(colors.focus_stroke_outer)
+                .child(
+                    div()
+                        .size_full()
+                        .rounded(px(metrics::CORNER_RADIUS))
+                        .border_1()
+                        .border_color(colors.focus_stroke_inner),
+                ),
         );
     }
 
     cell.child(content).into_any_element()
 }
 
+/// Render an unstyled custom `ListView` row with no default fill or inner padding.
+/// When `pill_h` is `Some(h)` with `h > 0.5`, overlays the animated WinUI 3 3px
+/// accent selection pill centered vertically on the leading edge.
+fn render_custom_list_item(
+    row_h: f32,
+    fixed_h: bool,
+    pill_h: Option<f32>,
+    accent: Hsla,
+    content: AnyElement,
+) -> AnyElement {
+    let mut cell = div().relative().w_full().flex().flex_col();
+    if fixed_h {
+        cell = cell.h(px(row_h));
+    }
+    cell = cell.child(content);
+    if let Some(ph) = pill_h {
+        if ph > 0.5 {
+            cell = cell.child(
+                div()
+                    .absolute()
+                    .left(px(0.0))
+                    .top(px(0.0))
+                    .bottom(px(0.0))
+                    .w(px(3.0))
+                    .flex()
+                    .items_center()
+                    .child(div().w(px(3.0)).h(px(ph)).rounded(px(1.5)).bg(accent)),
+            );
+        }
+    }
+    cell.into_any_element()
+}
+
 #[derive(Clone)]
 struct ListSpec {
     count: usize,
     item_h: Option<f32>,
-    height: f32,
+    height_mode: ListHeight,
+    item_style: ListItemStyle,
+    selection_pill: Option<bool>,
+    gap: f32,
     sel_mode: ListSelectionMode,
     rect_select: bool,
     groups: Vec<i32>,
@@ -1189,8 +1446,49 @@ struct ListSpec {
 }
 
 impl ListSpec {
+    fn min_row_h(&self) -> f32 {
+        match self.item_style {
+            ListItemStyle::Standard => LIST_DEFAULT_ITEM_H,
+            ListItemStyle::Custom => 1.0,
+        }
+    }
+
     fn geom(&self, avg_h: f32) -> ListGeom {
-        ListGeom::build(self.count, self.item_h, avg_h, &self.groups)
+        ListGeom::build(
+            self.count,
+            self.item_h,
+            avg_h,
+            self.min_row_h(),
+            self.gap,
+            &self.groups,
+        )
+    }
+
+    fn resolve_view_h(&self, handle: &ScrollHandle, stored_h: f32, extent: f32) -> f32 {
+        match self.height_mode {
+            ListHeight::Fixed(h) => h.max(1.0),
+            ListHeight::Flex1 | ListHeight::Fill => {
+                let live = f32::from(handle.bounds().size.height);
+                if live > 1.0 {
+                    live
+                } else if stored_h > 1.0 {
+                    stored_h
+                } else {
+                    LIST_DEFAULT_VIEW_H
+                }
+            }
+            ListHeight::Max(mh) => {
+                let mh = mh.max(1.0);
+                let live = f32::from(handle.bounds().size.height);
+                if live > 1.0 {
+                    live.min(mh)
+                } else if stored_h > 1.0 {
+                    stored_h.min(mh)
+                } else {
+                    extent.min(mh).max(1.0)
+                }
+            }
+        }
     }
 }
 
@@ -1204,7 +1502,7 @@ pub struct ListView {
     selected: Option<usize>,
     on_select: Option<ListSelectCallback>,
     render_item: ListItemCallback,
-    render_header: Option<ListItemCallback>,
+    render_header: Option<ListHeaderCallback>,
 }
 
 impl ListView {
@@ -1218,7 +1516,10 @@ impl ListView {
             spec: ListSpec {
                 count,
                 item_h: None,
-                height: LIST_DEFAULT_VIEW_H,
+                height_mode: ListHeight::Fixed(LIST_DEFAULT_VIEW_H),
+                item_style: ListItemStyle::Standard,
+                selection_pill: None,
+                gap: 0.0,
                 sel_mode: ListSelectionMode::Single,
                 rect_select: false,
                 groups: Vec::new(),
@@ -1226,14 +1527,87 @@ impl ListView {
             },
             selected: None,
             on_select: None,
-            render_item: Rc::new(move |i| item(i).into_any_element()),
+            render_item: Rc::new(move |i, _| item(i).into_any_element()),
             render_header: None,
         }
     }
 
-    /// Viewport height in logical pixels.
+    /// Create a `ListView` with custom-styled rows (`ListItemStyle::Custom`).
+    ///
+    /// No default WinUI `ListViewItem` fill, selection pill, checkbox, or inner
+    /// padding is applied. The `item` callback receives `(index, ListItemState)`
+    /// (including `pill_progress` / `pill_height(...)` driven by `FluentAnimator`)
+    /// so custom card rows can render animated Fluent accent bars, status pills,
+    /// and subtle surface fills while keeping full virtualization, smooth scrolling,
+    /// and keyboard navigation.
+    pub fn custom<E: IntoElement>(
+        id: impl Into<ElementId>,
+        count: usize,
+        item: impl Fn(usize, ListItemState) -> E + 'static,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            spec: ListSpec {
+                count,
+                item_h: None,
+                height_mode: ListHeight::Fixed(LIST_DEFAULT_VIEW_H),
+                item_style: ListItemStyle::Custom,
+                selection_pill: None,
+                gap: 0.0,
+                sel_mode: ListSelectionMode::Single,
+                rect_select: false,
+                groups: Vec::new(),
+                names: Rc::new(Vec::new()),
+            },
+            selected: None,
+            on_select: None,
+            render_item: Rc::new(move |i, state| item(i, state).into_any_element()),
+            render_header: None,
+        }
+    }
+
+    /// Fixed viewport height in logical pixels.
     pub fn height(mut self, height: f32) -> Self {
-        self.spec.height = height.max(1.0);
+        self.spec.height_mode = ListHeight::Fixed(height.max(1.0));
+        self
+    }
+
+    /// Stretch inside a flex column (`flex_1().min_h_0().w_full()`), sizing the
+    /// virtualized viewport to the available height dynamically (e.g. sidebars).
+    pub fn flex_1(mut self) -> Self {
+        self.spec.height_mode = ListHeight::Flex1;
+        self
+    }
+
+    /// Fill a parent container with an explicit size (`size_full()`).
+    pub fn fill(mut self) -> Self {
+        self.spec.height_mode = ListHeight::Fill;
+        self
+    }
+
+    /// Shrink to fit content up to `max_height`, then scroll.
+    pub fn max_height(mut self, max_height: f32) -> Self {
+        self.spec.height_mode = ListHeight::Max(max_height.max(1.0));
+        self
+    }
+
+    /// Choose standard WinUI `ListViewItem` chrome or unstyled `Custom` rows.
+    pub fn item_style(mut self, style: ListItemStyle) -> Self {
+        self.spec.item_style = style;
+        self
+    }
+
+    /// Show or hide the built-in animated 3px Fluent selection pill on the leading
+    /// edge of single-select rows. Defaults to `true` for `Standard` and `false`
+    /// for `Custom` (where rows can also animate their own pill via `ListItemState::pill_height`).
+    pub fn selection_pill(mut self, enabled: bool) -> Self {
+        self.spec.selection_pill = Some(enabled);
+        self
+    }
+
+    /// Vertical spacing in logical pixels between consecutive rows.
+    pub fn gap(mut self, gap: f32) -> Self {
+        self.spec.gap = gap.max(0.0);
         self
     }
 
@@ -1294,6 +1668,14 @@ pub fn list_view<E: IntoElement>(
     ListView::new(id, count, item)
 }
 
+pub fn list_view_custom<E: IntoElement>(
+    id: impl Into<ElementId>,
+    count: usize,
+    item: impl Fn(usize, ListItemState) -> E + 'static,
+) -> ListView {
+    ListView::custom(id, count, item)
+}
+
 impl RenderOnce for ListView {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let key = anim_key(&self.id);
@@ -1304,8 +1686,10 @@ impl RenderOnce for ListView {
         let is_var = self.spec.item_h.is_none() && self.spec.groups.is_empty();
         ListViewStore::ensure_entry(key, cx);
         let handle = cx.global::<ListViewStore>().states[&key].scroll.clone();
-        let measured_w = f32::from(handle.bounds().size.width);
-        ListViewStore::note_width(key, measured_w, is_var, cx);
+        let live_bounds = handle.bounds();
+        let measured_w = f32::from(live_bounds.size.width);
+        let measured_h = f32::from(live_bounds.size.height);
+        ListViewStore::note_size(key, measured_w, measured_h, is_var, cx);
 
         FluentAnimator::bind_scroll_handle(skey, handle.clone(), cx);
         let _ = FluentAnimator::step_scroll(skey, window, cx);
@@ -1320,25 +1704,33 @@ impl RenderOnce for ListView {
         };
         let geom = self.spec.geom(avg_h);
         let extent = geom.extent(key, cx);
-        let scroll_y = list_read_scroll(&handle, extent, self.spec.height);
+        let stored_h = ListViewStore::stored_height(key, cx);
+        let view_h = self.spec.resolve_view_h(&handle, stored_h, extent);
+        let scroll_y = list_read_scroll(&handle, extent, view_h);
 
-        let rt = ListViewStore::snapshot(key, scroll_y, self.spec.height, cx);
+        let rt = ListViewStore::snapshot(key, scroll_y, view_h, cx);
         let colors = cx.fluent_theme().colors.clone();
         let focus = rt.focus.clone();
         let focused = focus.is_focused(window) && rt.keyboard_focus;
         let multi = self.spec.sel_mode.is_multi();
         let view_w = if rt.width > 1.0 { rt.width } else { 600.0 };
+        let min_row_h = self.spec.min_row_h();
+        let var_min_h = match self.spec.item_style {
+            ListItemStyle::Standard => Some(LIST_DEFAULT_ITEM_H),
+            ListItemStyle::Custom => None,
+        };
 
         let sticky = geom.sticky_header(scroll_y, key, cx);
 
-        let mut canvas = div()
-            .relative()
-            .w_full()
-            .h(px(extent.max(self.spec.height)));
+        let canvas_h = match self.spec.height_mode {
+            ListHeight::Max(_) => extent.max(1.0),
+            ListHeight::Fixed(_) | ListHeight::Flex1 | ListHeight::Fill => extent.max(view_h),
+        };
+        let mut canvas = div().relative().w_full().h(px(canvas_h));
 
         let mut var_rows_rendered: Vec<usize> = Vec::new();
         if geom.total_rows > 0 {
-            let (first, last) = geom.visible_range(scroll_y, self.spec.height, key, cx);
+            let (first, last) = geom.visible_range(scroll_y, view_h, key, cx);
             for row in first..=last {
                 if let Some(stuck) = sticky {
                     if stuck.row == row {
@@ -1360,6 +1752,7 @@ impl RenderOnce for ListView {
                         y,
                         view_w,
                         Some(LIST_GROUP_HEADER_H),
+                        None,
                         clip_top,
                         header_el,
                     ));
@@ -1374,17 +1767,63 @@ impl RenderOnce for ListView {
                     let is_hov = rt.hover_item == Some(item_idx);
                     let is_prs = rt.pressed_item == Some(item_idx);
                     let is_foc = focused && rt.focused_row == row as i32;
-                    let content = (self.render_item)(item_idx);
+                    let pill_progress = if self.spec.item_style == ListItemStyle::Custom {
+                        let cpill_key = anim_key(&ElementId::Name(
+                            format!("{id_str}-cpill-{item_idx}").into(),
+                        ));
+                        step_selection_pill_progress(cpill_key, is_sel, is_prs, window, cx)
+                    } else if is_sel {
+                        if is_prs { 0.625 } else { 1.0 }
+                    } else {
+                        0.0
+                    };
+                    let state = ListItemState {
+                        selected: is_sel,
+                        hovered: is_hov,
+                        pressed: is_prs,
+                        focused: is_foc,
+                        pill_progress,
+                    };
+                    let content = (self.render_item)(item_idx, state);
                     let fixed = !geom.is_variable();
-                    let face = render_list_item(
-                        &id_str, item_idx, h, fixed, is_sel, multi, is_hov, is_prs, is_foc,
-                        &colors, content, window, cx,
-                    );
+                    let face = match self.spec.item_style {
+                        ListItemStyle::Standard => render_list_item(
+                            &id_str,
+                            item_idx,
+                            h,
+                            fixed,
+                            is_sel,
+                            multi,
+                            self.spec.selection_pill != Some(false),
+                            is_hov,
+                            is_prs,
+                            is_foc,
+                            &colors,
+                            content,
+                            window,
+                            cx,
+                        ),
+                        ListItemStyle::Custom => {
+                            let overlay_pill = if !multi && self.spec.selection_pill == Some(true) {
+                                let base_pill_h = if h <= 16.0 { h } else { (h - 40.0).max(16.0) };
+                                Some(state.pill_height(base_pill_h))
+                            } else {
+                                None
+                            };
+                            render_custom_list_item(
+                                h,
+                                fixed,
+                                overlay_pill,
+                                colors.accent_default,
+                                content,
+                            )
+                        }
+                    };
                     if geom.is_variable() {
                         var_rows_rendered.push(row);
-                        canvas = canvas.child(list_place(y, view_w, None, 0.0, face));
+                        canvas = canvas.child(list_place(y, view_w, None, var_min_h, 0.0, face));
                     } else {
-                        canvas = canvas.child(list_place(y, view_w, Some(h), clip_top, face));
+                        canvas = canvas.child(list_place(y, view_w, Some(h), None, clip_top, face));
                     }
                 }
             }
@@ -1399,6 +1838,7 @@ impl RenderOnce for ListView {
                     stuck.content_y,
                     view_w,
                     Some(LIST_GROUP_HEADER_H),
+                    None,
                     0.0,
                     header_el,
                 ));
@@ -1418,16 +1858,15 @@ impl RenderOnce for ListView {
                         }
                     }
                 }
-                if ListViewStore::record_row_heights(key, &pairs, cx) {
+                if ListViewStore::record_row_heights(key, &pairs, min_row_h, cx) {
                     window.refresh();
                 }
             });
         }
 
-        let viewport = div()
+        let mut viewport = div()
             .id(scroll_id)
             .w_full()
-            .h(px(self.spec.height))
             .overflow_y_scroll()
             .track_scroll(&handle)
             .child(
@@ -1444,6 +1883,12 @@ impl RenderOnce for ListView {
                     })
                     .child(canvas),
             );
+
+        viewport = match self.spec.height_mode {
+            ListHeight::Fixed(h) => viewport.h(px(h)),
+            ListHeight::Flex1 | ListHeight::Fill => viewport.flex_1().min_h_0(),
+            ListHeight::Max(mh) => viewport.max_h(px(mh)),
+        };
 
         // Event handler clones
         let spec_move = self.spec.clone();
@@ -1468,14 +1913,13 @@ impl RenderOnce for ListView {
                     return;
                 };
                 let w = f32::from(b.size.width);
-                if ListViewStore::note_width(key, w, is_var, cx) {
+                let h = f32::from(b.size.height);
+                if ListViewStore::note_size(key, w, h, is_var, cx) {
                     window.refresh();
                 }
             })
             .id(self.id)
             .relative()
-            .w_full()
-            .h(px(self.spec.height))
             .overflow_hidden()
             .tab_index(0)
             .track_focus(&focus)
@@ -1506,7 +1950,12 @@ impl RenderOnce for ListView {
                 };
                 let geom = spec_move.geom(avg_h);
                 let extent = geom.extent(key, cx);
-                let mut cur_scroll = list_read_scroll(&handle_move, extent, spec_move.height);
+                let cur_view_h = spec_move.resolve_view_h(
+                    &handle_move,
+                    ListViewStore::stored_height(key, cx),
+                    extent,
+                );
+                let mut cur_scroll = list_read_scroll(&handle_move, extent, cur_view_h);
 
                 // Marquee drag handling (flux_list_band.c:band_move)
                 let band = ListViewStore::band_state(key, cx);
@@ -1540,13 +1989,13 @@ impl RenderOnce for ListView {
                     if activate {
                         // Edge auto-scroll
                         let mut step = 0.0f32;
-                        if local_y > spec_move.height - BAND_EDGE {
-                            step = (local_y - (spec_move.height - BAND_EDGE)).min(BAND_STEP);
+                        if local_y > cur_view_h - BAND_EDGE {
+                            step = (local_y - (cur_view_h - BAND_EDGE)).min(BAND_STEP);
                         } else if local_y < BAND_EDGE {
                             step = -(BAND_EDGE - local_y).min(BAND_STEP);
                         }
                         if step != 0.0 {
-                            let max_s = (extent - spec_move.height).max(0.0);
+                            let max_s = (extent - cur_view_h).max(0.0);
                             cur_scroll = (cur_scroll + step).clamp(0.0, max_s);
                             FluentAnimator::scroll_set_immediate(
                                 skey,
@@ -1644,6 +2093,7 @@ impl RenderOnce for ListView {
             })
             .on_mouse_down(MouseButton::Left, move |ev: &MouseDownEvent, window, cx| {
                 window.focus(&focus_down, cx);
+                ListViewStore::clear_keyboard_focus(key, cx);
                 let b = handle_down.bounds();
                 if f32::from(b.size.width) < 1.0 {
                     return;
@@ -1660,7 +2110,12 @@ impl RenderOnce for ListView {
                 };
                 let geom = spec_down.geom(avg_h);
                 let extent = geom.extent(key, cx);
-                let cur_scroll = list_read_scroll(&handle_down, extent, spec_down.height);
+                let cur_view_h = spec_down.resolve_view_h(
+                    &handle_down,
+                    ListViewStore::stored_height(key, cx),
+                    extent,
+                );
+                let cur_scroll = list_read_scroll(&handle_down, extent, cur_view_h);
                 let content_y = local_y + cur_scroll;
 
                 let sticky = geom.sticky_header(cur_scroll, key, cx);
@@ -1712,6 +2167,8 @@ impl RenderOnce for ListView {
                         }
                     }
                     window.refresh();
+                } else {
+                    window.refresh();
                 }
             })
             .on_mouse_up(MouseButton::Left, move |ev: &MouseUpEvent, window, cx| {
@@ -1745,7 +2202,12 @@ impl RenderOnce for ListView {
                 };
                 let geom = spec_up.geom(avg_h);
                 let extent = geom.extent(key, cx);
-                let cur_scroll = list_read_scroll(&handle_up, extent, spec_up.height);
+                let cur_view_h = spec_up.resolve_view_h(
+                    &handle_up,
+                    ListViewStore::stored_height(key, cx),
+                    extent,
+                );
+                let cur_scroll = list_read_scroll(&handle_up, extent, cur_view_h);
                 let content_y = local_y + cur_scroll;
 
                 if let Some(hit_row) = geom.row_at_y(content_y, key, cx) {
@@ -1766,6 +2228,22 @@ impl RenderOnce for ListView {
                 }
                 window.refresh();
             })
+            .on_mouse_up_out(MouseButton::Left, move |_, window, cx| {
+                let mut changed = false;
+                if let Some(st) = cx.global_mut::<ListViewStore>().states.get_mut(&key) {
+                    if st.band != BandState::None {
+                        st.band = BandState::None;
+                        st.band_prev.clear();
+                        changed = true;
+                    }
+                    if st.pressed_item.take().is_some() {
+                        changed = true;
+                    }
+                }
+                if changed {
+                    window.refresh();
+                }
+            })
             .on_key_down(move |ev: &KeyDownEvent, window, cx| {
                 let k = ev.keystroke.key.as_str();
                 let ctrl = ev.keystroke.modifiers.control;
@@ -1782,6 +2260,12 @@ impl RenderOnce for ListView {
                 if geom.total_rows == 0 {
                     return;
                 }
+                let extent = geom.extent(key, cx);
+                let cur_view_h = spec_key.resolve_view_h(
+                    &handle_key,
+                    ListViewStore::stored_height(key, cx),
+                    extent,
+                );
 
                 // Ctrl+A selects all / clears all in multi modes
                 if ctrl && (k == "a" || k == "A") && spec_key.sel_mode.is_multi() {
@@ -1833,7 +2317,8 @@ impl RenderOnce for ListView {
                         0
                     }
                 };
-                let page_rows = (spec_key.height / geom.fixed_item_h()).floor().max(1.0) as usize;
+                let row_step = (geom.fixed_item_h() + geom.gap).max(1.0);
+                let page_rows = (cur_view_h / row_step).floor().max(1.0) as usize;
 
                 let next_row = match k {
                     "up" => Some(cur_row.saturating_sub(1)),
@@ -1847,16 +2332,7 @@ impl RenderOnce for ListView {
 
                 if let Some(nr) = next_row {
                     ListViewStore::set_focused_row(key, nr as i32, true, cx);
-                    list_scroll_to_row(
-                        skey,
-                        &handle_key,
-                        &geom,
-                        nr,
-                        spec_key.height,
-                        key,
-                        window,
-                        cx,
-                    );
+                    list_scroll_to_row(skey, &handle_key, &geom, nr, cur_view_h, key, window, cx);
                     if !ctrl {
                         if let Some(item_idx) = geom.item_of_row(nr) {
                             apply_selection(
@@ -1908,7 +2384,7 @@ impl RenderOnce for ListView {
                                     &handle_key,
                                     &geom,
                                     r,
-                                    spec_key.height,
+                                    cur_view_h,
                                     key,
                                     window,
                                     cx,
@@ -1938,8 +2414,15 @@ impl RenderOnce for ListView {
                     .horizontal(false)
                     .overlay(true)
                     .scroll_key(skey)
-                    .scroll_handle(handle, extent, self.spec.height),
+                    .scroll_handle(handle, extent, view_h),
             );
+
+        root = match self.spec.height_mode {
+            ListHeight::Fixed(h) => root.w_full().h(px(h)),
+            ListHeight::Flex1 => root.flex().flex_col().flex_1().min_h_0().w_full(),
+            ListHeight::Fill => root.flex().flex_col().size_full().min_h_0(),
+            ListHeight::Max(mh) => root.flex().flex_col().w_full().max_h(px(mh)),
+        };
 
         // Marquee selection rectangle overlay (flux_control_record.c:481-492)
         if let Some(br) = rt.band_rect {
@@ -1992,7 +2475,7 @@ mod tests {
     #[test]
     fn grouped_geom_handles_empty_groups_and_item_mapping() {
         // Groups: A(2), B(0), C(3) => rows: 0:A, 1:it0, 2:it1, 3:B, 4:C, 5:it2, 6:it3, 7:it4
-        let g = ListGeom::build(0, Some(40.0), 40.0, &[2, 0, 3]);
+        let g = ListGeom::build(0, Some(40.0), 40.0, LIST_DEFAULT_ITEM_H, 0.0, &[2, 0, 3]);
         assert_eq!(g.count, 5);
         assert_eq!(g.total_rows, 8);
         assert!(g.is_header_row(0));
@@ -2003,5 +2486,32 @@ mod tests {
         assert_eq!(g.item_of_row(5), Some(2));
         assert_eq!(g.row_of_item(0), 1);
         assert_eq!(g.row_of_item(2), 5);
+    }
+
+    #[test]
+    fn fixed_geom_with_gap_positions_and_hit_testing() {
+        // 3 rows of height 50 with 6px gap:
+        // row 0: [0, 50), gap: [50, 56)
+        // row 1: [56, 106), gap: [106, 112)
+        // row 2: [112, 162), extent = 162
+        let g = ListGeom::build(3, Some(50.0), 50.0, 1.0, 6.0, &[]);
+        assert_eq!(g.fixed_row_y(0), 0.0);
+        assert_eq!(g.fixed_row_y(1), 56.0);
+        assert_eq!(g.fixed_row_y(2), 112.0);
+        assert_eq!(g.fixed_extent(), 162.0);
+
+        assert_eq!(g.fixed_row_at_y(0.0), Some(0));
+        assert_eq!(g.fixed_row_at_y(49.9), Some(0));
+        assert_eq!(g.fixed_row_at_y(52.0), None); // inside gap
+        assert_eq!(g.fixed_row_at_y(56.0), Some(1));
+        assert_eq!(g.fixed_row_at_y(108.0), None); // inside gap
+        assert_eq!(g.fixed_row_at_y(161.9), Some(2));
+        assert_eq!(g.fixed_row_at_y(162.0), None); // past extent
+
+        // Clamped lookup inside a gap returns the preceding row, never jumping to the last row.
+        assert_eq!(g.fixed_row_clamped_at_y(-5.0), 0);
+        assert_eq!(g.fixed_row_clamped_at_y(52.0), 0);
+        assert_eq!(g.fixed_row_clamped_at_y(108.0), 1);
+        assert_eq!(g.fixed_row_clamped_at_y(500.0), 2);
     }
 }

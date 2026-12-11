@@ -1,9 +1,10 @@
 use std::sync::LazyLock;
 
 use fluent_gpui_components::{
-    ActiveFluentTheme, Button, DetailsColumn, ListSelectionMode, PipsNavVisibility, SortDir,
-    TreeNode, TreeSelectionMode, card, details_header, flip_view, fluent_text, grid_view, list_box,
-    list_view, metrics, pips_pager, refresh_container, reorder_column_slots, tree_view,
+    ActiveFluentTheme, Button, DetailsColumn, ListItemState, ListSelectionMode, PipsNavVisibility,
+    SortDir, TreeNode, TreeSelectionMode, card, details_header, flip_view, fluent_text, grid_view,
+    list_box, list_box_items, list_view, list_view_custom, metrics, pips_pager, refresh_container,
+    reorder_column_slots, tree_view,
 };
 use gpui::{
     AnyElement, Context, ElementId, FontWeight, InteractiveElement, IntoElement, ParentElement,
@@ -392,8 +393,36 @@ pub fn render_listview(
         None => "Selection is control-retained; the lead index posts here.".to_string(),
     };
 
+    const WINDOWS: [(&str, &str, bool); 8] = [
+        ("Design Spec - Fluent GPUI", "code.exe · PID 4812", false),
+        ("Floating Inspector", "inspect.exe · PID 9104", true),
+        (
+            "Terminal - PowerShell",
+            "WindowsTerminal.exe · PID 3320",
+            false,
+        ),
+        (
+            "Debug Overlay (Monitor 2)",
+            "renderdoc.exe · PID 7741",
+            true,
+        ),
+        ("WinUI 3 Gallery", "WinUIGallery.exe · PID 5120", false),
+        ("Profiler Trace", "traceview.exe · PID 6088", false),
+        ("Detached Palette", "figma.exe · PID 8490", true),
+        ("Build Log", "cargo.exe · PID 2219", false),
+    ];
+    let colors = cx.fluent_theme().colors.clone();
+    let custom_status = match app.listview_custom_sel {
+        Some(i) => WINDOWS
+            .get(i)
+            .map(|(t, p, _)| format!("Selected card: {t} ({p})"))
+            .unwrap_or_default(),
+        None => "Select a window card.".to_string(),
+    };
+
     let v_sel = cx.entity().clone();
     let v_multi = cx.entity().clone();
+    let v_custom = cx.entity().clone();
 
     div()
         .w_full()
@@ -424,6 +453,155 @@ pub fn render_listview(
                         }),
                 )
                 .child(fluent_text(status).size(13.0))
+                .into_any_element(),
+        ))
+        .child(example(
+            "Custom card rows with flex_1() sidebar viewport (subtle fill + animated Fluent selection pill).",
+            div()
+                .w_full()
+                .flex()
+                .flex_wrap()
+                .gap(px(16.0))
+                .child(
+                    div()
+                        .w(px(340.0))
+                        .h(px(320.0))
+                        .p(px(10.0))
+                        .rounded(px(metrics::CARD_CORNER_RADIUS))
+                        .bg(colors.layer_default)
+                        .border_1()
+                        .border_color(colors.card_stroke_default)
+                        .flex()
+                        .flex_col()
+                        .gap(px(8.0))
+                        .child(
+                            fluent_text("OPEN WINDOWS")
+                                .size(11.0)
+                                .weight(FontWeight::SEMIBOLD)
+                                .color(colors.text_secondary),
+                        )
+                        .child({
+                            let c = colors.clone();
+                            list_view_custom("lv-custom-cards", WINDOWS.len(), move |i, state: ListItemState| {
+                                let (title, proc_info, offscreen) = WINDOWS[i];
+                                let bg = if state.pressed {
+                                    if state.selected {
+                                        c.subtle_fill_secondary
+                                    } else {
+                                        c.subtle_fill_tertiary
+                                    }
+                                } else if state.selected && state.hovered {
+                                    c.subtle_fill_tertiary
+                                } else if state.selected || state.hovered {
+                                    c.subtle_fill_secondary
+                                } else {
+                                    c.card_bg_default
+                                };
+                                let pill_h = state.pill_height(22.0);
+                                let mut meta = div()
+                                    .w_full()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(6.0))
+                                    .child(
+                                        fluent_text(proc_info)
+                                            .size(11.0)
+                                            .color(c.text_secondary),
+                                    );
+                                if offscreen {
+                                    meta = meta.child(
+                                        div()
+                                            .px(px(6.0))
+                                            .py(px(1.0))
+                                            .rounded(px(99.0))
+                                            .bg(c.info_warning.bg)
+                                            .child(
+                                                fluent_text("Off-screen")
+                                                    .size(10.0)
+                                                    .weight(FontWeight::SEMIBOLD)
+                                                    .color(c.info_warning.icon_bg),
+                                            ),
+                                    );
+                                }
+                                let mut card_el = div()
+                                    .relative()
+                                    .w_full()
+                                    .h_full()
+                                    .pl(px(14.0))
+                                    .pr(px(10.0))
+                                    .py(px(8.0))
+                                    .rounded(px(6.0))
+                                    .bg(bg)
+                                    .border_1()
+                                    .border_color(c.card_stroke_default)
+                                    .flex()
+                                    .flex_col()
+                                    .justify_center()
+                                    .gap(px(3.0))
+                                    .child(
+                                        fluent_text(title)
+                                            .size(13.0)
+                                            .weight(FontWeight::SEMIBOLD),
+                                    )
+                                    .child(meta);
+                                if pill_h > 0.5 {
+                                    card_el = card_el.child(
+                                        div()
+                                            .absolute()
+                                            .left(px(0.0))
+                                            .top(px(0.0))
+                                            .bottom(px(0.0))
+                                            .w(px(3.0))
+                                            .flex()
+                                            .items_center()
+                                            .child(
+                                                div()
+                                                    .w(px(3.0))
+                                                    .h(px(pill_h))
+                                                    .rounded(px(1.5))
+                                                    .bg(c.accent_default),
+                                            ),
+                                    );
+                                }
+                                let mut row_wrap = div()
+                                    .relative()
+                                    .w_full()
+                                    .h_full()
+                                    .px(px(3.0))
+                                    .py(px(3.0))
+                                    .child(card_el);
+                                if state.focused {
+                                    row_wrap = row_wrap.child(
+                                        div()
+                                            .absolute()
+                                            .inset_0()
+                                            .rounded(px(8.0))
+                                            .border_2()
+                                            .border_color(c.focus_stroke_outer)
+                                            .child(
+                                                div()
+                                                    .size_full()
+                                                    .rounded(px(6.0))
+                                                    .border_1()
+                                                    .border_color(c.focus_stroke_inner),
+                                            ),
+                                    );
+                                }
+                                row_wrap
+                            })
+                            .flex_1()
+                            .item_height(64.0)
+                            .gap(2.0)
+                            .selected(app.listview_custom_sel)
+                            .on_select(move |sel, _, cx| {
+                                v_custom.update(cx, |a, cx| {
+                                    a.listview_custom_sel = sel;
+                                    cx.notify();
+                                });
+                            })
+                        }),
+                )
+                .child(fluent_text(custom_status).size(13.0))
                 .into_any_element(),
         ))
         .child(example(
@@ -484,12 +662,62 @@ pub fn render_listbox(
         "Times New Roman",
         "Verdana",
     ];
+    const PROCESSES: [(&str, &str, bool); 6] = [
+        ("Main Editor", "code.exe · 1920x1080", false),
+        ("Floating Toolbox", "photoshop.exe · (-1840, 120)", true),
+        ("Local Docs", "msedge.exe · 1440x900", false),
+        ("Detached Log", "windbg.exe · (-920, 480)", true),
+        ("Audio Mixer", "sndvol.exe · 640x480", false),
+        (
+            "Gallery Preview",
+            "fluent-gpui-gallery.exe · 1280x820",
+            false,
+        ),
+    ];
+    let colors = cx.fluent_theme().colors.clone();
     let status = app
         .listbox_sel
         .and_then(|i| FONTS.get(i))
         .map(|font| format!("Font: {font}"))
         .unwrap_or_else(|| "Pick a font.".to_string());
+    let custom_status = app
+        .listbox_custom_sel
+        .and_then(|i| PROCESSES.get(i))
+        .map(|(title, proc_info, _)| format!("Selected: {title} ({proc_info})"))
+        .unwrap_or_else(|| "Pick a window item.".to_string());
     let v = cx.entity().clone();
+    let v_custom = cx.entity().clone();
+
+    let custom_rows = PROCESSES.iter().map(|(title, info, offscreen)| {
+        let mut sub = div()
+            .w_full()
+            .flex()
+            .items_center()
+            .gap(px(6.0))
+            .child(fluent_text(*info).size(11.0).color(colors.text_secondary));
+        if *offscreen {
+            sub = sub.child(
+                div()
+                    .px(px(6.0))
+                    .py(px(1.0))
+                    .rounded(px(99.0))
+                    .bg(colors.info_warning.bg)
+                    .child(
+                        fluent_text("Off-screen")
+                            .size(10.0)
+                            .weight(FontWeight::SEMIBOLD)
+                            .color(colors.info_warning.icon_bg),
+                    ),
+            );
+        }
+        div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .gap(px(2.0))
+            .child(fluent_text(*title).size(13.0).weight(FontWeight::SEMIBOLD))
+            .child(sub)
+    });
 
     div()
         .w_full()
@@ -498,7 +726,7 @@ pub fn render_listbox(
         .gap(px(20.0))
         .child(page_header(
             "ListBox",
-            "The bordered list surface with accent-filled selection.",
+            "The bordered list surface with accent-filled selection, supporting plain text or rich custom rows.",
         ))
         .child(example_plain(
             "Selection fills the row with the accent at WinUI's 0.6/0.8/0.9 opacities.",
@@ -522,6 +750,34 @@ pub fn render_listbox(
                     ),
                 )
                 .child(fluent_text(status).size(13.0)),
+            None,
+        ))
+        .child(example_plain(
+            "Custom multi-line rows (`list_box_items`) with auto row height and `flex_1()` viewport.",
+            div()
+                .w_full()
+                .flex()
+                .flex_wrap()
+                .gap(px(16.0))
+                .child(
+                    div()
+                        .w(px(320.0))
+                        .h(px(280.0))
+                        .flex()
+                        .flex_col()
+                        .child(
+                            list_box_items("lb-custom-rows", custom_rows)
+                                .flex_1()
+                                .selected(app.listbox_custom_sel)
+                                .on_select(move |i, _, cx| {
+                                    v_custom.update(cx, |a, cx| {
+                                        a.listbox_custom_sel = Some(i);
+                                        cx.notify();
+                                    });
+                                }),
+                        ),
+                )
+                .child(fluent_text(custom_status).size(13.0)),
             None,
         ))
         .into_any_element()

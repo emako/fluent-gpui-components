@@ -132,3 +132,8 @@ When updating `fluent-gpui-components` against newer commits in `vendor/fluxent`
 
 - **Keyboard-only focus visual**: Never render `focus_stroke_outer` / `focus_stroke_inner` solely from `focus.is_focused(window)`. Pointer clicks call `window.focus(...)` so keyboard shortcuts work, which otherwise draws a white focus box in Dark mode after every click. Gate focus visuals on `focus.is_focused(window) && keyboard_focus`, resetting `keyboard_focus = false` on mouse down/up and setting `keyboard_focus = true` only on keyboard navigation.
 - **Outset focus rects outside `ib`**: GPUI borders stroke inward, whereas `flux_rec_focus_rect` strokes outside `ib`. A 2px outer + 1px inner border placed at `ib.x` is 3px wide and completely hides a 3px selection pill at `ib.x`. Always expand the focus overlay outward around `ib` (`ib.x - 3.0`) so it never covers selection pills.
+
+## Fluent Selection Visual Rules (Do Not Regress)
+
+- **No full-box accent selection border on list/card rows**: In WinUI 3 / Fluent Design, vertical list items and custom card rows indicate selection via subtle surface fill + the animated 3px leading `accent_default` selection pill, never an `accent_default` border around the entire row. Keep card strokes neutral (`card_stroke_default` or none) in selected state.
+- **Keep Fluent selection pill motion**: Always animate the leading pill height using `ListItemState::pill_progress` / `ListItemState::pill_height(...)` (`FluentAnimator::step_scalar` with `OutCubic` grow/collapse and press shorten) rather than a static show/hide bar.

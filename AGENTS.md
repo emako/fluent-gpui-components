@@ -129,3 +129,11 @@ After editing `.rs` files, run `cargo fmt --all` from the repository root. Do no
 - **GPUI borders stroke inward — expand focus rects outward so they never cover inner chrome (like the 3px selection pill)**:
   - In `vendor/fluxent` (`flux_rec_focus_rect`), `FLUX_FOCUS_OUTER_PAD = 2px` (`thick = 2px`) and `FLUX_FOCUS_INNER_PAD = 1px` (`thick = 1px`) stroke *outside* the item background `ib`.
   - In GPUI, `.border_2()` + inner `.border_1()` stroke *inward* (total 3px). Placing that overlay at `ib.x` covers a `3px`-wide selection pill at `ib.x` completely. Always outset the focus overlay by `3px` outside `ib` so it sits around `ib` and never obscures the pill or content.
+
+## Fluent Selection Visual Rules (Do Not Regress)
+
+- **Never use an accent outline / full-box accent border to indicate selection on list items or card rows**:
+  - In WinUI 3 / Fluent Design, list and card rows communicate selection through a **subtle surface fill shift** (`subtle_fill_secondary` / `card_bg_default`) paired with the **animated 3px vertical `accent_default` selection pill** on the leading edge — never a full `accent_default` border ring around the row. (Full accent borders belong only to thumbnail/tile grids such as `GridView`, not vertical list rows.)
+  - Card borders must stay neutral (`card_stroke_default` or none) across rest, hover, and selected states. Reserve visible outline rings exclusively for keyboard-only focus (`focus_stroke_outer` / `focus_stroke_inner` when `keyboard_focus` is true).
+- **Preserve Fluent selection pill motion on custom rows**:
+  - Do not hard-toggle a static vertical bar on selection changes. Drive the leading selection pill height via `ListItemState::pill_progress` / `ListItemState::pill_height(...)` (animated by `FluentAnimator::step_scalar` with `ANIM_FAST_SECS` / `ANIM_PRESS_SECS` and `Easing::OutCubic`, centered vertically so it grows from center, shortens on press, and collapses smoothly when unselected).
