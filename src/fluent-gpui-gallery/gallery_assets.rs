@@ -43,9 +43,7 @@ pub fn wallpaper() -> FluentImageSource {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use fluent_gpui_components::controls::media::image_store::{
-        DecodedPayload, decode_raster_bytes,
-    };
+    use fluent_gpui_components::controls::image::store::{DecodedPayload, decode_raster_bytes};
 
     #[test]
     fn bundled_gif_apng_and_png_decode_completely() {

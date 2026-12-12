@@ -51,23 +51,69 @@ src/
 │   ├── fonts/                  # FluentSystemIcons Regular + Filled TTF (see below)
 │   ├── typography.rs           # WinUI 3 Type Ramp & FluentText
 │   ├── motion.rs               # Cubic-bezier solver, durations, tweens
-│   └── controls/
-│       ├── primitives.rs       # Card, Divider
-│       ├── basic_input.rs      # Button, IconButton, ToggleButton, RepeatButton,
-│       │                       # HyperlinkButton, DropDownButton, SplitButton,
-│       │                       # ToggleSplitButton, CheckBox, RadioButton(s),
-│       │                       # ToggleSwitch, Slider, ComboBox, RatingControl, ColorPicker
-│       ├── text_input.rs       # TextInputState, TextBox, PasswordBox, NumberBox, AutoSuggestBox
-│       ├── status.rs           # InfoBadge, InfoBar, ProgressBar, ProgressRing, ToolTip
-│       ├── layout.rs           # Expander, SplitView, PagerControl, ScrollBar
-│       ├── navigation.rs       # BreadcrumbBar, SelectorBar, TabView, NavigationView
-│       ├── menus.rs            # MenuBar, MenuFlyout, CommandBar, ContentDialog, TeachingTip
-│       ├── collections.rs      # ListBox, GridView, FlipView, PipsPager, TreeView, RefreshContainer
-│       ├── details_header.rs   # DetailsHeader (flux colheader / colitem)
-│       ├── datetime.rs         # CalendarDate, ClockTime, CalendarView, DatePicker,
-│       │                       # TimePicker, LoopingSelector
-│       ├── media.rs            # PersonPicture, FluentImage
-│       └── windowing.rs        # TitleBar (draggable + Windows caption buttons)
+│   └── controls/               # one directory per control (`<name>/mod.rs`)
+│       ├── mod.rs
+│       ├── datetime.rs         # CalendarDate, ClockTime, shared paint
+│       ├── interaction.rs      # hover/press, focus ring, text measure, chevron
+│       ├── picker_flyout.rs    # shared DatePicker / TimePicker flyout
+│       ├── primitives.rs       # popup geometry and control chrome
+│       ├── text_input/         # TextInputState
+│       ├── image/              # FluentImage and its image store
+│       ├── button/             # Button, IconButton
+│       ├── toggle_button/
+│       ├── repeat_button/
+│       ├── hyperlink_button/
+│       ├── dropdown_button/
+│       ├── split_button/       # SplitButton, ToggleSplitButton
+│       ├── checkbox/
+│       ├── radio_button/
+│       ├── radio_buttons/
+│       ├── toggle_switch/
+│       ├── slider/
+│       ├── combo_box/
+│       ├── rating_control/
+│       ├── color_picker/
+│       ├── text_box/           # TextBox, PasswordBox
+│       ├── number_box/
+│       ├── auto_suggest_box/
+│       ├── info_badge/
+│       ├── info_bar/
+│       ├── progress_bar/
+│       ├── progress_ring/
+│       ├── tooltip/
+│       ├── card/
+│       ├── divider/
+│       ├── expander/
+│       ├── split_view/
+│       ├── pager/
+│       ├── scroll_bar/
+│       ├── scroll_viewer/
+│       ├── breadcrumb_bar/
+│       ├── navigation_view/
+│       ├── selector_bar/
+│       ├── tab_view/
+│       ├── menu_flyout/
+│       ├── menu_bar/
+│       ├── command_bar/
+│       ├── content_dialog/
+│       ├── teaching_tip/
+│       ├── list_view/
+│       ├── list_box/
+│       ├── grid_view/
+│       ├── flip_view/
+│       ├── pips_pager/
+│       ├── refresh_container/
+│       ├── tree_view/
+│       ├── details_header/
+│       ├── calendar_view/
+│       ├── date_picker/
+│       ├── time_picker/
+│       ├── looping_selector/
+│       ├── person_picture/
+│       ├── motion_surface/
+│       ├── title_bar/
+│       ├── drag_drop/
+│       └── theme_ripple/
 └── fluent-gpui-gallery/        # Interactive 49-page WinUI 3 Gallery binary
     ├── Cargo.toml
     ├── main.rs
@@ -98,7 +144,7 @@ Pinned source: `https://github.com/microsoft/fluentui-system-icons` commit `a3de
 | `fonts/FluentSystemIcons-Regular.ttf` | `FluentSystemIcons-Regular` | `ICON_FONT_FAMILY` and `icon.rs` (`ic_fluent_*_20_regular`) |
 | `fonts/FluentSystemIcons-Filled.ttf` | `FluentSystemIcons-Filled` | Solid glyphs, including the Details header sort mark |
 
-`details_header.rs` inlines the `ic_fluent_caret_up_20_filled` outline (U+E2BD) so the sort mark can rotate. Refresh those points in `paint_sort_caret` when the Filled caret glyph changes.
+`controls/details_header/mod.rs` inlines the `ic_fluent_caret_up_20_filled` outline (U+E2BD) so the sort mark can rotate. Refresh those points in `paint_sort_caret` when the Filled caret glyph changes.
 
 When the user asks to update the fluentui-system-icons font, or says `FLUENT_ICONS` is incomplete, follow the workspace root `AGENTS.md` section **Fluent System Icons font** and its subsection **Rebuilding `FLUENT_ICONS`**. That procedure replaces the whole table with every `ic_fluent_*_20_regular` glyph from `FluentSystemIcons-Regular.json` at the pinned commit, then puts the PascalCase aliases back. Download only the Regular and Filled TTF files into `fonts/`. Download the JSON to a temp file and do not commit it. Do not `git clone` the repository, and do not download css, html, woff, or woff2.
 

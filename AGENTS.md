@@ -67,7 +67,7 @@ Then:
 1. Confirm each file is a TTF (size should be on the order of a few megabytes, not an HTML error page).
 2. Register both byte buffers in `fluent_gpui_components::init` via `text_system().add_fonts`. Family names stay `FluentSystemIcons-Regular` and `FluentSystemIcons-Filled`.
 3. Rebuild the whole `FLUENT_ICONS` table from that same `$sha` (steps below). A font update always rebuilds the table, including when old codepoints did not move, because new glyphs still have to be added.
-4. Refresh `paint_sort_caret` in `details_header.rs` when `ic_fluent_caret_up_20_filled` changes. Its outline is inlined there; the codepoint map for that check is `fonts/FluentSystemIcons-Filled.json` from the same `$sha`, downloaded to a temp path and not committed. See `src/fluent-gpui-components/AGENTS.md`.
+4. Refresh `paint_sort_caret` in `src/fluent-gpui-components/controls/details_header/mod.rs` when `ic_fluent_caret_up_20_filled` changes. Its outline is inlined there; the codepoint map for that check is `fonts/FluentSystemIcons-Filled.json` from the same `$sha`, downloaded to a temp path and not committed. See `src/fluent-gpui-components/AGENTS.md`.
 5. Record the new commit SHA, date, and subject in this section and in `src/fluent-gpui-components/AGENTS.md`. Update the commit SHA in the `FLUENT_ICONS` doc comment to the same value.
 
 ### Rebuilding `FLUENT_ICONS`

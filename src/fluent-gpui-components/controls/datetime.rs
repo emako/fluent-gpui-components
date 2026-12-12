@@ -1,16 +1,6 @@
-//! WinUI 3 Date & Time controls ported 1-to-1 from `vendor/fluxent`:
-//! - `CalendarView` (`flux_calendar.c`, `flux_calendar_geom.h`, `flux_calendar_record.c`)
-//! - `LoopingSelector` (`flux_looping_selector.c`, `flux_looping_geom.h`, `flux_looping_record.c`)
-//! - `DatePicker` & `TimePicker` & `PickerFlyout` (`flux_picker.c`, `flux_date_picker.c`,
-//!   `flux_time_picker.c`, `flux_picker_flyout.c`, `flux_picker_record.c`, `flux_picker_geom.h`)
-
-pub mod calendar;
-pub mod looping;
-pub mod picker;
-
-pub use calendar::{CalendarSelectionMode, CalendarView, calendar_view};
-pub use looping::{LoopingSelector, looping_selector};
-pub use picker::{ClockIdentifier, DatePicker, TimePicker, date_picker, time_picker};
+//! Shared date, clock, and canvas helpers for `calendar_view`, `date_picker`,
+//! `time_picker`, and `looping_selector`. Ported from `vendor/fluxent`
+//! (`flux_date.c`, `flux_calendar_record.c`, `flux_looping_record.c`).
 
 use std::f32::consts::PI;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -391,7 +381,7 @@ pub(crate) fn paint_focus_rect(
     );
 }
 
-/// Solid caret outline (`ic_fluent_caret_up_20_filled` U+E2BD at 8px, Y-up) matching `details_header.rs`
+/// Solid caret outline (`ic_fluent_caret_up_20_filled` U+E2BD at 8px, Y-up) matching `details_header`
 /// and `L"\xEDDB"` (Up) / `L"\xEDDC"` (Down) in `flux_calendar_record.c` and `flux_looping_record.c`.
 const CARET_INK_L: f32 = 1.916;
 const CARET_INK_T: f32 = -5.200;

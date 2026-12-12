@@ -892,7 +892,7 @@ impl FluentTheme {
         window: &Window,
         cx: &mut App,
     ) -> bool {
-        if crate::controls::windowing::theme_ripple_running(cx) {
+        if crate::controls::theme_ripple::theme_ripple_running(cx) {
             return false;
         }
         let (was_dark, next_dark, accent) = {
@@ -906,7 +906,9 @@ impl FluentTheme {
             (was, next, theme.colors.accent_default)
         };
         if was_dark != next_dark {
-            crate::controls::windowing::start_theme_ripple(origin, next_dark, accent, window, cx);
+            crate::controls::theme_ripple::start_theme_ripple(
+                origin, next_dark, accent, window, cx,
+            );
         }
         Self::set_mode(mode, cx);
         #[cfg(target_os = "windows")]
