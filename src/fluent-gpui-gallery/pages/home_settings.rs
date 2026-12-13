@@ -1,7 +1,6 @@
 use fluent_gpui_components::{
     ActiveFluentTheme, Backdrop, Button, ButtonStyle, FluentTheme, InfoBarSeverity, NavPaneMode,
-    ThemeMode, TypeStyle, card, checkbox, fluent_text, font_icon, info_bar, radio_buttons,
-    rgb_bytes,
+    ThemeMode, TypeStyle, card, checkbox, combo_box, fluent_text, font_icon, info_bar, rgb_bytes,
 };
 use gpui::{
     AnyElement, Context, InteractiveElement, IntoElement, ParentElement,
@@ -227,7 +226,9 @@ pub fn render_settings(
     let compact_nav = app.nav_mode == NavPaneMode::Compact;
 
     let view_mode = cx.entity().clone();
+    let view_mode_sel = cx.entity().clone();
     let view_bd = cx.entity().clone();
+    let view_bd_sel = cx.entity().clone();
     let view_top = cx.entity().clone();
     let view_compact = cx.entity().clone();
     let view_anim = cx.entity().clone();
@@ -276,19 +277,35 @@ pub fn render_settings(
                     .secondary(),
                 )
                 .child(
-                    radio_buttons("settings-theme", ["Use system setting", "Light", "Dark"])
-                        .horizontal(true)
-                        .selected(mode_idx)
-                        .on_select(move |i, window, cx| {
-                            let m = match i {
-                                1 => ThemeMode::Light,
-                                2 => ThemeMode::Dark,
-                                _ => ThemeMode::System,
-                            };
-                            let origin = window.mouse_position();
-                            FluentTheme::set_mode_with_ripple(m, origin, window, cx);
-                            view_mode.update(cx, |_, cx| cx.notify());
-                        }),
+                    combo_box(
+                        "settings-theme",
+                        ["Use system setting", "Light", "Dark"],
+                    )
+                    .width(220.0)
+                    .selected(Some(mode_idx))
+                    .open(app.settings_theme_open)
+                    .on_toggle(move |open, _, cx| {
+                        view_mode.update(cx, |a, cx| {
+                            a.settings_theme_open = open;
+                            if open {
+                                a.settings_backdrop_open = false;
+                            }
+                            cx.notify();
+                        });
+                    })
+                    .on_select(move |i, window, cx| {
+                        let m = match i {
+                            1 => ThemeMode::Light,
+                            2 => ThemeMode::Dark,
+                            _ => ThemeMode::System,
+                        };
+                        let origin = window.mouse_position();
+                        FluentTheme::set_mode_with_ripple(m, origin, window, cx);
+                        view_mode_sel.update(cx, |a, cx| {
+                            a.settings_theme_open = false;
+                            cx.notify();
+                        });
+                    }),
                 ),
         )
         .child(
@@ -300,17 +317,30 @@ pub fn render_settings(
             card()
                 .child(fluent_text("Window backdrop material").style(TypeStyle::BodyStrong).size(15.0))
                 .child(
-                    radio_buttons(
+                    combo_box(
                         "settings-backdrop",
                         ["None (Solid)", "Mica", "Mica Alt", "Acrylic"],
                     )
-                    .horizontal(true)
-                    .selected(backdrop_idx)
+                    .width(220.0)
+                    .selected(Some(backdrop_idx))
+                    .open(app.settings_backdrop_open)
+                    .on_toggle(move |open, _, cx| {
+                        view_bd.update(cx, |a, cx| {
+                            a.settings_backdrop_open = open;
+                            if open {
+                                a.settings_theme_open = false;
+                            }
+                            cx.notify();
+                        });
+                    })
                     .on_select(move |i, window, cx| {
                         let bd = Backdrop::from_index(i);
                         FluentTheme::set_backdrop(bd, window, cx);
                         crate::state::save_backdrop(bd);
-                        view_bd.update(cx, |_, cx| cx.notify());
+                        view_bd_sel.update(cx, |a, cx| {
+                            a.settings_backdrop_open = false;
+                            cx.notify();
+                        });
                     }),
                 ),
         )
