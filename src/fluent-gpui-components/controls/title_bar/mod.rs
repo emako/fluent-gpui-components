@@ -31,6 +31,101 @@ pub const TB_CAPTION_W: f32 = 46.0;
 pub const TB_RIGHT_DRAG_RESERVE: f32 = 48.0;
 pub(crate) const TB_TRAILING_MARGIN: f32 = 8.0;
 
+/// Height of a [`TitleBar`]. The three variants are peers: pass one to [`TitleBar::height`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TitleBarHeight {
+    /// OS caption at the window DPI. Physical size is the Win32 non-client top
+    /// (`SM_CYCAPTION + SM_CYFRAME + SM_CXPADDEDBORDER`).
+    System,
+    /// WinUI compact title bar, [`TB_HEIGHT`] (32px).
+    Compact,
+    /// WinUI tall title bar, [`TB_TALL_HEIGHT`] (48px).
+    Tall,
+}
+
+/// Chooses a title-bar height. An explicit mode wins over header slots.
+/// `None` is the fluxent rule: [`TB_TALL_HEIGHT`] when any slot is present, otherwise [`TB_HEIGHT`].
+pub fn resolve_title_bar_height(
+    mode: Option<TitleBarHeight>,
+    has_slots: bool,
+    system_height: f32,
+) -> f32 {
+    match mode {
+        Some(TitleBarHeight::System) => system_height,
+        Some(TitleBarHeight::Compact) => TB_HEIGHT,
+        Some(TitleBarHeight::Tall) => TB_TALL_HEIGHT,
+        None => {
+            if has_slots {
+                TB_TALL_HEIGHT
+            } else {
+                TB_HEIGHT
+            }
+        }
+    }
+}
+
+/// Logical pixels for a Win32 caption whose physical metrics were read at `dpi`.
+pub fn system_caption_dip(cy_caption: i32, cy_frame: i32, padded_border: i32, dpi: u32) -> f32 {
+    let dpi = dpi.max(1) as f32;
+    let physical = cy_caption
+        .saturating_add(cy_frame)
+        .saturating_add(padded_border)
+        .max(0) as f32;
+    physical * 96.0 / dpi
+}
+
+/// OS caption height in logical pixels for `window`. Non-Windows returns [`TB_HEIGHT`].
+pub fn system_caption_height(window: &Window) -> f32 {
+    #[cfg(target_os = "windows")]
+    {
+        let dpi = window_dpi(window);
+        let (caption, frame, pad) = caption_metrics(dpi);
+        let height = system_caption_dip(caption, frame, pad, dpi);
+        if height > 0.0 { height } else { TB_HEIGHT }
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = window;
+        TB_HEIGHT
+    }
+}
+
+#[cfg(target_os = "windows")]
+const SM_CYCAPTION: i32 = 4;
+#[cfg(target_os = "windows")]
+const SM_CYFRAME: i32 = 33;
+#[cfg(target_os = "windows")]
+const SM_CXPADDEDBORDER: i32 = 92;
+
+#[cfg(target_os = "windows")]
+#[link(name = "user32")]
+unsafe extern "system" {
+    fn GetDpiForWindow(hwnd: isize) -> u32;
+    fn GetSystemMetricsForDpi(n_index: i32, dpi: u32) -> i32;
+}
+
+#[cfg(target_os = "windows")]
+fn window_dpi(window: &Window) -> u32 {
+    if let Some(hwnd) = crate::theme::win32_dwm::hwnd_of(window) {
+        let dpi = unsafe { GetDpiForWindow(hwnd) };
+        if dpi > 0 {
+            return dpi;
+        }
+    }
+    (window.scale_factor() * 96.0).round().max(1.0) as u32
+}
+
+#[cfg(target_os = "windows")]
+fn caption_metrics(dpi: u32) -> (i32, i32, i32) {
+    unsafe {
+        (
+            GetSystemMetricsForDpi(SM_CYCAPTION, dpi),
+            GetSystemMetricsForDpi(SM_CYFRAME, dpi),
+            GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi),
+        )
+    }
+}
+
 struct TitleBarState {
     back_focus: FocusHandle,
     back_was_focused: bool,
@@ -362,7 +457,8 @@ fn width_observer(key: u64, slot: u8) -> AnyElement {
 /// (`flux_title_bar_data.h`, `flux_title_bar.c`, `flux_title_bar_record.c`).
 ///
 /// Features:
-/// - Automatic `32px` (standard) / `48px` (tall when any header/content slot is present) height.
+/// - Height is [`TitleBarHeight`]: `System` (OS caption), `Compact` (32px), or `Tall` (48px).
+///   When omitted, `48px` if any header/content slot is present, otherwise `32px`.
 /// - `40px` wide nav buttons (Back + Pane toggle) with smooth Fluent hover/press transitions,
 ///   tooltips (`"Back"`, `"Toggle Navigation"`), and keyboard-only focus rings.
 /// - Three custom content slots: `left_header`, `content` (`center`), and `right_header` (`trailing`),
@@ -378,7 +474,7 @@ pub struct TitleBar {
     title: SharedString,
     subtitle: Option<SharedString>,
     icon: Option<SharedString>,
-    tall: Option<bool>,
+    height: Option<TitleBarHeight>,
     show_back: bool,
     back_disabled: bool,
     show_pane_toggle: bool,
@@ -398,7 +494,7 @@ impl TitleBar {
             title: title.into(),
             subtitle: None,
             icon: None,
-            tall: None,
+            height: None,
             show_back: false,
             back_disabled: false,
             show_pane_toggle: false,
@@ -422,11 +518,22 @@ impl TitleBar {
         self
     }
 
-    /// Force tall (`48px`) or standard (`32px`) height. When omitted, matches C
-    /// `flux_titlebar_frame`: `48px` whenever any slot is present, `32px` otherwise.
-    pub fn tall(mut self, tall: bool) -> Self {
-        self.tall = Some(tall);
+    /// Set the bar to [`TitleBarHeight::System`], [`TitleBarHeight::Compact`], or
+    /// [`TitleBarHeight::Tall`]. Overrides the automatic slot height.
+    pub fn height(mut self, height: TitleBarHeight) -> Self {
+        self.height = Some(height);
         self
+    }
+
+    /// Force [`TitleBarHeight::Tall`] (`48px`) or [`TitleBarHeight::Compact`] (`32px`).
+    /// When omitted, matches C `flux_titlebar_frame`: `48px` whenever any slot is present,
+    /// `32px` otherwise.
+    pub fn tall(self, tall: bool) -> Self {
+        self.height(if tall {
+            TitleBarHeight::Tall
+        } else {
+            TitleBarHeight::Compact
+        })
     }
 
     pub fn show_back(mut self, show: bool) -> Self {
@@ -512,8 +619,8 @@ impl RenderOnce for TitleBar {
         let has_right = self.right_header_slot.is_some();
         let has_trailing = self.trailing_slot.is_some();
         let has_slots = has_left || has_center || has_right || has_trailing;
-        let is_tall = self.tall.unwrap_or(has_slots);
-        let height = if is_tall { TB_TALL_HEIGHT } else { TB_HEIGHT };
+        let height =
+            resolve_title_bar_height(self.height, has_slots, system_caption_height(window));
         let btn_h = (height - 2.0 * TB_BTN_MARGIN).max(0.0);
         let inactive = !window.is_window_active();
         let maximized = window.is_maximized();
@@ -1151,6 +1258,43 @@ pub fn title_bar(id: impl Into<ElementId>, title: impl Into<SharedString>) -> Ti
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn resolve_title_bar_height_keeps_an_explicit_mode() {
+        assert_eq!(resolve_title_bar_height(None, false, 29.0), TB_HEIGHT);
+        assert_eq!(resolve_title_bar_height(None, true, 29.0), TB_TALL_HEIGHT);
+        assert_eq!(
+            resolve_title_bar_height(Some(TitleBarHeight::Compact), true, 29.0),
+            TB_HEIGHT
+        );
+        assert_eq!(
+            resolve_title_bar_height(Some(TitleBarHeight::Tall), false, 29.0),
+            TB_TALL_HEIGHT
+        );
+        assert_eq!(
+            resolve_title_bar_height(Some(TitleBarHeight::System), true, 29.0),
+            29.0
+        );
+    }
+
+    #[test]
+    fn system_caption_dip_converts_non_client_top() {
+        assert!((system_caption_dip(21, 4, 4, 96) - 29.0).abs() < 0.001);
+        assert!((system_caption_dip(26, 4, 5, 120) - 28.0).abs() < 0.001);
+        assert!((system_caption_dip(41, 5, 8, 192) - 27.0).abs() < 0.001);
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn live_caption_metrics_match_dip_conversion() {
+        let dpi = 120;
+        let (caption, frame, pad) = caption_metrics(dpi);
+        let height = system_caption_dip(caption, frame, pad, dpi);
+        let physical = (caption + frame + pad) as f32;
+        assert!(caption > 0);
+        assert!((height - physical * 96.0 / dpi as f32).abs() < 0.001);
+        assert!(height > 8.0);
+    }
 
     #[test]
     fn titlebar_metrics_match_fluxent() {

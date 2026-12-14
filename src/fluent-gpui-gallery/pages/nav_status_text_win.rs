@@ -1,10 +1,10 @@
 use fluent_gpui_components::{
     ActiveFluentTheme, Backdrop, BadgeMode, ButtonStyle, DropOperation, FluentTheme,
     InfoBarSeverity, NAV_SETTINGS_ID, NavItem, NavPaneMode, ProgressState, SelectorBarItem,
-    TabItem, TypeStyle, auto_suggest_box, breadcrumb_bar, button, card, checkbox, combo_box,
-    drag_drop, fluent_text, font_icon, icon_button, info_badge, info_bar, navigation_view,
-    number_box, password_box, progress_bar, progress_ring, rgba_u32, selector_bar, slider,
-    tab_view, text_box, title_bar, with_tooltip,
+    TabItem, TitleBarHeight, TypeStyle, auto_suggest_box, breadcrumb_bar, button, card, checkbox,
+    combo_box, drag_drop, fluent_text, font_icon, icon_button, info_badge, info_bar,
+    navigation_view, number_box, password_box, progress_bar, progress_ring, rgba_u32, selector_bar,
+    slider, system_caption_height, tab_view, text_box, title_bar, with_tooltip,
 };
 use gpui::{AnyElement, Context, FontWeight, IntoElement, ParentElement, Styled, Window, div, px};
 
@@ -922,10 +922,37 @@ pub fn render_textbox(
         .into_any_element()
 }
 
+fn format_dip(value: f32) -> String {
+    let tenths = (value * 10.0).round() / 10.0;
+    if (tenths - tenths.round()).abs() < 0.05 {
+        format!("{}", tenths.round() as i32)
+    } else {
+        format!("{tenths:.1}")
+    }
+}
+
+fn height_demo(id: &'static str, label: String, mode: TitleBarHeight) -> impl IntoElement {
+    div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap(px(4.0))
+        .child(fluent_text(label).size(12.0).secondary())
+        .child(
+            card().w_full().padding(0.0).gap(0.0).child(
+                title_bar(id, "FluXent Gallery")
+                    .subtitle("Preview")
+                    .icon("Home")
+                    .height(mode)
+                    .integrate_window(false),
+            ),
+        )
+}
+
 /// Exact 1:1 port of `vendor/fluxent/examples/gallery_decl/pages/shell/titlebar.c`.
 pub fn render_title_bar(
     app: &GalleryApp,
-    _w: &mut Window,
+    window: &mut Window,
     cx: &mut Context<GalleryApp>,
 ) -> AnyElement {
     let v_back = cx.entity().clone();
@@ -959,6 +986,28 @@ pub fn render_title_bar(
         .child(page_header(
             "TitleBar",
             "A window title-bar band: an app icon, title and subtitle, plus optional back and pane-toggle buttons. Opt into window integration to make the band drag the window.",
+        ))
+        .child(example_plain(
+            "System, compact, and tall.",
+            div().w_full().flex().flex_col().gap(px(12.0)).child(height_demo(
+                "tb-h-system",
+                format!(
+                    "System caption, {}px.",
+                    format_dip(system_caption_height(window))
+                ),
+                TitleBarHeight::System,
+            ))
+            .child(height_demo(
+                "tb-h-compact",
+                "WinUI compact, 32px.".to_string(),
+                TitleBarHeight::Compact,
+            ))
+            .child(height_demo(
+                "tb-h-tall",
+                "WinUI tall, 48px.".to_string(),
+                TitleBarHeight::Tall,
+            )),
+            None,
         ))
         .child(example_plain(
             "Icon, title, subtitle, back and pane-toggle buttons.",
