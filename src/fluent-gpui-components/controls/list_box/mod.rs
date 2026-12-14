@@ -410,14 +410,14 @@ impl RenderOnce for ListBox {
                     let is_prs = pressed_item == Some(i);
                     let cpill_key =
                         anim_key(&ElementId::Name(format!("{id_str}-cpill-{i}").into()));
-                    let pill_progress =
-                        step_selection_pill_progress(cpill_key, is_sel, is_prs, window, cx);
+                    let pill = step_selection_pill_progress(cpill_key, is_sel, is_prs, window, cx);
                     let state = ListItemState {
                         selected: is_sel,
                         hovered: hover_item == Some(i),
                         pressed: is_prs,
                         focused: is_kb_focused && focused_row == Some(i),
-                        pill_progress,
+                        pill_progress: pill.extent,
+                        pill_opacity: pill.opacity,
                     };
                     render(i, state)
                 })

@@ -18,6 +18,7 @@ use gpui::{
     ScrollHandle, SharedString, StatefulInteractiveElement, Styled, Window, canvas, div, point, px,
 };
 
+use crate::controls::list_view::step_selection_pill;
 use crate::motion::{
     ANIM_FAST_SECS, ANIM_PRESS_SECS, Easing, FluentAnimator, anim_key, cubic_bezier,
 };
@@ -1417,16 +1418,12 @@ impl RenderOnce for DetailsHeader {
             } else {
                 (ROW_H - 40.0).max(16.0)
             };
-            let target_pill = if selected {
-                (if pressed { base_pill - 6.0 } else { base_pill }).max(3.0)
-            } else {
-                0.0
-            };
-            let pill_h = FluentAnimator::step_scalar(
+            let pill = step_selection_pill(
                 anim_key(&ElementId::Name(format!("{id_str}-rpill-{ri}").into())),
-                target_pill,
-                bg_dur,
-                Easing::OutCubic,
+                selected,
+                pressed,
+                base_pill,
+                (base_pill - 6.0).max(3.0),
                 window,
                 cx,
             );
@@ -1480,8 +1477,8 @@ impl RenderOnce for DetailsHeader {
                         .bg(anim_bg),
                 );
             }
-            if pill_h > 0.5 {
-                let accent = chrome.accent;
+            if pill.extent > 0.5 && pill.opacity > 0.002 {
+                let accent = chrome.accent.opacity(pill.opacity);
                 line = line.child(
                     div()
                         .absolute()
@@ -1491,7 +1488,13 @@ impl RenderOnce for DetailsHeader {
                         .w(px(3.0))
                         .flex()
                         .items_center()
-                        .child(div().w(px(3.0)).h(px(pill_h)).rounded(px(1.5)).bg(accent)),
+                        .child(
+                            div()
+                                .w(px(3.0))
+                                .h(px(pill.extent))
+                                .rounded(px(1.5))
+                                .bg(accent),
+                        ),
                 );
             }
             let mut cells = div()

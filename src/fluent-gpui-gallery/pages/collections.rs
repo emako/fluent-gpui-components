@@ -498,6 +498,7 @@ pub fn render_listview(
                                     c.card_bg_default
                                 };
                                 let pill_h = state.pill_height(22.0);
+                                let pill_opacity = state.pill_opacity;
                                 let mut meta = div()
                                     .w_full()
                                     .flex()
@@ -544,7 +545,7 @@ pub fn render_listview(
                                             .weight(FontWeight::SEMIBOLD),
                                     )
                                     .child(meta);
-                                if pill_h > 0.5 {
+                                if pill_h > 0.5 && pill_opacity > 0.002 {
                                     card_el = card_el.child(
                                         div()
                                             .absolute()
@@ -559,7 +560,7 @@ pub fn render_listview(
                                                     .w(px(3.0))
                                                     .h(px(pill_h))
                                                     .rounded(px(1.5))
-                                                    .bg(c.accent_default),
+                                                    .bg(c.accent_default.opacity(pill_opacity)),
                                             ),
                                     );
                                 }

@@ -51,17 +51,86 @@ pub struct ListItemState {
     pub hovered: bool,
     pub pressed: bool,
     pub focused: bool,
-    /// Animated Fluent selection pill progress (`0.0` unselected -> `1.0` selected,
-    /// shortening smoothly on press) driven by `FluentAnimator` (`OutCubic`).
+    /// Vertical scale of the selection pill (`0.0` hidden, `1.0` resting selected).
+    /// Grows in on selection and shortens on press. Stays at the selected scale
+    /// while `pill_opacity` fades out, then snaps to `0.0` when that fade finishes.
     pub pill_progress: f32,
+    /// Opacity of the selection pill. Fades in and out over 83ms, linearly.
+    /// Deselected rows keep their height and disappear through this channel.
+    pub pill_opacity: f32,
 }
 
 impl ListItemState {
-    /// Animated Fluent selection pill height in logical pixels for a bar whose
-    /// resting selected height is `resting_height`.
+    /// Animated selection-pill height in logical pixels for a bar whose resting
+    /// selected height is `resting_height`. Pair the fill with `pill_opacity`:
+    /// deselect fades the bar out instead of shrinking `pill_height` to zero.
     pub fn pill_height(&self, resting_height: f32) -> f32 {
         (resting_height.max(0.0) * self.pill_progress).max(0.0)
     }
+}
+
+/// Height and opacity of a WinUI 3 selection indicator
+/// (`ListViewBaseItemPresenter::VisitAnimationCommand` for
+/// `SelectionIndicatorVisibility`).
+///
+/// `extent` is in the same units as `rest_extent` (pixels, or a 0..1 scale).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct SelectionPillMotion {
+    pub extent: f32,
+    pub opacity: f32,
+}
+
+const PILL_OPACITY_KEY_SALT: u64 = 0x5049_4C4C_4F50_4143;
+
+fn selection_pill_opacity_key(extent_key: u64) -> u64 {
+    extent_key ^ PILL_OPACITY_KEY_SALT
+}
+
+fn selection_pill_extent_current(extent_key: u64, cx: &App) -> f32 {
+    FluentAnimator::global(cx)
+        .controls
+        .get(&extent_key)
+        .map(|entry| entry.scalar.current)
+        .unwrap_or(0.0)
+}
+
+/// Step a selection indicator.
+///
+/// Selecting eases `extent` toward the resting size, or the shorter press size.
+/// Deselecting holds that extent and fades opacity to 0 over 83ms (linear).
+/// When the fade finishes, `extent` snaps to 0 so the next selection grows in again.
+pub(crate) fn step_selection_pill(
+    extent_key: u64,
+    selected: bool,
+    pressed: bool,
+    rest_extent: f32,
+    pressed_extent: f32,
+    window: &mut Window,
+    cx: &mut App,
+) -> SelectionPillMotion {
+    let opacity = FluentAnimator::step_scalar(
+        selection_pill_opacity_key(extent_key),
+        if selected { 1.0 } else { 0.0 },
+        ANIM_FAST_SECS,
+        Easing::Linear,
+        window,
+        cx,
+    );
+    let extent_dur = if pressed {
+        ANIM_PRESS_SECS
+    } else {
+        ANIM_FAST_SECS
+    };
+    let extent = if selected {
+        let target = if pressed { pressed_extent } else { rest_extent };
+        FluentAnimator::step_scalar(extent_key, target, extent_dur, Easing::OutCubic, window, cx)
+    } else if opacity <= 0.002 {
+        FluentAnimator::step_scalar(extent_key, 0.0, 0.0, Easing::Linear, window, cx)
+    } else {
+        let frozen = selection_pill_extent_current(extent_key, cx);
+        FluentAnimator::step_scalar(extent_key, frozen, extent_dur, Easing::OutCubic, window, cx)
+    };
+    SelectionPillMotion { extent, opacity }
 }
 
 pub(crate) fn step_selection_pill_progress(
@@ -70,18 +139,8 @@ pub(crate) fn step_selection_pill_progress(
     pressed: bool,
     window: &mut Window,
     cx: &mut App,
-) -> f32 {
-    let target = if selected {
-        if pressed { 0.625 } else { 1.0 }
-    } else {
-        0.0
-    };
-    let dur = if pressed {
-        ANIM_PRESS_SECS
-    } else {
-        ANIM_FAST_SECS
-    };
-    FluentAnimator::step_scalar(key, target, dur, Easing::OutCubic, window, cx)
+) -> SelectionPillMotion {
+    step_selection_pill(key, selected, pressed, 1.0, 0.625, window, cx)
 }
 
 /// Visual chrome applied around each row in `ListView` and `ListBox`.
@@ -1332,7 +1391,8 @@ fn render_list_item(
         );
     }
 
-    // Single-select accent indicator pill: x+4, w=3, radius=1.5, h=max(16, row_h-40), -6 when pressed
+    // Single-select accent indicator: x+4, w=3, radius=1.5, h=max(16, row_h-40), -6 when pressed.
+    // Deselect keeps that height and fades opacity (WinUI 3 selection indicator).
     if !multi {
         if show_pill {
             let base_pill_h = if row_h <= 16.0 {
@@ -1340,33 +1400,19 @@ fn render_list_item(
             } else {
                 (row_h - 40.0).max(16.0)
             };
-            let target_pill_h = if selected {
-                (if pressed {
-                    base_pill_h - 6.0
-                } else {
-                    base_pill_h
-                })
-                .max(3.0)
-            } else {
-                0.0
-            };
             let pill_key = anim_key(&ElementId::Name(
                 format!("{list_id}-rpill-{item_idx}").into(),
             ));
-            let pill_dur = if pressed {
-                ANIM_PRESS_SECS
-            } else {
-                ANIM_FAST_SECS
-            };
-            let pill_h = FluentAnimator::step_scalar(
+            let pill = step_selection_pill(
                 pill_key,
-                target_pill_h,
-                pill_dur,
-                Easing::OutCubic,
+                selected,
+                pressed,
+                base_pill_h,
+                (base_pill_h - 6.0).max(3.0),
                 window,
                 cx,
             );
-            if pill_h > 0.5 {
+            if pill.extent > 0.5 && pill.opacity > 0.002 {
                 cell = cell.child(
                     div()
                         .absolute()
@@ -1379,9 +1425,9 @@ fn render_list_item(
                         .child(
                             div()
                                 .w(px(3.0))
-                                .h(px(pill_h))
+                                .h(px(pill.extent))
                                 .rounded(px(1.5))
-                                .bg(colors.accent_default),
+                                .bg(colors.accent_default.opacity(pill.opacity)),
                         ),
                 );
             }
@@ -1429,12 +1475,12 @@ fn render_list_item(
 }
 
 /// Render an unstyled custom `ListView` row with no default fill or inner padding.
-/// When `pill_h` is `Some(h)` with `h > 0.5`, overlays the animated WinUI 3 3px
-/// accent selection pill centered vertically on the leading edge.
+/// When `pill` is `Some((height, opacity))` and both are visible, overlays the
+/// WinUI 3 3px accent selection pill centered vertically on the leading edge.
 fn render_custom_list_item(
     row_h: f32,
     fixed_h: bool,
-    pill_h: Option<f32>,
+    pill: Option<(f32, f32)>,
     accent: Hsla,
     content: AnyElement,
 ) -> AnyElement {
@@ -1443,8 +1489,8 @@ fn render_custom_list_item(
         cell = cell.h(px(row_h));
     }
     cell = cell.child(content);
-    if let Some(ph) = pill_h {
-        if ph > 0.5 {
+    if let Some((ph, opacity)) = pill {
+        if ph > 0.5 && opacity > 0.002 {
             cell = cell.child(
                 div()
                     .absolute()
@@ -1454,7 +1500,13 @@ fn render_custom_list_item(
                     .w(px(3.0))
                     .flex()
                     .items_center()
-                    .child(div().w(px(3.0)).h(px(ph)).rounded(px(1.5)).bg(accent)),
+                    .child(
+                        div()
+                            .w(px(3.0))
+                            .h(px(ph))
+                            .rounded(px(1.5))
+                            .bg(accent.opacity(opacity)),
+                    ),
             );
         }
     }
@@ -1566,8 +1618,8 @@ impl ListView {
     ///
     /// No default WinUI `ListViewItem` fill, selection pill, checkbox, or inner
     /// padding is applied. The `item` callback receives `(index, ListItemState)`
-    /// (including `pill_progress` / `pill_height(...)` driven by `FluentAnimator`)
-    /// so custom card rows can render animated Fluent accent bars, status pills,
+    /// (`pill_progress` / `pill_height(...)` for the bar size, `pill_opacity` for
+    /// the 83ms fade) so custom card rows can render Fluent accent bars, status pills,
     /// and subtle surface fills while keeping full virtualization, smooth scrolling,
     /// and keyboard navigation.
     pub fn custom<E: IntoElement>(
@@ -1629,7 +1681,7 @@ impl ListView {
 
     /// Show or hide the built-in animated 3px Fluent selection pill on the leading
     /// edge of single-select rows. Defaults to `true` for `Standard` and `false`
-    /// for `Custom` (where rows can also animate their own pill via `ListItemState::pill_height`).
+    /// for `Custom` (where rows can also draw their own pill via `pill_height` and `pill_opacity`).
     pub fn selection_pill(mut self, enabled: bool) -> Self {
         self.spec.selection_pill = Some(enabled);
         self
@@ -1797,22 +1849,29 @@ impl RenderOnce for ListView {
                     let is_hov = rt.hover_item == Some(item_idx);
                     let is_prs = rt.pressed_item == Some(item_idx);
                     let is_foc = focused && rt.focused_row == row as i32;
-                    let pill_progress = if self.spec.item_style == ListItemStyle::Custom {
+                    let pill = if self.spec.item_style == ListItemStyle::Custom {
                         let cpill_key = anim_key(&ElementId::Name(
                             format!("{id_str}-cpill-{item_idx}").into(),
                         ));
                         step_selection_pill_progress(cpill_key, is_sel, is_prs, window, cx)
                     } else if is_sel {
-                        if is_prs { 0.625 } else { 1.0 }
+                        SelectionPillMotion {
+                            extent: if is_prs { 0.625 } else { 1.0 },
+                            opacity: 1.0,
+                        }
                     } else {
-                        0.0
+                        SelectionPillMotion {
+                            extent: 0.0,
+                            opacity: 0.0,
+                        }
                     };
                     let state = ListItemState {
                         selected: is_sel,
                         hovered: is_hov,
                         pressed: is_prs,
                         focused: is_foc,
-                        pill_progress,
+                        pill_progress: pill.extent,
+                        pill_opacity: pill.opacity,
                     };
                     let content = (self.render_item)(item_idx, state);
                     let fixed = !geom.is_variable();
@@ -1836,7 +1895,7 @@ impl RenderOnce for ListView {
                         ListItemStyle::Custom => {
                             let overlay_pill = if !multi && self.spec.selection_pill == Some(true) {
                                 let base_pill_h = if h <= 16.0 { h } else { (h - 40.0).max(16.0) };
-                                Some(state.pill_height(base_pill_h))
+                                Some((state.pill_height(base_pill_h), state.pill_opacity))
                             } else {
                                 None
                             };
