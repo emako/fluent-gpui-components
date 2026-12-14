@@ -3,8 +3,8 @@ use std::rc::Rc;
 
 use gpui::{
     AnyElement, App, Bounds, ElementId, FocusHandle, FontWeight, Global, InteractiveElement,
-    IntoElement, MouseButton, ParentElement, Pixels, StatefulInteractiveElement, Styled, TextAlign,
-    Window, canvas, div, px,
+    IntoElement, ParentElement, Pixels, StatefulInteractiveElement, Styled, TextAlign, Window,
+    canvas, div, px,
 };
 
 use crate::controls::datetime::{
@@ -477,6 +477,7 @@ pub(crate) fn build_picker_flyout_shell(
     card = card.child(accept_btn).child(dismiss_btn);
 
     div()
+        .occlude()
         .relative()
         .w(px(full_w))
         .h(px(split_visible_h.max(1.0)))
@@ -484,12 +485,6 @@ pub(crate) fn build_picker_flyout_shell(
         .rounded(px(FLUX_PFLY_RADIUS))
         .shadow_lg()
         .overflow_hidden()
-        .on_mouse_down(MouseButton::Left, |_, _, cx| {
-            cx.stop_propagation();
-        })
-        .on_scroll(|_, _, cx| {
-            cx.stop_propagation();
-        })
         .on_mouse_down_out(move |_, w, cx| {
             dismiss_out_cb(w, cx);
         })

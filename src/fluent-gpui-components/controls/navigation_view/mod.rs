@@ -1343,6 +1343,7 @@ fn render_top_flyout(
 
     let shell = div()
         .id(ElementId::Name(format!("{id_str}-top-fly-shell").into()))
+        .occlude()
         .relative()
         .top(px(slide_y))
         .w(px(popup_w))
@@ -2003,6 +2004,7 @@ fn render_left_flyout(
 
     let shell = div()
         .id(ElementId::Name(format!("{id_str}-left-fly-shell").into()))
+        .occlude()
         .relative()
         .left(px(slide_x))
         .w(px(popup_w))
@@ -2549,6 +2551,7 @@ fn render_left_mode(
                     .bottom_0()
                     .left(px(pane_right))
                     .right_0()
+                    .occlude()
                     .on_mouse_down(MouseButton::Left, move |_, window, cx| {
                         cx.stop_propagation();
                         let now = FluentAnimator::global(cx).now();

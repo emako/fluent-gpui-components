@@ -650,6 +650,7 @@ impl RenderOnce for ComboBox {
 
                 let mut popup_shell = div()
                     .id(ElementId::Name(format!("{id_str}-popup-shell").into()))
+                    .occlude()
                     .w(px(popup_w))
                     .h(px(split.visible_h.max(1.0)))
                     .opacity(split.opacity)

@@ -2,9 +2,9 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, Corners, Edges, ElementId, Global, InteractiveElement, IntoElement,
+    AnyElement, App, Bounds, Corners, Edges, ElementId, Global, InteractiveElement, IntoElement,
     MouseButton, MouseDownEvent, MouseUpEvent, ParentElement, RenderOnce, SharedString,
-    StatefulInteractiveElement, Styled, Window, anchored, deferred, div, point, px,
+    StatefulInteractiveElement, Styled, Window, anchored, deferred, div, point, px, size,
 };
 
 use crate::controls::primitives::{
@@ -1215,6 +1215,7 @@ impl RenderOnce for CommandBar {
         let ovf_view = ovf_h.min(max_view_h);
 
         let bar_shell = div()
+            .occlude()
             .relative()
             .w(px(aw))
             .h(px(visible_h.max(0.0)))
@@ -1231,13 +1232,8 @@ impl RenderOnce for CommandBar {
         let set_dismiss = set_open;
         let sticky = self.sticky;
 
-        let mut lifted_container = div().relative().w(px(aw));
-        if !sticky {
-            lifted_container = lifted_container.on_mouse_down_out(move |_, w, cx| {
-                set_dismiss(false, w, cx);
-            });
-        }
-        lifted_container = lifted_container.child(bar_shell);
+        let mut lifted_container = div().relative().w(px(aw)).child(bar_shell);
+        let mut ovf_bounds = None;
 
         // Overflow menu popup sliding smoothly out from under/above the CommandBar (`flux_snap_cmdovf`).
         if !ovf_rows.is_empty() && ovf_view > 0.0 {
@@ -1454,9 +1450,14 @@ impl RenderOnce for CommandBar {
 
             let ovf_x = (aw - ovf_w).max(-ax);
             let ovf_y = if open_up { -ovf_view } else { visible_h };
+            ovf_bounds = Some(Bounds::new(
+                point(px(ax + ovf_x), px(ay + shift_y + ovf_y)),
+                size(px(ovf_w), px(ovf_view)),
+            ));
 
             lifted_container = lifted_container.child(
                 div()
+                    .occlude()
                     .absolute()
                     .left(px(ovf_x))
                     .top(px(ovf_y))
@@ -1465,6 +1466,17 @@ impl RenderOnce for CommandBar {
                     .overflow_hidden()
                     .child(ovf_body),
             );
+        }
+
+        // The overflow menu hangs outside the container's layout box, so its presses
+        // would otherwise count as outside clicks and close the bar before the item fires.
+        if !sticky {
+            lifted_container = lifted_container.on_mouse_down_out(move |ev, w, cx| {
+                if ovf_bounds.is_some_and(|b| b.contains(&ev.position)) {
+                    return;
+                }
+                set_dismiss(false, w, cx);
+            });
         }
 
         root = root.child(

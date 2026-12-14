@@ -619,6 +619,7 @@ impl RenderOnce for MenuFlyout {
         let radius = px(MENU_PRESENTER_CORNER);
         let mut shell = div()
             .id(self.id)
+            .occlude()
             .relative()
             .opacity(reveal.opacity)
             .w(px(full_w))

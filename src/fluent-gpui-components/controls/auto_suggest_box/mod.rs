@@ -639,6 +639,7 @@ impl RenderOnce for AutoSuggestBox {
 
                 let list_shell = div()
                     .id(ElementId::Name(format!("{id_str}-popup-shell").into()))
+                    .occlude()
                     .relative()
                     .w(px(popup_w))
                     .h(px(popup_h))

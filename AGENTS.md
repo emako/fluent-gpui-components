@@ -137,3 +137,12 @@ After editing `.rs` files, run `cargo fmt --all` from the repository root. Do no
   - Card borders must stay neutral (`card_stroke_default` or none) across rest, hover, and selected states. Reserve visible outline rings exclusively for keyboard-only focus (`focus_stroke_outer` / `focus_stroke_inner` when `keyboard_focus` is true).
 - **Preserve Fluent selection pill motion on custom rows**:
   - Do not hard-toggle a static vertical bar on selection changes. Drive the leading selection pill with `ListItemState::pill_progress` / `ListItemState::pill_height(...)` for height (`FluentAnimator::step_scalar`, `OutCubic`: grows from the center on selection, shortens on press) and `ListItemState::pill_opacity` for the 83ms linear fade. Deselected rows keep that height and fade out. They do not collapse the bar to zero. Snap the height back to zero only after the fade finishes, so the next selection can grow in again.
+
+## Popup Hit-Testing Rules (Do Not Regress)
+
+- **Every floating surface must block the controls painted under it** ("clicking a ComboBox item opens the ComboBox behind it" bug):
+  - GPUI hit-testing is flat. A hitbox only hides the hitboxes beneath it when it sets `HitboxBehavior::BlockMouse` (`.occlude()`). Without it, every control under the pointer counts as hovered, so a click inside a popup also clicks, presses, or drags whatever sits behind it.
+  - Call `.occlude()` on the root surface of every `deferred(anchored(...))` popup, flyout, menu, teaching tip, and dialog smoke layer. `cx.stop_propagation()` on mouse down is not a substitute: hover styles, `on_hover`, mouse up, scroll, and the title bar's window-control hit test still reach the controls behind.
+  - Floating popups need `.occlude()`, not `.block_mouse_except_scroll()`. The OS caption hit test (`WindowControlArea::Drag` / `Min` / `Max` / `Close`) still sees hitboxes behind `BlockMouseExceptScroll`, so a popup over the title bar would drag the window instead of taking the click.
+  - In-tree overlays that cover sibling content (an overlay `SplitView` pane, a light-dismiss scrim) need `.occlude()` or `.block_mouse_except_scroll()` too. Blocking also hides the overlay's own ancestors, so do not add it to children whose ancestors depend on `on_hover` (such as `FlipView`'s nav buttons).
+- **Gate window-level mouse listeners on a hitbox**: a `window.on_mouse_event` handler must check `hitbox.is_hovered(window)`, never raw `bounds.contains(&ev.position)`, or popups and dialogs above it cannot occlude it.

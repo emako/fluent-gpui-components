@@ -435,13 +435,8 @@ impl RenderOnce for ContentDialog {
             .flex()
             .items_center()
             .justify_center()
-            // Absorb pointer events on modal smoke backdrop so background controls stay locked.
-            .on_mouse_down(MouseButton::Left, |_: &MouseDownEvent, _, cx| {
-                cx.stop_propagation();
-            })
-            .on_mouse_down(MouseButton::Right, |_: &MouseDownEvent, _, cx| {
-                cx.stop_propagation();
-            })
+            // Lock hover, clicks, and scrolling for every control under the modal smoke backdrop.
+            .occlude()
             .on_key_down(
                 move |ev: &KeyDownEvent, w, cx| match ev.keystroke.key.as_str() {
                     "escape" => {

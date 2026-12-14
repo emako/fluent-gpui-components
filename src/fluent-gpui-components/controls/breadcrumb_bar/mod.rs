@@ -694,6 +694,7 @@ fn render_breadcrumb_flyout(
 
     let flyout_shell = div()
         .id(ElementId::Name(format!("{id_str}-flyout-shell").into()))
+        .occlude()
         .relative()
         .top(px(slide_y))
         .w(px(popup_w))

@@ -2,9 +2,9 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, Bounds, DispatchPhase, ElementId, Global, Hsla, InteractiveElement,
-    IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement,
-    PathBuilder, Pixels, RenderOnce, Styled, Window, canvas, div, point, px,
+    AnyElement, App, Bounds, DispatchPhase, ElementId, Global, HitboxBehavior, Hsla,
+    InteractiveElement, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
+    ParentElement, PathBuilder, Pixels, RenderOnce, Styled, Window, canvas, div, point, px,
 };
 
 use crate::motion::{FluentAnimator, anim_key};
@@ -665,14 +665,14 @@ impl RenderOnce for RefreshContainer {
         }
 
         let overlay = canvas(
-            |_bounds, _window, _cx| (),
-            move |bounds, _, window, _cx| {
+            |bounds, window, _cx| window.insert_hitbox(bounds, HitboxBehavior::Normal),
+            move |bounds, hitbox, window, _cx| {
                 paint_refresh_glyph(window, bounds, glyph);
                 let bounds_down = bounds;
-                window.on_mouse_event(move |ev: &MouseDownEvent, phase, _window, cx| {
+                window.on_mouse_event(move |ev: &MouseDownEvent, phase, window, cx| {
                     if phase != DispatchPhase::Bubble
                         || ev.button != MouseButton::Left
-                        || !bounds_down.contains(&ev.position)
+                        || !hitbox.is_hovered(window)
                     {
                         return;
                     }

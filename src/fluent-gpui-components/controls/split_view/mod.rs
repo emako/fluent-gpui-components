@@ -512,6 +512,9 @@ impl RenderOnce for SplitView {
                 .bg(pane_bg)
                 .overflow_hidden()
                 .flex();
+            if overlay {
+                pane = pane.block_mouse_except_scroll();
+            }
             pane = if right {
                 pane.justify_end()
             } else {

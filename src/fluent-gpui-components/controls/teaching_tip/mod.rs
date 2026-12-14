@@ -1086,6 +1086,7 @@ impl RenderOnce for TeachingTip {
 
         let mut shell = div()
             .id(self.id)
+            .occlude()
             .relative()
             .w(px(draw_w))
             .h(px(draw_h))

@@ -183,3 +183,10 @@ When updating `fluent-gpui-components` against newer commits in `vendor/fluxent`
 
 - **No full-box accent selection border on list/card rows**: In WinUI 3 / Fluent Design, vertical list items and custom card rows indicate selection via subtle surface fill + the animated 3px leading `accent_default` selection pill, never an `accent_default` border around the entire row. Keep card strokes neutral (`card_stroke_default` or none) in selected state.
 - **Keep Fluent selection pill motion**: Animate the leading pill with `ListItemState::pill_progress` / `ListItemState::pill_height(...)` (`FluentAnimator::step_scalar`, `OutCubic` grow from center and press shorten) and `ListItemState::pill_opacity` (83ms linear fade). Deselected rows keep their height and fade out. Do not collapse the bar to zero. Snap the height to zero only after the fade finishes so the next selection grows in again.
+
+## Popup Hit-Testing Rules (Do Not Regress)
+
+- **Occlude every floating surface**: GPUI hit-testing is flat, and a hitbox hides the ones beneath it only with `HitboxBehavior::BlockMouse` (`.occlude()`). Call `.occlude()` on the root surface of every `deferred(anchored(...))` popup, flyout, menu, teaching tip, and dialog smoke layer, or a click inside it also lands on the control behind it. `cx.stop_propagation()` on mouse down still leaves hover, mouse up, scroll, and the title bar's window-control hit test going through.
+- **Use `.occlude()` for floating popups, not `.block_mouse_except_scroll()`**: the OS caption hit test (`WindowControlArea`) still sees hitboxes behind `BlockMouseExceptScroll`, so a popup over the title bar would drag the window.
+- **Block in-tree overlays over sibling content** (overlay `SplitView` pane, light-dismiss scrim) with `.occlude()` or `.block_mouse_except_scroll()`. Blocking also hides the overlay's ancestors, so skip it where an ancestor depends on `on_hover` (such as `FlipView`'s nav buttons).
+- **Gate window-level mouse listeners on a hitbox**: check `hitbox.is_hovered(window)` in `window.on_mouse_event` handlers, never raw `bounds.contains(&ev.position)`.
