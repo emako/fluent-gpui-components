@@ -397,17 +397,26 @@ impl ListViewStore {
         };
         let mut changed = false;
         if width > 1.0 && (st.width - width).abs() > 0.5 {
-            st.width = width;
+            let first_width = st.width <= 1.0;
             if variable_height && (st.measured_width - width).abs() > 1.0 {
                 st.measured_width = width;
                 st.row_heights.clear();
                 st.measured_sum = 0.0;
+                changed = true;
             }
-            changed = true;
+            // Later 1px changes are scrollbar / pixel-snap feedback. Refreshing
+            // on those re-enters layout and the list visibly shakes under the pointer.
+            if first_width {
+                changed = true;
+            }
+            st.width = width;
         }
         if height > 1.0 && (st.viewport_h - height).abs() > 0.5 {
+            let first_height = st.viewport_h <= 1.0;
+            if first_height {
+                changed = true;
+            }
             st.viewport_h = height;
-            changed = true;
         }
         changed
     }
@@ -731,6 +740,22 @@ impl ListGeom {
         let headers = self.groups.len();
         let items = self.total_rows.saturating_sub(headers);
         headers as f32 * LIST_GROUP_HEADER_H + items as f32 * self.fixed_item_h() + total_gap
+    }
+
+    /// Row under the pointer, treating the gap after a row as still that row.
+    /// `row_at_y` returns `None` inside the gap; using that for hover makes the
+    /// highlight drop out and, if layout shifts at all, the pointer falls back
+    /// onto the row and the highlight returns — a visible shake.
+    fn row_for_pointer(&self, y: f32, key: u64, cx: &App) -> Option<usize> {
+        if self.total_rows == 0 || y < 0.0 {
+            return None;
+        }
+        let last = self.total_rows - 1;
+        let end = self.row_y(last, key, cx) + self.row_h(last, key, cx);
+        if y >= end {
+            return None;
+        }
+        Some(self.row_clamped_at_y(y, key, cx))
     }
 
     fn row_at_y(&self, y: f32, key: u64, cx: &App) -> Option<usize> {
@@ -1159,7 +1184,11 @@ fn list_place(
     clip_top: f32,
     child: impl IntoElement,
 ) -> AnyElement {
-    let mut wrap = div().absolute().left(px(0.0)).w(px(w));
+    // Stretch to the canvas. A cached pixel width can be a frame ahead of the
+    // scrollport and forces a horizontal scrollbar, which then changes the
+    // vertical layout and shakes the rows.
+    let _ = w;
+    let mut wrap = div().absolute().left_0().right_0();
     if let Some(fixed_h) = h {
         if clip_top <= 0.5 {
             wrap = wrap.top(px(y)).h(px(fixed_h)).child(child);
@@ -1173,9 +1202,9 @@ fn list_place(
                 .child(
                     div()
                         .absolute()
-                        .left(px(0.0))
+                        .left_0()
+                        .right_0()
                         .top(px(-clip_top))
-                        .w(px(w))
                         .h(px(fixed_h))
                         .child(child),
                 );
@@ -1727,7 +1756,7 @@ impl RenderOnce for ListView {
             ListHeight::Max(_) => extent.max(1.0),
             ListHeight::Fixed(_) | ListHeight::Flex1 | ListHeight::Fill => extent.max(view_h),
         };
-        let mut canvas = div().relative().w_full().h(px(canvas_h));
+        let mut canvas = div().relative().w_full().h(px(canvas_h)).overflow_hidden();
 
         let mut var_rows_rendered: Vec<usize> = Vec::new();
         if geom.total_rows > 0 {
@@ -1869,11 +1898,15 @@ impl RenderOnce for ListView {
             .id(scroll_id)
             .w_full()
             .overflow_y_scroll()
+            .overflow_x_hidden()
+            .scrollbar_width(px(0.0))
             .track_scroll(&handle)
             .child(
+                // Definite height. `min_h_full()` is a percentage of the scrollport
+                // and fights the scrollbar, so the content box oscillates by a few pixels.
                 div()
                     .w_full()
-                    .min_h_full()
+                    .h(px(canvas_h.max(1.0)))
                     .on_scroll(move |ev: &ScrollEvent, window, cx| {
                         let (dx, dy, smooth) = scroll_event_delta(ev, false, true);
                         if FluentAnimator::scroll_wheel(
@@ -2077,7 +2110,7 @@ impl RenderOnce for ListView {
                 let hover = if in_sticky {
                     None
                 } else {
-                    geom.row_at_y(content_y, key, cx)
+                    geom.row_for_pointer(content_y, key, cx)
                         .and_then(|r| geom.item_of_row(r))
                 };
                 if ListViewStore::set_hover(key, hover, cx) {
