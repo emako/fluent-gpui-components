@@ -122,7 +122,7 @@ pub fn render_home(
         ))
         .child(
             info_bar("home-welcome", "Pure Rust + GPUI")
-                .message("All 49 control pages, WinUI 3 light/dark tokens, bundled Fluent System Icons, and Windows 11 Mica/Acrylic backdrops run natively in GPUI.")
+                .message("WinUI 3 and Community Toolkit controls, light/dark tokens, bundled Fluent System Icons, and Windows 11 Mica/Acrylic backdrops run natively in GPUI.")
                 .severity(InfoBarSeverity::Success),
         )
         .child(
@@ -134,7 +134,7 @@ pub fn render_home(
                 .child(tile(
                     "CheckboxComposite",
                     "Basic input",
-                    "Buttons, split buttons, checkboxes, color picker, sliders, ratings, and switches.",
+                    "Buttons, checkboxes, color picker, Segmented, sliders, ratings, and switches.",
                     Page::Button,
                 ))
                 .child(tile(

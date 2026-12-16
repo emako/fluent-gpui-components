@@ -1,11 +1,11 @@
 use std::rc::Rc;
 
 use gpui::{
-    App, ElementId, InteractiveElement, IntoElement, MouseButton, MouseDownEvent, MouseUpEvent,
-    ParentElement, PathBuilder, RenderOnce, SharedString, StatefulInteractiveElement, Styled,
-    Window, canvas, div, point, px,
+    App, ElementId, InteractiveElement, IntoElement, ParentElement, PathBuilder, RenderOnce, Role,
+    SharedString, StatefulInteractiveElement, Styled, Toggled, Window, canvas, div, point, px,
 };
 
+use crate::controls::interaction::click_target;
 use crate::motion::{FluentAnimator, anim_key, clamp01, lerp_color, lerpf};
 use crate::theme::{ActiveFluentTheme, metrics};
 
@@ -263,16 +263,12 @@ impl RenderOnce for CheckBox {
         }
 
         if self.enabled {
-            root = root
-                .on_hover(move |h, w, cx| FluentAnimator::set_hovered(key, *h, w, cx))
-                .on_mouse_down(MouseButton::Left, move |_: &MouseDownEvent, w, cx| {
-                    FluentAnimator::set_pressed(key, true, w, cx);
-                })
-                .on_mouse_up(MouseButton::Left, move |_: &MouseUpEvent, w, cx| {
-                    FluentAnimator::set_pressed(key, false, w, cx);
-                })
-                .on_mouse_up_out(MouseButton::Left, move |_: &MouseUpEvent, w, cx| {
-                    FluentAnimator::set_pressed(key, false, w, cx);
+            root = click_target(root, key, window, cx)
+                .role(Role::CheckBox)
+                .aria_toggled(match self.state {
+                    CheckState::Unchecked => Toggled::False,
+                    CheckState::Checked => Toggled::True,
+                    CheckState::Indeterminate => Toggled::Mixed,
                 });
             if let Some(cb) = self.on_change {
                 root = root.on_click(move |_, w, cx| cb(next, w, cx));

@@ -144,12 +144,19 @@ pub(crate) mod win32_dwm {
 
     #[link(name = "user32")]
     unsafe extern "system" {
+        fn GetSysColor(index: i32) -> u32;
         fn SystemParametersInfoW(
             ui_action: u32,
             ui_param: u32,
             pv_param: *mut c_void,
             f_win_ini: u32,
         ) -> i32;
+    }
+
+    pub(super) fn system_color(index: i32) -> gpui::Hsla {
+        // COLORREF is 0x00bbggrr.
+        let [r, g, b, _] = unsafe { GetSysColor(index) }.to_le_bytes();
+        super::rgb_bytes(r, g, b)
     }
 
     #[link(name = "kernel32")]
@@ -448,6 +455,33 @@ pub enum FlowDirection {
     #[default]
     Ltr,
     Rtl,
+}
+
+/// System brushes used by the Toolkit's HighContrast resource dictionaries.
+#[derive(Clone, Copy)]
+pub(crate) struct ContrastColors {
+    pub face: Hsla,
+    pub text: Hsla,
+    pub highlight: Hsla,
+    pub highlight_text: Hsla,
+    pub disabled: Hsla,
+}
+
+impl ContrastColors {
+    pub fn system() -> Option<Self> {
+        #[cfg(target_os = "windows")]
+        if win32_dwm::is_high_contrast() {
+            use win32_dwm::system_color;
+            return Some(Self {
+                face: system_color(15), // COLOR_BTNFACE
+                text: system_color(18), // COLOR_BTNTEXT
+                highlight: system_color(13),
+                highlight_text: system_color(14),
+                disabled: system_color(17), // COLOR_GRAYTEXT
+            });
+        }
+        None
+    }
 }
 
 /// Severity palette for InfoBar / InfoBadge ported from `flux_info_bar_record.c`.

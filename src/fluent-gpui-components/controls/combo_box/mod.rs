@@ -6,6 +6,7 @@ use gpui::{
     StatefulInteractiveElement, Styled, Window, anchored, deferred, div, point, px,
 };
 
+use crate::controls::interaction::click_target;
 use crate::controls::primitives::{
     PopupAnimStyle, PopupPlacement, anchor_bounds_tracker, compute_combo_centered_layout,
     compute_popup_position, control_chrome_layer, eval_popup_split_frame, step_popup_open_progress,
@@ -453,16 +454,36 @@ impl RenderOnce for ComboBox {
 
             if self.enabled {
                 let on_toggle_click = on_toggle.clone();
-                trigger = trigger
-                    .on_hover(move |h, w, cx| FluentAnimator::set_hovered(key, *h, w, cx))
-                    .on_mouse_down(MouseButton::Left, move |_: &MouseDownEvent, w, cx| {
-                        FluentAnimator::set_pressed(key, true, w, cx);
-                    })
-                    .on_mouse_up(MouseButton::Left, move |_: &MouseUpEvent, w, cx| {
-                        FluentAnimator::set_pressed(key, false, w, cx);
-                    })
-                    .on_mouse_up_out(MouseButton::Left, move |_: &MouseUpEvent, w, cx| {
-                        FluentAnimator::set_pressed(key, false, w, cx);
+                let dismiss = on_toggle.clone();
+                let select = self.on_select.clone();
+                let count = self.items.len();
+                trigger = click_target(trigger, key, window, cx)
+                    .role(gpui::Role::ComboBox)
+                    .aria_expanded(self.open)
+                    .on_key_down(move |ev, w, cx| match ev.keystroke.key.as_str() {
+                        "escape" | "tab" if self.open => {
+                            if let Some(cb) = &dismiss {
+                                cb(false, w, cx);
+                            }
+                            if ev.keystroke.key == "escape" {
+                                cx.stop_propagation();
+                            }
+                        }
+                        direction @ ("up" | "down") if count > 0 => {
+                            let next = match (self.selected, direction) {
+                                (Some(i), "up") => i.saturating_sub(1),
+                                (Some(i), _) => i.saturating_add(1),
+                                (None, _) => 0,
+                            }
+                            .min(count - 1);
+                            if let Some(cb) = &select
+                                && Some(next) != self.selected
+                            {
+                                cb(next, w, cx);
+                            }
+                            cx.stop_propagation();
+                        }
+                        _ => {}
                     });
                 if let Some(cb) = on_toggle_click {
                     trigger = trigger.on_click(move |_, w, cx| cb(next_open, w, cx));

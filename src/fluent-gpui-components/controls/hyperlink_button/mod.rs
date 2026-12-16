@@ -1,10 +1,11 @@
 use std::rc::Rc;
 
 use gpui::{
-    App, ElementId, InteractiveElement, IntoElement, MouseButton, MouseDownEvent, MouseUpEvent,
-    ParentElement, RenderOnce, SharedString, StatefulInteractiveElement, Styled, Window, div, px,
+    App, ElementId, InteractiveElement, IntoElement, ParentElement, RenderOnce, Role, SharedString,
+    StatefulInteractiveElement, Styled, Window, div, px,
 };
 
+use crate::controls::interaction::click_target;
 use crate::motion::{FluentAnimator, anim_key, lerp_color};
 use crate::theme::{ActiveFluentTheme, metrics};
 
@@ -94,18 +95,9 @@ impl RenderOnce for HyperlinkButton {
         if self.enabled {
             let url = self.url.clone();
             let on_click = self.on_click;
-            el = el
+            el = click_target(el, key, window, cx)
+                .role(Role::Link)
                 .cursor_pointer()
-                .on_hover(move |h, w, cx| FluentAnimator::set_hovered(key, *h, w, cx))
-                .on_mouse_down(MouseButton::Left, move |_: &MouseDownEvent, w, cx| {
-                    FluentAnimator::set_pressed(key, true, w, cx);
-                })
-                .on_mouse_up(MouseButton::Left, move |_: &MouseUpEvent, w, cx| {
-                    FluentAnimator::set_pressed(key, false, w, cx);
-                })
-                .on_mouse_up_out(MouseButton::Left, move |_: &MouseUpEvent, w, cx| {
-                    FluentAnimator::set_pressed(key, false, w, cx);
-                })
                 .on_click(move |_, w, cx| {
                     if let Some(ref u) = url {
                         if !u.is_empty() {

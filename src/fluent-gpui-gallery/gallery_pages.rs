@@ -1,6 +1,6 @@
 use fluent_gpui_components::NavKind;
 
-/// Complete page enum ported 1-to-1 from `vendor/oxent/oxent/examples/gallery/gallery_pages.rs`.
+/// Page discriminants are the corresponding navigation indices in `ENTRIES`.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
 #[repr(usize)]
 pub enum Page {
@@ -16,6 +16,7 @@ pub enum Page {
     Radio,
     RadioButtons,
     Rating,
+    Segmented,
     Slider,
     Toggle,
     CatCollections,
@@ -34,6 +35,7 @@ pub enum Page {
     Looping,
     CatLayout,
     Expander,
+    SettingsControls,
     SplitView,
     Pager,
     ScrollBar,
@@ -78,7 +80,7 @@ pub struct Entry {
     pub blurb: &'static str,
 }
 
-pub const ENTRIES: [Entry; 63] = [
+pub const ENTRIES: [Entry; 65] = [
     Entry {
         page: Page::Home,
         kind: NavKind::Item,
@@ -101,7 +103,7 @@ pub const ENTRIES: [Entry; 63] = [
         category: None,
         icon: Some("CheckboxComposite"),
         label: Some("Basic input"),
-        blurb: "Buttons, checkboxes, color picker, combos, radios, ratings, sliders, and switches.",
+        blurb: "Buttons, checkboxes, color picker, combos, radios, ratings, Segmented, sliders, and switches.",
     },
     Entry {
         page: Page::Button,
@@ -174,6 +176,14 @@ pub const ENTRIES: [Entry; 63] = [
         icon: None,
         label: Some("RatingControl"),
         blurb: "",
+    },
+    Entry {
+        page: Page::Segmented,
+        kind: NavKind::Child,
+        category: Some(Page::CatBasic),
+        icon: None,
+        label: Some("Segmented"),
+        blurb: "Choose how a view is displayed or change a setting.",
     },
     Entry {
         page: Page::Slider,
@@ -309,7 +319,7 @@ pub const ENTRIES: [Entry; 63] = [
         category: None,
         icon: Some("PreviewLink"),
         label: Some("Layout & scrolling"),
-        blurb: "Expander, SplitView, PagerControl, and ScrollBar.",
+        blurb: "Expander, SettingsCard, SettingsExpander, SplitView, PagerControl, and ScrollBar.",
     },
     Entry {
         page: Page::Expander,
@@ -318,6 +328,14 @@ pub const ENTRIES: [Entry; 63] = [
         icon: None,
         label: Some("Expander"),
         blurb: "",
+    },
+    Entry {
+        page: Page::SettingsControls,
+        kind: NavKind::Child,
+        category: Some(Page::CatLayout),
+        icon: None,
+        label: Some("Settings Controls"),
+        blurb: "Compose a responsive settings page with SettingsCard and SettingsExpander.",
     },
     Entry {
         page: Page::SplitView,
@@ -585,7 +603,12 @@ pub const ENTRIES: [Entry; 63] = [
     },
 ];
 
-pub const ALIASES: [(Page, &str); 9] = [
+pub const ALIASES: [(Page, &str); 14] = [
+    (Page::Segmented, "Segment"),
+    (Page::SettingsControls, "SettingsCard"),
+    (Page::SettingsControls, "SettingCard"),
+    (Page::SettingsControls, "SettingsExpander"),
+    (Page::SettingsControls, "SettingExpander"),
     (Page::Textbox, "PasswordBox"),
     (Page::Progress, "ProgressBar"),
     (Page::Progress, "ProgressRing"),
@@ -696,4 +719,27 @@ pub fn find(query: &str) -> Option<Page> {
         }
     }
     if ambiguous { None } else { found }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn toolkit_search_preserves_gallery_settings_and_navigation_indices() {
+        for (index, entry) in ENTRIES.iter().enumerate() {
+            assert_eq!(entry.page as usize, index);
+        }
+        assert_eq!(find("Settings"), Some(Page::Settings));
+        assert_eq!(find("Segment"), Some(Page::Segmented));
+        for name in [
+            "SettingsCard",
+            "SettingsExpander",
+            "SettingCard",
+            "SettingExpander",
+        ] {
+            assert_eq!(find(name), Some(Page::SettingsControls));
+            assert_eq!(search(name), ["Settings Controls"]);
+        }
+    }
 }

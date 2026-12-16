@@ -124,15 +124,23 @@ impl Render for GalleryApp {
             cx,
         );
 
+        // SettingsPageExample uses the same entrance easing with a 50px offset
+        // instead of the Gallery frame's standard 140px.
+        let mut incoming = frame_sample.incoming;
+        if self.page == gallery_pages::Page::SettingsControls
+            && transition_kind == fluent_gpui_components::NavTransitionKind::Entrance
+        {
+            incoming.ty *= 50.0 / 140.0;
+        }
         let page_content = scroll_viewer(("page-scroll", self.page as usize))
             .px(36.0)
             .py(28.0)
             .child(
                 div()
                     .relative()
-                    .left(px(frame_sample.incoming.tx))
-                    .top(px(frame_sample.incoming.ty))
-                    .opacity(frame_sample.incoming.opacity)
+                    .left(px(incoming.tx))
+                    .top(px(incoming.ty))
+                    .opacity(incoming.opacity)
                     .child(pages::render_page(self, window, cx)),
             );
 
@@ -172,6 +180,19 @@ impl Render for GalleryApp {
 fn main() {
     gpui_platform::application().run(|cx: &mut App| {
         fluent_gpui_components::init(cx);
+        // Give controls (e.g. text inputs) first refusal before moving between tab stops.
+        cx.observe_keystrokes(|event, window, cx| {
+            let key = &event.keystroke;
+            let m = &key.modifiers;
+            if key.key == "tab" && !(m.control || m.alt || m.platform || m.function) {
+                if m.shift {
+                    window.focus_prev(cx);
+                } else {
+                    window.focus_next(cx);
+                }
+            }
+        })
+        .detach();
         let initial_backdrop = crate::state::load_saved_backdrop().clamp_supported();
         let bounds = Bounds::centered(None, size(px(1160.0), px(780.0)), cx);
         let options = WindowOptions {

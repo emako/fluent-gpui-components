@@ -1,10 +1,11 @@
 use std::rc::Rc;
 
 use gpui::{
-    App, ElementId, InteractiveElement, IntoElement, MouseButton, MouseDownEvent, MouseUpEvent,
-    ParentElement, RenderOnce, SharedString, StatefulInteractiveElement, Styled, Window, div, px,
+    App, ElementId, InteractiveElement, IntoElement, ParentElement, RenderOnce, Role, SharedString,
+    StatefulInteractiveElement, Styled, Toggled, Window, div, px,
 };
 
+use crate::controls::interaction::click_target;
 use crate::motion::{FluentAnimator, anim_key, lerp_color, lerpf};
 use crate::theme::{ActiveFluentTheme, metrics};
 
@@ -20,6 +21,7 @@ pub struct ToggleSwitch {
     header: Option<SharedString>,
     on_label: SharedString,
     off_label: SharedString,
+    label_on_left: bool,
     is_on: bool,
     enabled: bool,
     on_change: Option<BoolCallback>,
@@ -32,6 +34,7 @@ impl ToggleSwitch {
             header: None,
             on_label: SharedString::from("On"),
             off_label: SharedString::from("Off"),
+            label_on_left: false,
             is_on: false,
             enabled: true,
             on_change: None,
@@ -46,6 +49,12 @@ impl ToggleSwitch {
     pub fn labels(mut self, off: impl Into<SharedString>, on: impl Into<SharedString>) -> Self {
         self.off_label = off.into();
         self.on_label = on.into();
+        self
+    }
+
+    /// Put the track at the trailing edge, as in a Toolkit SettingsCard.
+    pub fn label_on_left(mut self, left: bool) -> Self {
+        self.label_on_left = left;
         self
     }
 
@@ -183,17 +192,16 @@ impl RenderOnce for ToggleSwitch {
                     .child(state_label),
             );
 
+        if self.label_on_left {
+            row = row.flex_row_reverse().min_h(px(36.0));
+        }
         if self.enabled {
-            row = row
-                .on_hover(move |h, w, cx| FluentAnimator::set_hovered(key, *h, w, cx))
-                .on_mouse_down(MouseButton::Left, move |_: &MouseDownEvent, w, cx| {
-                    FluentAnimator::set_pressed(key, true, w, cx);
-                })
-                .on_mouse_up(MouseButton::Left, move |_: &MouseUpEvent, w, cx| {
-                    FluentAnimator::set_pressed(key, false, w, cx);
-                })
-                .on_mouse_up_out(MouseButton::Left, move |_: &MouseUpEvent, w, cx| {
-                    FluentAnimator::set_pressed(key, false, w, cx);
+            row = click_target(row, key, window, cx)
+                .role(Role::Switch)
+                .aria_toggled(if self.is_on {
+                    Toggled::True
+                } else {
+                    Toggled::False
                 });
             if let Some(cb) = self.on_change {
                 row = row.on_click(move |_, w, cx| cb(next, w, cx));

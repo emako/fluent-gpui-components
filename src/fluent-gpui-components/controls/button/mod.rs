@@ -2,10 +2,11 @@ use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 
 use gpui::{
-    App, ElementId, InteractiveElement, IntoElement, MouseButton, MouseDownEvent, MouseUpEvent,
-    ParentElement, RenderOnce, SharedString, StatefulInteractiveElement, Styled, Window, div, px,
+    App, ElementId, InteractiveElement, IntoElement, ParentElement, RenderOnce, Role, SharedString,
+    StatefulInteractiveElement, Styled, Window, div, px,
 };
 
+use crate::controls::interaction::click_target;
 use crate::controls::primitives::control_chrome_layer;
 use crate::icon::font_icon;
 use crate::motion::{ANIM_FAST_SECS, Easing, FluentAnimator, anim_key};
@@ -271,17 +272,7 @@ impl RenderOnce for Button {
         }
 
         if self.enabled {
-            el = el
-                .on_hover(move |h, w, cx| FluentAnimator::set_hovered(key, *h, w, cx))
-                .on_mouse_down(MouseButton::Left, move |_: &MouseDownEvent, w, cx| {
-                    FluentAnimator::set_pressed(key, true, w, cx);
-                })
-                .on_mouse_up(MouseButton::Left, move |_: &MouseUpEvent, w, cx| {
-                    FluentAnimator::set_pressed(key, false, w, cx);
-                })
-                .on_mouse_up_out(MouseButton::Left, move |_: &MouseUpEvent, w, cx| {
-                    FluentAnimator::set_pressed(key, false, w, cx);
-                });
+            el = click_target(el, key, window, cx).role(Role::Button);
             if let Some(cb) = self.on_click {
                 el = el.on_click(move |_, w, cx| cb(w, cx));
             }

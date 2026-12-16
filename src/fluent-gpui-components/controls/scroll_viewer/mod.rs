@@ -147,18 +147,40 @@ impl RenderOnce for ScrollViewer {
         let allow_x = self.horizontal;
         let allow_y = self.vertical;
 
-        let mut content_wrap =
-            div()
-                .w_full()
-                .min_h_full()
-                .on_scroll(move |ev: &ScrollEvent, window, cx| {
-                    let (dx, dy, smooth) = scroll_event_delta(ev, allow_x, allow_y);
-                    if FluentAnimator::scroll_wheel(
-                        skey, dx, dy, smooth, allow_x, allow_y, window, cx,
-                    ) {
-                        cx.stop_propagation();
-                    }
-                });
+        let focus_scroll = handle.clone();
+        let mut content_wrap = div()
+            .on_children_prepainted(move |children, window, cx| {
+                let Some(target) = window.take_autoscroll() else {
+                    return;
+                };
+                if !allow_y || !children.iter().any(|b| b.contains(&target.center())) {
+                    window.request_autoscroll(target);
+                    return;
+                }
+                let viewport = focus_scroll.bounds();
+                let above = target.top() - viewport.top() - px(4.0);
+                let below = target.bottom() - viewport.bottom() + px(4.0);
+                let delta = if above < px(0.0) {
+                    above
+                } else {
+                    below.max(px(0.0))
+                };
+                if delta != px(0.0) {
+                    let y = f32::from(delta - focus_scroll.offset().y);
+                    FluentAnimator::scroll_set_immediate(skey, None, Some(y), window, cx);
+                    // The current frame already laid out its children at the old offset.
+                    window.request_animation_frame();
+                }
+            })
+            .w_full()
+            .min_h_full()
+            .on_scroll(move |ev: &ScrollEvent, window, cx| {
+                let (dx, dy, smooth) = scroll_event_delta(ev, allow_x, allow_y);
+                if FluentAnimator::scroll_wheel(skey, dx, dy, smooth, allow_x, allow_y, window, cx)
+                {
+                    cx.stop_propagation();
+                }
+            });
 
         if self.pad_x > 0.0 {
             content_wrap = content_wrap.px(px(self.pad_x));

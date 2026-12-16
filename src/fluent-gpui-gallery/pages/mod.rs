@@ -4,6 +4,8 @@ pub mod datetime_layout;
 pub mod home_settings;
 pub mod media_menus;
 pub mod nav_status_text_win;
+pub mod segmented;
+pub mod settings_controls;
 
 use gpui::{AnyElement, Context, Window};
 
@@ -33,6 +35,7 @@ pub fn render_page(
         Page::Radio => basic::render_radio(app, window, cx),
         Page::RadioButtons => basic::render_radio_buttons(app, window, cx),
         Page::Rating => basic::render_rating(app, window, cx),
+        Page::Segmented => segmented::render_segmented(app, window, cx),
         Page::Slider => basic::render_slider(app, window, cx),
         Page::Toggle => basic::render_toggle(app, window, cx),
 
@@ -54,6 +57,7 @@ pub fn render_page(
 
         // Layout & scrolling
         Page::Expander => datetime_layout::render_expander(app, window, cx),
+        Page::SettingsControls => settings_controls::render_settings_controls(app, cx),
         Page::SplitView => datetime_layout::render_split_view(app, window, cx),
         Page::Pager => datetime_layout::render_pager(app, window, cx),
         Page::ScrollBar => datetime_layout::render_scroll_bar(app, window, cx),
