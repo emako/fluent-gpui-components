@@ -203,6 +203,7 @@ pub(crate) mod win32_dwm {
     /// `SetPreferredAppMode` (135) and `FlushMenuThemes` (136) on Windows 10 1903+.
     /// `PreferredAppMode`: 0 = Default, 2 = ForceDark, 3 = ForceLight.
     pub fn apply_menu_theme(dark: bool) {
+        use std::sync::atomic::{AtomicI32, Ordering};
         if os_build() < 18362 {
             return;
         }
@@ -213,6 +214,10 @@ pub(crate) mod win32_dwm {
         } else {
             3
         };
+        static LAST_MODE: AtomicI32 = AtomicI32::new(-1);
+        if LAST_MODE.swap(mode, Ordering::Relaxed) == mode {
+            return;
+        }
         let fns = uxtheme_menu_fns();
         unsafe {
             if let Some(set) = fns.set_preferred_app_mode {
@@ -277,11 +282,21 @@ pub(crate) mod win32_dwm {
     }
 
     pub fn apply_dark_mode(window: &Window, dark: bool) {
+        use std::collections::HashMap;
+        use std::sync::Mutex;
         apply_menu_theme(dark);
         let Some(hwnd) = hwnd_of(window) else {
             return;
         };
         let enabled: i32 = if dark && !is_high_contrast() { 1 } else { 0 };
+        static APPLIED: OnceLock<Mutex<HashMap<isize, i32>>> = OnceLock::new();
+        let cache = APPLIED.get_or_init(|| Mutex::new(HashMap::new()));
+        if let Ok(mut map) = cache.lock() {
+            if map.get(&hwnd) == Some(&enabled) {
+                return;
+            }
+            map.insert(hwnd, enabled);
+        }
         unsafe {
             let _ = DwmSetWindowAttribute(
                 hwnd,

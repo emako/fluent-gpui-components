@@ -743,13 +743,22 @@ fn build_dialog_surface(
             );
         }
 
-        if let Some(max_h) = content_max_h {
-            content_col = content_col.child(
-                div().w_full().max_h(px(max_h)).overflow_hidden().child(
+        let needs_scroll = content_max_h.is_some_and(|max_h| {
+            let line_count = options
+                .message
+                .lines()
+                .map(|l| l.chars().count().max(1).div_ceil(48))
+                .sum::<usize>();
+            (line_count as f32 * 20.0) > max_h
+        });
+        if needs_scroll {
+            if let Some(max_h) = content_max_h {
+                content_col = content_col.child(
                     scroll_viewer(ElementId::Name(format!("{id_prefix}-body-scroll").into()))
+                        .max_h(max_h)
                         .child(row),
-                ),
-            );
+                );
+            }
         } else {
             content_col = content_col.child(row);
         }

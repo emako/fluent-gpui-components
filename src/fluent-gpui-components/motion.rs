@@ -1,8 +1,10 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::time::Instant;
 
-use gpui::{App, Bounds, ElementId, Global, Hsla, Pixels, Rgba, ScrollHandle, Window, point, px};
+use gpui::{
+    App, Bounds, ElementId, Global, Hsla, Pixels, Rgba, ScrollHandle, Window, WindowId, point, px,
+};
 
 /// Exact WinUI 3 animation durations (seconds) ported from `vendor/fluxent/src/render/flux_anim.h`.
 pub const ANIM_FAST_SECS: f64 = 0.083;
@@ -2638,7 +2640,7 @@ pub fn anim_key(id: &ElementId) -> u64 {
 /// Global pure-Rust Fluent animation engine stored in GPUI `App`.
 pub struct FluentAnimator {
     epoch: Instant,
-    frame_scheduled: bool,
+    scheduled_windows: HashSet<WindowId>,
     pub override_mode: ReducedMotionOverride,
     pub system_animations_enabled: bool,
     pub controls: HashMap<u64, ControlAnimCache>,
@@ -2659,7 +2661,7 @@ impl Default for FluentAnimator {
     fn default() -> Self {
         Self {
             epoch: Instant::now(),
-            frame_scheduled: false,
+            scheduled_windows: HashSet::new(),
             override_mode: ReducedMotionOverride::System,
             system_animations_enabled: query_system_animations_enabled(),
             controls: HashMap::new(),
@@ -2707,17 +2709,17 @@ impl FluentAnimator {
         Self::global_mut(cx).override_mode = mode;
     }
 
-    /// Schedule a single vsync-aligned redraw on the next frame.
+    /// Schedule a single vsync-aligned redraw on the next frame for `window`.
     /// Safe to call from ANY GPUI phase (event handlers, render, prepaint, or paint).
     pub fn schedule_frame(window: &Window, cx: &mut App) {
+        let win_id = window.window_handle().window_id();
         let anim = Self::global_mut(cx);
-        if anim.frame_scheduled {
+        if !anim.scheduled_windows.insert(win_id) {
             return;
         }
-        anim.frame_scheduled = true;
-        window.on_next_frame(|window, cx| {
+        window.on_next_frame(move |window, cx| {
             if cx.has_global::<Self>() {
-                Self::global_mut(cx).frame_scheduled = false;
+                Self::global_mut(cx).scheduled_windows.remove(&win_id);
             }
             window.refresh();
         });
