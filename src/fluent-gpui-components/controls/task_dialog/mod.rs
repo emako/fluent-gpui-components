@@ -122,7 +122,9 @@ pub struct TaskDialogOptions {
     /// Maximum height before the body viewport scrolls (default `756.0`).
     pub max_height: f32,
     /// Window backdrop material for standalone top-level TaskDialog windows.
-    /// `None` (default) follows the active `FluentTheme::backdrop` configuration.
+    /// Defaults to `Some(Backdrop::None)` (WinUI 3 solid ContentDialog surface);
+    /// set to `None` (via [`Self::follow_theme_backdrop`]) to follow `FluentTheme::backdrop`,
+    /// or `Some(Backdrop::Mica | MicaAlt | Acrylic)` to opt into a specific material.
     pub backdrop: Option<Backdrop>,
 }
 
@@ -138,7 +140,7 @@ impl Default for TaskDialogOptions {
             reverse_buttons: true,
             width: None,
             max_height: TD_MAX_H,
-            backdrop: None,
+            backdrop: Some(Backdrop::None),
         }
     }
 }
@@ -205,13 +207,19 @@ impl TaskDialogOptions {
         self
     }
 
-    /// Override the window backdrop material (`None` follows `FluentTheme::backdrop`).
+    /// Override the window backdrop material (default is `Backdrop::None` solid surface).
     pub fn backdrop(mut self, backdrop: Backdrop) -> Self {
         self.backdrop = Some(backdrop);
         self
     }
 
-    /// Set or clear the window backdrop override (`None` follows `FluentTheme::backdrop`).
+    /// Follow the active global `FluentTheme::backdrop` configuration.
+    pub fn follow_theme_backdrop(mut self) -> Self {
+        self.backdrop = None;
+        self
+    }
+
+    /// Set an explicit backdrop (`Some(...)`) or follow `FluentTheme::backdrop` (`None`).
     pub fn backdrop_opt(mut self, backdrop: Option<Backdrop>) -> Self {
         self.backdrop = backdrop;
         self
