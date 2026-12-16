@@ -676,6 +676,7 @@ fn build_dialog_surface(
     focused_btn: Option<usize>,
     keyboard_focus: bool,
     scale: f32,
+    corner_radius: f32,
     content_max_h: Option<f32>,
     on_button_click: Rc<dyn Fn(usize, &mut Window, &mut App)>,
     on_pointer_interact: Rc<dyn Fn(&mut App)>,
@@ -788,6 +789,14 @@ fn build_dialog_surface(
         .items_start()
         .gap(px(custom_gap));
 
+    if corner_radius > 0.0 {
+        if n > 0 {
+            content_area = content_area.rounded_t(px(corner_radius));
+        } else {
+            content_area = content_area.rounded(px(corner_radius));
+        }
+    }
+
     if let TaskDialogIcon::Custom(ref source) = options.icon {
         content_area = content_area.child(
             div()
@@ -813,8 +822,12 @@ fn build_dialog_surface(
         .flex_1()
         .bg(colors.solid_background)
         .flex()
-        .flex_col()
-        .child(content_area);
+        .flex_col();
+
+    if corner_radius > 0.0 {
+        surface = surface.rounded(px(corner_radius));
+    }
+    surface = surface.child(content_area);
 
     if n > 0 {
         surface = surface.child(div().w_full().h(px(1.0)).bg(colors.card_stroke_default));
@@ -831,6 +844,10 @@ fn build_dialog_surface(
             .flex()
             .items_center()
             .gap(px(btn_gap));
+
+        if corner_radius > 0.0 {
+            bar = bar.rounded_b(px(corner_radius));
+        }
 
         // Single button sits in the right half (`slots = 2`, first cell is an empty spacer).
         if n == 1 && slots == 2 {
@@ -1294,6 +1311,7 @@ impl Render for TaskDialogWindow {
             self.focused_btn,
             self.keyboard_focus,
             1.0,
+            0.0,
             Some(max_body_h),
             Rc::new(move |idx, window, cx| {
                 activate_window_button(&entity_btn, idx, window, cx);
@@ -1786,6 +1804,7 @@ impl RenderOnce for TaskDialog {
             focused_btn,
             keyboard_focus,
             scale,
+            inner_r,
             Some(max_body_h),
             Rc::new(move |idx, w, cx| fire_btn(TaskDialogResult::ButtonPressed(idx), w, cx)),
             Rc::new(move |cx| {
