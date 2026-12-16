@@ -7,8 +7,8 @@ use gpui::{
     ElementId, Entity, FocusHandle, FontWeight, Global, Hsla, InteractiveElement, IntoElement,
     KeyDownEvent, KeyUpEvent, MouseButton, MouseDownEvent, ParentElement, PathBuilder, Pixels,
     Render, RenderOnce, SharedString, StatefulInteractiveElement, Styled, TitlebarOptions, Window,
-    WindowBackgroundAppearance, WindowBounds, WindowControlArea, WindowOptions, anchored, canvas,
-    deferred, div, point, px, quad, size,
+    WindowBounds, WindowControlArea, WindowOptions, anchored, canvas, deferred, div, point, px,
+    quad, size,
 };
 
 use crate::controls::button::{Button, ButtonStyle};
@@ -20,7 +20,7 @@ use crate::controls::primitives::{hairline_px, inner_border_stroke_layer};
 use crate::controls::scroll_viewer::scroll_viewer;
 use crate::icon::font_icon;
 use crate::motion::{Easing, FluentAnimator, anim_key, cubic_bezier};
-use crate::theme::{ActiveFluentTheme, FluentTheme, metrics, rgb_bytes, rgba_bytes};
+use crate::theme::{ActiveFluentTheme, Backdrop, FluentTheme, metrics, rgb_bytes, rgba_bytes};
 use crate::typography::UI_FONT_FAMILY;
 
 // Exact Fluent (WinUI 3 ContentDialog "solid") metrics matching
@@ -121,6 +121,9 @@ pub struct TaskDialogOptions {
     pub width: Option<f32>,
     /// Maximum height before the body viewport scrolls (default `756.0`).
     pub max_height: f32,
+    /// Window backdrop material for standalone top-level TaskDialog windows.
+    /// `None` (default) follows the active `FluentTheme::backdrop` configuration.
+    pub backdrop: Option<Backdrop>,
 }
 
 impl Default for TaskDialogOptions {
@@ -135,6 +138,7 @@ impl Default for TaskDialogOptions {
             reverse_buttons: true,
             width: None,
             max_height: TD_MAX_H,
+            backdrop: None,
         }
     }
 }
@@ -198,6 +202,18 @@ impl TaskDialogOptions {
 
     pub fn max_height(mut self, max_height: f32) -> Self {
         self.max_height = max_height.max(TD_MIN_H);
+        self
+    }
+
+    /// Override the window backdrop material (`None` follows `FluentTheme::backdrop`).
+    pub fn backdrop(mut self, backdrop: Backdrop) -> Self {
+        self.backdrop = Some(backdrop);
+        self
+    }
+
+    /// Set or clear the window backdrop override (`None` follows `FluentTheme::backdrop`).
+    pub fn backdrop_opt(mut self, backdrop: Option<Backdrop>) -> Self {
+        self.backdrop = backdrop;
         self
     }
 }
@@ -677,6 +693,7 @@ fn build_dialog_surface(
     keyboard_focus: bool,
     scale: f32,
     corner_radius: f32,
+    use_backdrop: bool,
     content_max_h: Option<f32>,
     on_button_click: Rc<dyn Fn(usize, &mut Window, &mut App)>,
     on_pointer_interact: Rc<dyn Fn(&mut App)>,
@@ -780,10 +797,21 @@ fn build_dialog_surface(
         ));
     }
 
+    let content_bg = if use_backdrop {
+        colors.layer_default
+    } else {
+        colors.layer_alt
+    };
+    let bar_bg = if use_backdrop {
+        gpui::transparent_black()
+    } else {
+        colors.solid_background
+    };
+
     let mut content_area = div()
         .w_full()
         .flex_1()
-        .bg(colors.layer_alt)
+        .bg(content_bg)
         .p(px(pad))
         .flex()
         .items_start()
@@ -817,12 +845,7 @@ fn build_dialog_surface(
     }
     content_area = content_area.child(content_col);
 
-    let mut surface = div()
-        .w_full()
-        .flex_1()
-        .bg(colors.solid_background)
-        .flex()
-        .flex_col();
+    let mut surface = div().w_full().flex_1().bg(bar_bg).flex().flex_col();
 
     if corner_radius > 0.0 {
         surface = surface.rounded(px(corner_radius));
@@ -839,7 +862,7 @@ fn build_dialog_surface(
 
         let mut bar = div()
             .w_full()
-            .bg(colors.solid_background)
+            .bg(bar_bg)
             .p(px(pad))
             .flex()
             .items_center()
@@ -1092,11 +1115,13 @@ pub struct TaskDialogWindow {
     on_progress_button: Option<ProgressButtonHandler>,
     self_handle: Option<TaskDialogHandle>,
     close_hovered: bool,
+    applied_backdrop: Backdrop,
 }
 
 impl TaskDialogWindow {
     fn new(
         options: TaskDialogOptions,
+        applied_backdrop: Backdrop,
         on_result: Option<ResultCallback>,
         on_progress_button: Option<ProgressButtonHandler>,
         cx: &mut Context<Self>,
@@ -1123,6 +1148,7 @@ impl TaskDialogWindow {
             on_progress_button,
             self_handle: None,
             close_hovered: false,
+            applied_backdrop,
         }
     }
 
@@ -1213,6 +1239,26 @@ impl Render for TaskDialogWindow {
 
         let theme = cx.fluent_theme().clone();
         let colors = theme.colors.clone();
+        let effective_backdrop = self
+            .options
+            .backdrop
+            .unwrap_or(theme.backdrop)
+            .clamp_supported();
+        if effective_backdrop != self.applied_backdrop {
+            effective_backdrop.apply(window);
+            self.applied_backdrop = effective_backdrop;
+        }
+        let use_backdrop = effective_backdrop != Backdrop::None;
+        let root_bg = if use_backdrop {
+            gpui::transparent_black()
+        } else {
+            colors.solid_background
+        };
+        let titlebar_bg = if use_backdrop {
+            colors.layer_default
+        } else {
+            colors.layer_alt
+        };
         let active = window.is_window_active();
         let title_ink = if active {
             colors.text_primary
@@ -1242,7 +1288,7 @@ impl Render for TaskDialogWindow {
         let titlebar = div()
             .w_full()
             .h(px(TD_TITLEBAR_H))
-            .bg(colors.layer_alt)
+            .bg(titlebar_bg)
             .flex()
             .items_center()
             .child(
@@ -1312,6 +1358,7 @@ impl Render for TaskDialogWindow {
             self.keyboard_focus,
             1.0,
             0.0,
+            use_backdrop,
             Some(max_body_h),
             Rc::new(move |idx, window, cx| {
                 activate_window_button(&entity_btn, idx, window, cx);
@@ -1332,7 +1379,7 @@ impl Render for TaskDialogWindow {
             .id("td-win-root")
             .track_focus(&self.focus_handle)
             .size_full()
-            .bg(colors.solid_background)
+            .bg(root_bg)
             .font_family(UI_FONT_FAMILY)
             .text_color(colors.text_primary)
             .flex()
@@ -1425,6 +1472,10 @@ fn open_task_dialog_internal(
             }
         };
 
+        let effective_backdrop = options
+            .backdrop
+            .unwrap_or_else(|| cx.fluent_theme().backdrop)
+            .clamp_supported();
         let (win_w, win_h) = estimate_task_dialog_size(&options, true);
         let bounds = Bounds::centered(None, size(px(win_w), px(win_h)), cx);
         let win_title = options.title.clone();
@@ -1435,7 +1486,7 @@ fn open_task_dialog_internal(
                 appears_transparent: true,
                 traffic_light_position: None,
             }),
-            window_background: WindowBackgroundAppearance::Opaque,
+            window_background: effective_backdrop.to_gpui(),
             is_resizable: false,
             is_minimizable: false,
             ..Default::default()
@@ -1444,8 +1495,16 @@ fn open_task_dialog_internal(
         let handle_in_window = handle_for_open.clone();
         let result = cx.open_window(window_options, move |window, cx| {
             FluentTheme::sync_window_appearance(window, cx);
-            let entity =
-                cx.new(|cx| TaskDialogWindow::new(options, on_result, on_progress_button, cx));
+            effective_backdrop.apply(window);
+            let entity = cx.new(|cx| {
+                TaskDialogWindow::new(
+                    options,
+                    effective_backdrop,
+                    on_result,
+                    on_progress_button,
+                    cx,
+                )
+            });
             let any_win = window.window_handle();
             {
                 let mut inner = handle_in_window.inner.borrow_mut();
@@ -1805,6 +1864,7 @@ impl RenderOnce for TaskDialog {
             keyboard_focus,
             scale,
             inner_r,
+            false,
             Some(max_body_h),
             Rc::new(move |idx, w, cx| fire_btn(TaskDialogResult::ButtonPressed(idx), w, cx)),
             Rc::new(move |cx| {
