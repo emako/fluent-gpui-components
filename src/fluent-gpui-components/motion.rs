@@ -1411,7 +1411,7 @@ pub struct NavIndicatorFrame {
     pub visible: bool,
 }
 
-/// Exact port of `vendor/fluxent/src/controls/behavior/flux_nav_view.c` layout-driven
+/// Adapted from `vendor/fluxent/src/controls/behavior/flux_nav_view.c` layout-driven
 /// indicator tracker (`nav_indicator_tick`, `nav_indicator_transition`,
 /// `nav_same_level_frame`, `nav_cross_level_frame`).
 ///
@@ -1431,6 +1431,8 @@ pub struct NavIndicatorTracker {
 
     pub frame_seq: u64,
     pub resolved_seq: u64,
+    /// Both row canvases must sample the same instant, especially at peak stretch.
+    pub frame_time: f64,
     pub frame_selected: Option<usize>,
     pub frame_horizontal: bool,
     pub frame_anchors: Vec<NavIndicatorAnchor>,
@@ -1463,6 +1465,14 @@ impl NavIndicatorTracker {
         self.frame_anchors.push(anchor);
     }
 
+    fn current_anchor(&self, old: NavIndicatorAnchor) -> NavIndicatorAnchor {
+        self.frame_anchors
+            .iter()
+            .copied()
+            .find(|a| a.item_id == old.item_id && a.place == old.place)
+            .unwrap_or(old)
+    }
+
     /// Resolve the transition state once per frame after all items have prepainted.
     /// Mirrors `flux_nav_view.c::nav_indicator_tick` & `nav_indicator_transition`.
     pub fn resolve_frame(&mut self, now: f64, animate: bool) {
@@ -1470,6 +1480,7 @@ impl NavIndicatorTracker {
             return;
         }
         self.resolved_seq = self.frame_seq;
+        self.frame_time = now;
 
         if self.active && (now - self.start_time) >= Self::DURATION {
             self.active = false;
@@ -1483,13 +1494,7 @@ impl NavIndicatorTracker {
                 .find(|a| a.item_id == sel)
         });
 
-        let prev = self.indicator.map(|old| {
-            self.frame_anchors
-                .iter()
-                .copied()
-                .find(|a| a.item_id == old.item_id && a.place == old.place)
-                .unwrap_or(old)
-        });
+        let prev = self.indicator.map(|old| self.current_anchor(old));
 
         let same = match (prev, next) {
             (Some(a), Some(b)) => a.item_id == b.item_id && a.place == b.place,
@@ -1563,7 +1568,9 @@ impl NavIndicatorTracker {
     }
 
     fn same_level_frame(&self, outgoing: bool, t: f32) -> NavIndicatorFrame {
-        // Exact port of `flux_nav_view.c::nav_same_level_frame`
+        // Keep the original stretch distance, but express the shared trajectory relative
+        // to each canvas's live origin. Collapsing a group can move the outgoing row
+        // hundreds of pixels before the stretch finishes.
         let horizontal = self.frame_horizontal;
         let begin = self.outgoing.map_or(16.0, |a| a.extent).max(1.0);
         let end = self.indicator.map_or(16.0, |a| a.extent).max(1.0);
@@ -1571,8 +1578,18 @@ impl NavIndicatorTracker {
         let begin_scale = begin / dimension;
         let end_scale = end / dimension;
         let travel = self.travel;
-        let from = if outgoing { 0.0 } else { -travel };
-        let to = from + travel;
+        let to = match (outgoing, self.outgoing, self.indicator) {
+            (true, Some(old), Some(target)) => {
+                let row = self.current_anchor(old);
+                if horizontal {
+                    target.x - row.x
+                } else {
+                    target.y - row.y
+                }
+            }
+            _ => 0.0,
+        };
+        let from = to - travel;
         let forward = travel > 0.0;
 
         let stretch = 1.0_f32 / 3.0;
@@ -3424,7 +3441,7 @@ impl FluentAnimator {
             let animate = anim.animations_enabled();
             let tracker = anim.nav_indicator_trackers.entry(key).or_default();
             tracker.resolve_frame(now, animate);
-            let frame = tracker.sample_item(item_id, place, now);
+            let frame = tracker.sample_item(item_id, place, tracker.frame_time);
             (frame, tracker.active)
         };
         if active {
@@ -3720,6 +3737,60 @@ mod tests {
         assert!(mid_in.visible && mid_in.scale > 0.0 && mid_in.scale < 1.0);
         assert!(mid_out.offset > 0.0); // moving down: outgoing collapses toward bottom
         assert!(mid_in.offset.abs() < 1e-5); // moving down: incoming grows from top
+    }
+
+    #[test]
+    fn nav_indicator_stays_connected_when_a_group_collapses_above_the_old_selection() {
+        let mut tracker = NavIndicatorTracker::default();
+        let group = NavIndicatorAnchor {
+            item_id: 1,
+            place: NavIndicatorPlace::Left,
+            x: 4.0,
+            y: 154.5,
+            extent: 16.0,
+        };
+        // Eleven children separate Basic input from Collections before collapse.
+        let old = NavIndicatorAnchor {
+            item_id: 2,
+            y: group.y + 480.0,
+            ..group
+        };
+        tracker.begin_frame(0, Some(old.item_id), false);
+        tracker.record_anchor(old);
+        tracker.resolve_frame(0.0, true);
+
+        for (elapsed, shift) in [
+            (0.0, 0.0),
+            (0.04, 64.0),
+            (0.1, 440.0),
+            (0.2, 440.0),
+            (0.3, 440.0),
+        ] {
+            let row = NavIndicatorAnchor {
+                y: old.y - shift,
+                ..old
+            };
+            tracker.begin_frame(0, Some(group.item_id), false);
+            tracker.record_anchor(group);
+            tracker.record_anchor(row);
+            tracker.resolve_frame(elapsed, true);
+
+            let incoming = tracker.sample_item(group.item_id, group.place, elapsed);
+            let outgoing = tracker.sample_item(row.item_id, row.place, elapsed);
+            let top = group.y + incoming.offset;
+            let bottom = top + group.extent * incoming.scale;
+            assert!(
+                (row.y + outgoing.offset - top).abs() < 0.001,
+                "at {elapsed}s"
+            );
+            assert!((row.extent * outgoing.scale - group.extent * incoming.scale).abs() < 0.001);
+            if elapsed <= 0.2 {
+                assert!((bottom - (old.y + old.extent)).abs() < 0.001);
+            }
+            if elapsed >= 0.2 {
+                assert!((top - group.y).abs() < 0.001);
+            }
+        }
     }
 
     #[test]
