@@ -67,6 +67,7 @@ pub fn render_page(
         Page::Commandbar => media_menus::render_commandbar(app, window, cx),
         Page::Menus => media_menus::render_menus(app, window, cx),
         Page::Dialog => media_menus::render_dialog(app, window, cx),
+        Page::TaskDialog => media_menus::render_task_dialog(app, window, cx),
         Page::TeachingTip => media_menus::render_teaching_tip(app, window, cx),
 
         // Navigation

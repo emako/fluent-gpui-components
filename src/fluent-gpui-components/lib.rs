@@ -64,6 +64,7 @@ pub use controls::slider::*;
 pub use controls::split_button::*;
 pub use controls::split_view::*;
 pub use controls::tab_view::*;
+pub use controls::task_dialog::*;
 pub use controls::teaching_tip::*;
 pub use controls::text_box::*;
 pub use controls::text_input::*;

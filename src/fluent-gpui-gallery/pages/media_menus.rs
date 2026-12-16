@@ -2,10 +2,12 @@ use fluent_gpui_components::{
     ActiveFluentTheme, ButtonStyle, CommandBarClosedDisplayMode, CommandBarItem,
     CommandBarLabelPosition, ConnectedKind, ConnectedRect, DialogButton, DialogResult,
     FluentAnimator, ImageStretch, ImplicitTarget, MenuBarGroup, MenuFlyoutEntry, NavTransitionKind,
-    ReducedMotionOverride, ScaledTwoLineCard, ThemeTransitionKind, TransformedCard, TypeStyle,
+    ReducedMotionOverride, ScaledTwoLineCard, TaskDialogIcon, TaskDialogOptions,
+    TaskDialogProgress, TaskDialogResult, ThemeTransitionKind, TransformedCard, TypeStyle,
     anim_key, button, card, checkbox, command_bar, connected_shadow, content_dialog,
-    dropdown_button, fluent_image, fluent_text, hyperlink_button, menu_bar, person_picture,
-    prop_mask, repeat_button, rgb_bytes, rgba_u32, teaching_tip,
+    dropdown_button, fluent_image, fluent_text, hyperlink_button, menu_bar, open_message_info_ok,
+    open_message_retry_cancel, open_message_yes_no, open_progress_task_dialog, open_task_dialog,
+    person_picture, prop_mask, repeat_button, rgb_bytes, rgba_u32, task_dialog, teaching_tip,
 };
 use gpui::{
     AnyElement, Context, ElementId, FontWeight, IntoElement, ParentElement, Styled, Window, canvas,
@@ -1271,6 +1273,409 @@ pub fn render_dialog(
                     v_res.update(cx, |a, cx| {
                         a.dialog_open = false;
                         a.dialog_result = Some(res);
+                        cx.notify();
+                    });
+                }),
+        )
+        .into_any_element()
+}
+
+pub fn render_task_dialog(
+    app: &GalleryApp,
+    _w: &mut Window,
+    cx: &mut Context<GalleryApp>,
+) -> AnyElement {
+    let v_info = cx.entity().clone();
+    let v_warn = cx.entity().clone();
+    let v_err = cx.entity().clone();
+    let v_three = cx.entity().clone();
+    let v_custom = cx.entity().clone();
+    let v_scroll = cx.entity().clone();
+
+    let v_prog_open = cx.entity().clone();
+    let v_prog_25 = cx.entity().clone();
+    let v_prog_65 = cx.entity().clone();
+    let v_prog_100 = cx.entity().clone();
+    let v_prog_indet = cx.entity().clone();
+    let v_prog_close = cx.entity().clone();
+
+    let v_modal_open = cx.entity().clone();
+    let v_modal_res = cx.entity().clone();
+    let root_entity = cx.entity().clone();
+
+    let prog_open = app
+        .task_dlg_progress_handle
+        .as_ref()
+        .is_some_and(|h| h.is_open(cx));
+
+    let modal_icon = match app.task_dlg_modal_icon {
+        1 => TaskDialogIcon::Information,
+        2 => TaskDialogIcon::Warning,
+        3 => TaskDialogIcon::Error,
+        4 => TaskDialogIcon::Custom(gallery_assets::logo_svg()),
+        _ => TaskDialogIcon::None,
+    };
+    let modal_progress = match app.task_dlg_modal_progress {
+        1 => Some(TaskDialogProgress::Determinate(0.62)),
+        2 => Some(TaskDialogProgress::Indeterminate),
+        _ => None,
+    };
+
+    let icon_pill = |idx: usize, label: &'static str| {
+        let view = root_entity.clone();
+        button(format!("td-m-icon-{idx}"), label)
+            .style(if app.task_dlg_modal_icon == idx {
+                ButtonStyle::Accent
+            } else {
+                ButtonStyle::Default
+            })
+            .on_click(move |_, cx| {
+                view.update(cx, |a, cx| {
+                    a.task_dlg_modal_icon = idx;
+                    cx.notify();
+                });
+            })
+    };
+
+    let prog_pill = |idx: usize, label: &'static str| {
+        let view = root_entity.clone();
+        button(format!("td-m-prog-{idx}"), label)
+            .style(if app.task_dlg_modal_progress == idx {
+                ButtonStyle::Accent
+            } else {
+                ButtonStyle::Default
+            })
+            .on_click(move |_, cx| {
+                view.update(cx, |a, cx| {
+                    a.task_dlg_modal_progress = idx;
+                    cx.notify();
+                });
+            })
+    };
+
+    div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap(px(20.0))
+        .child(page_header(
+            "TaskDialog (Fluent xdialog)",
+            "Standalone top-level and in-window Fluent task dialogs modeled after Velopack's xdialog Direct2D Fluent backend.",
+        ))
+        .child(example_section(
+            "Standalone top-level message dialogs (xdialog Fluent look).",
+            div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap(px(8.0))
+                .child(button("td-info", "Info (OK)").on_click(move |_, cx| {
+                    let v = v_info.clone();
+                    open_message_info_ok(
+                        "My App Updater",
+                        "You're up to date",
+                        "Fluent GPUI Gallery is already running the latest version.",
+                        move |_, cx| {
+                            v.update(cx, |a, cx| {
+                                a.task_dlg_last_result = "Info OK closed".into();
+                                cx.notify();
+                            });
+                        },
+                        cx,
+                    );
+                }))
+                .child(button("td-warn", "Warning (Yes / No)").on_click(move |_, cx| {
+                    let v = v_warn.clone();
+                    open_message_yes_no(
+                        "My App Incorporated",
+                        "New version available",
+                        "Would you like to download and install version 2.4.0 now?",
+                        TaskDialogIcon::Warning,
+                        move |yes, _, cx| {
+                            v.update(cx, |a, cx| {
+                                a.task_dlg_last_result = if yes {
+                                    "Warning Yes/No -> Yes".into()
+                                } else {
+                                    "Warning Yes/No -> No / Closed".into()
+                                };
+                                cx.notify();
+                            });
+                        },
+                        cx,
+                    );
+                }))
+                .child(button("td-err", "Error (Retry / Cancel)").on_click(move |_, cx| {
+                    let v = v_err.clone();
+                    open_message_retry_cancel(
+                        "Network Error",
+                        "Download failed",
+                        "Could not reach the release server. Check your connection and try again.",
+                        TaskDialogIcon::Error,
+                        move |retry, _, cx| {
+                            v.update(cx, |a, cx| {
+                                a.task_dlg_last_result = if retry {
+                                    "Error Retry/Cancel -> Retry".into()
+                                } else {
+                                    "Error Retry/Cancel -> Cancel / Closed".into()
+                                };
+                                cx.notify();
+                            });
+                        },
+                        cx,
+                    );
+                }))
+                .child(button("td-three", "3 Buttons (Save)").on_click(move |_, cx| {
+                    let v = v_three.clone();
+                    let opts = TaskDialogOptions::new("Unsaved changes")
+                        .main_instruction("Save changes to release-notes.md?")
+                        .message("Your changes will be lost if you close without saving.")
+                        .icon(TaskDialogIcon::Warning)
+                        .buttons(["Cancel", "Don't save", "Save"]);
+                    open_task_dialog(
+                        opts,
+                        move |res, _, cx| {
+                            v.update(cx, |a, cx| {
+                                a.task_dlg_last_result = match res {
+                                    TaskDialogResult::ButtonPressed(2) => "Save (index 2)".into(),
+                                    TaskDialogResult::ButtonPressed(1) => {
+                                        "Don't save (index 1)".into()
+                                    }
+                                    TaskDialogResult::ButtonPressed(0) => "Cancel (index 0)".into(),
+                                    TaskDialogResult::ButtonPressed(i) => {
+                                        format!("ButtonPressed({i})")
+                                    }
+                                    TaskDialogResult::WindowClosed => "WindowClosed".into(),
+                                };
+                                cx.notify();
+                            });
+                        },
+                        cx,
+                    );
+                }))
+                .child(button("td-custom", "Custom 48px Icon").on_click(move |_, cx| {
+                    let v = v_custom.clone();
+                    let opts = TaskDialogOptions::new("Fluent GPUI")
+                        .main_instruction("Install Fluent GPUI Components?")
+                        .message("A custom 48×48 icon leads the entire content column with a 16px gap, matching xdialog's XDialogIcon::Custom layout.")
+                        .icon(TaskDialogIcon::Custom(gallery_assets::logo_svg()))
+                        .buttons(["Cancel", "Install"]);
+                    open_task_dialog(
+                        opts,
+                        move |res, _, cx| {
+                            v.update(cx, |a, cx| {
+                                a.task_dlg_last_result = format!("Custom icon -> {res:?}");
+                                cx.notify();
+                            });
+                        },
+                        cx,
+                    );
+                }))
+                .child(button("td-scroll", "Long Scrollable Body").on_click(move |_, cx| {
+                    let v = v_scroll.clone();
+                    let body = "Release notes item: improved Direct2D-style Fluent TaskDialog layout with automatic wrapping, equal-width reversed buttons, keyboard-only focus rings, and an overlay ScrollViewer when content exceeds the height limit.\n\n".repeat(10);
+                    let opts = TaskDialogOptions::new("Release Notes")
+                        .main_instruction("What's new in 4.1")
+                        .message(body)
+                        .icon(TaskDialogIcon::Information)
+                        .max_height(360.0)
+                        .buttons(["Close", "Update now"]);
+                    open_task_dialog(
+                        opts,
+                        move |res, _, cx| {
+                            v.update(cx, |a, cx| {
+                                a.task_dlg_last_result = format!("Scrollable -> {res:?}");
+                                cx.notify();
+                            });
+                        },
+                        cx,
+                    );
+                })),
+            Some(format!("Last result: {}", app.task_dlg_last_result)),
+        ))
+        .child(example_section(
+            "Standalone top-level Progress TaskDialog (live updates + keep-open Cancel callback).",
+            div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap(px(8.0))
+                .child(
+                    button("td-prog-launch", "Open Progress Window")
+                        .style(ButtonStyle::Accent)
+                        .on_click(move |_, cx| {
+                            let v = v_prog_open.clone();
+                            let v_cb = v_prog_open.clone();
+                            let opts = TaskDialogOptions::new("My App Updater")
+                                .main_instruction("Installing update...")
+                                .message("Downloading package (35%)...")
+                                .icon(TaskDialogIcon::Information)
+                                .progress_value(0.35)
+                                .buttons(["Cancel"]);
+                            let handle = open_progress_task_dialog(
+                                opts,
+                                move |_idx, proxy, _, cx| {
+                                    proxy.set_main_instruction("Cancelling update...", cx);
+                                    proxy.set_message(
+                                        "Cleaning up temporary files. Click Close above to dismiss.",
+                                        cx,
+                                    );
+                                    proxy.set_indeterminate(cx);
+                                    v_cb.update(cx, |a, cx| {
+                                        a.task_dlg_last_result =
+                                            "Progress Cancel clicked (kept open)".into();
+                                        cx.notify();
+                                    });
+                                    true
+                                },
+                                cx,
+                            );
+                            v.update(cx, |a, cx| {
+                                a.task_dlg_progress_handle = handle;
+                                a.task_dlg_progress_val = 0.35;
+                                a.task_dlg_last_result = "Progress window opened".into();
+                                cx.notify();
+                            });
+                        }),
+                )
+                .child(
+                    button("td-prog-25", "Set 25%")
+                        .enabled(prog_open)
+                        .on_click(move |_, cx| {
+                            let handle = v_prog_25.update(cx, |a, cx| {
+                                a.task_dlg_progress_val = 0.25;
+                                cx.notify();
+                                a.task_dlg_progress_handle.clone()
+                            });
+                            if let Some(h) = handle {
+                                h.set_value(0.25, cx);
+                                h.set_message("Downloading package (25%)...", cx);
+                            }
+                        }),
+                )
+                .child(
+                    button("td-prog-65", "Set 65%")
+                        .enabled(prog_open)
+                        .on_click(move |_, cx| {
+                            let handle = v_prog_65.update(cx, |a, cx| {
+                                a.task_dlg_progress_val = 0.65;
+                                cx.notify();
+                                a.task_dlg_progress_handle.clone()
+                            });
+                            if let Some(h) = handle {
+                                h.set_value(0.65, cx);
+                                h.set_message("Extracting files (65%)...", cx);
+                            }
+                        }),
+                )
+                .child(
+                    button("td-prog-100", "Set 100%")
+                        .enabled(prog_open)
+                        .on_click(move |_, cx| {
+                            let handle = v_prog_100.update(cx, |a, cx| {
+                                a.task_dlg_progress_val = 1.0;
+                                cx.notify();
+                                a.task_dlg_progress_handle.clone()
+                            });
+                            if let Some(h) = handle {
+                                h.set_value(1.0, cx);
+                                h.set_message("Verifying installation (100%)...", cx);
+                            }
+                        }),
+                )
+                .child(
+                    button("td-prog-indet", "Indeterminate")
+                        .enabled(prog_open)
+                        .on_click(move |_, cx| {
+                            let handle = v_prog_indet.update(cx, |a, cx| {
+                                cx.notify();
+                                a.task_dlg_progress_handle.clone()
+                            });
+                            if let Some(h) = handle {
+                                h.set_indeterminate(cx);
+                                h.set_message("Wrapping up installation...", cx);
+                            }
+                        }),
+                )
+                .child(
+                    button("td-prog-close", "Close Window")
+                        .enabled(prog_open)
+                        .on_click(move |_, cx| {
+                            let handle = v_prog_close
+                                .update(cx, |a, cx| {
+                                    a.task_dlg_last_result = "Progress window closed".into();
+                                    cx.notify();
+                                    a.task_dlg_progress_handle.take()
+                                });
+                            if let Some(h) = handle {
+                                h.close(cx);
+                            }
+                        }),
+                ),
+            Some(if prog_open {
+                format!(
+                    "Progress window is open ({:.0}%)",
+                    app.task_dlg_progress_val * 100.0
+                )
+            } else {
+                "Progress window is closed".into()
+            }),
+        ))
+        .child(example_section(
+            "In-window modal TaskDialog preview.",
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(10.0))
+                .child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap(px(6.0))
+                        .child(fluent_text("Icon:").size(13.0))
+                        .child(icon_pill(0, "None"))
+                        .child(icon_pill(1, "Info"))
+                        .child(icon_pill(2, "Warning"))
+                        .child(icon_pill(3, "Error"))
+                        .child(icon_pill(4, "Custom")),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap(px(6.0))
+                        .child(fluent_text("Progress:").size(13.0))
+                        .child(prog_pill(0, "None"))
+                        .child(prog_pill(1, "Determinate 62%"))
+                        .child(prog_pill(2, "Indeterminate")),
+                )
+                .child(
+                    div().pt(px(4.0)).child(
+                        button("td-modal-open", "Show In-Window TaskDialog").on_click(
+                            move |_, cx| {
+                                v_modal_open.update(cx, |a, cx| {
+                                    a.task_dlg_modal_open = true;
+                                    cx.notify();
+                                });
+                            },
+                        ),
+                    ),
+                ),
+            None,
+        ))
+        .child(
+            task_dialog("td-modal-main", "In-Window TaskDialog")
+                .open(app.task_dlg_modal_open)
+                .main_instruction("Apply configuration changes?")
+                .message("This modal uses the exact xdialog Fluent layout: 32px severity icon (or 48px custom icon), 4px ProgressBar, reversed equal-width buttons, and keyboard-only focus rings.")
+                .icon(modal_icon)
+                .progress(modal_progress)
+                .buttons(["Cancel", "Apply"])
+                .on_result(move |res, _, cx| {
+                    v_modal_res.update(cx, |a, cx| {
+                        a.task_dlg_modal_open = false;
+                        a.task_dlg_last_result = format!("In-window modal -> {res:?}");
                         cx.notify();
                     });
                 }),

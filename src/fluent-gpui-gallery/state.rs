@@ -3,8 +3,8 @@ use std::collections::HashSet;
 use fluent_gpui_components::{
     Backdrop, CalendarDate, CheckState, ClockTime, ConnectedKind, DialogResult, DropOperation,
     NavPaneMode, NavTransitionKind, ReducedMotionOverride, SortDir, SplitViewDisplayMode,
-    SplitViewPlacement, TextInputEvent, TextInputState, ThemeTransitionKind, TreeNode, prop_mask,
-    rgb_bytes,
+    SplitViewPlacement, TaskDialogHandle, TextInputEvent, TextInputState, ThemeTransitionKind,
+    TreeNode, prop_mask, rgb_bytes,
 };
 use gpui::{AppContext, Context, Entity, Hsla, Subscription};
 
@@ -123,6 +123,12 @@ pub struct GalleryApp {
     pub menu_repeats: i32,
     pub dialog_open: bool,
     pub dialog_result: Option<DialogResult>,
+    pub task_dlg_last_result: String,
+    pub task_dlg_progress_handle: Option<TaskDialogHandle>,
+    pub task_dlg_progress_val: f32,
+    pub task_dlg_modal_open: bool,
+    pub task_dlg_modal_icon: usize,
+    pub task_dlg_modal_progress: usize,
     pub tip_open: bool,
     pub tip_actions: i32,
     pub tip_close_reason: i32,
@@ -395,6 +401,12 @@ impl GalleryApp {
             menu_repeats: 0,
             dialog_open: false,
             dialog_result: None,
+            task_dlg_last_result: "(none yet)".into(),
+            task_dlg_progress_handle: None,
+            task_dlg_progress_val: 0.35,
+            task_dlg_modal_open: false,
+            task_dlg_modal_icon: 1,
+            task_dlg_modal_progress: 0,
             tip_open: false,
             tip_actions: 0,
             tip_close_reason: -1,

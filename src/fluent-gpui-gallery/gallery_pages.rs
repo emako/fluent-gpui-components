@@ -45,6 +45,7 @@ pub enum Page {
     Commandbar,
     Menus,
     Dialog,
+    TaskDialog,
     TeachingTip,
     CatNavigation,
     Breadcrumb,
@@ -77,7 +78,7 @@ pub struct Entry {
     pub blurb: &'static str,
 }
 
-pub const ENTRIES: [Entry; 62] = [
+pub const ENTRIES: [Entry; 63] = [
     Entry {
         page: Page::Home,
         kind: NavKind::Item,
@@ -380,7 +381,7 @@ pub const ENTRIES: [Entry; 62] = [
         category: None,
         icon: Some("Save"),
         label: Some("Menus, dialogs & flyouts"),
-        blurb: "CommandBar, menus and links, ContentDialog, and TeachingTip.",
+        blurb: "CommandBar, menus and links, ContentDialog, TaskDialog, and TeachingTip.",
     },
     Entry {
         page: Page::Commandbar,
@@ -404,6 +405,14 @@ pub const ENTRIES: [Entry; 62] = [
         category: Some(Page::CatMenus),
         icon: None,
         label: Some("ContentDialog"),
+        blurb: "",
+    },
+    Entry {
+        page: Page::TaskDialog,
+        kind: NavKind::Child,
+        category: Some(Page::CatMenus),
+        icon: None,
+        label: Some("TaskDialog"),
         blurb: "",
     },
     Entry {
@@ -576,7 +585,7 @@ pub const ENTRIES: [Entry; 62] = [
     },
 ];
 
-pub const ALIASES: [(Page, &str); 8] = [
+pub const ALIASES: [(Page, &str); 9] = [
     (Page::Textbox, "PasswordBox"),
     (Page::Progress, "ProgressBar"),
     (Page::Progress, "ProgressRing"),
@@ -585,6 +594,7 @@ pub const ALIASES: [(Page, &str); 8] = [
     (Page::Menus, "MenuBar"),
     (Page::Menus, "MenuFlyout"),
     (Page::PullRefresh, "RefreshContainer"),
+    (Page::TaskDialog, "XDialog"),
 ];
 
 pub fn is_category(page: Page) -> bool {

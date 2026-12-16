@@ -56,6 +56,7 @@ pub mod slider;
 pub mod split_button;
 pub mod split_view;
 pub mod tab_view;
+pub mod task_dialog;
 pub mod teaching_tip;
 pub mod text_box;
 pub mod theme_ripple;
