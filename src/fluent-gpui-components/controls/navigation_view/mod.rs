@@ -322,6 +322,9 @@ struct NavViewState {
     pane_open: bool,
     pane_force_closed: bool,
     pane_progress: NavTween,
+    /// Expanded <-> Compact mode switch animating the inline pane; the pane stays
+    /// transparent over the host backdrop and the content follows its width.
+    inline_transition: bool,
     header_opacity: NavTween,
     labels_visible: bool,
     expand_tweens: HashMap<usize, NavTween>,
@@ -344,6 +347,7 @@ impl NavViewState {
             pane_open: true,
             pane_force_closed: false,
             pane_progress: NavTween::default(),
+            inline_transition: false,
             header_opacity: NavTween::default(),
             labels_visible: true,
             expand_tweens: HashMap::new(),
@@ -380,6 +384,7 @@ impl NavViewState {
             return;
         }
         self.flyout_owner = NavFlyoutOwner::None;
+        self.inline_transition = false;
         self.pane_open = open;
         let dur = if self.display_mode.is_overlay() {
             if open {
@@ -868,6 +873,7 @@ struct NavFrameSnapshot {
     root_w: f32,
     pane_open: bool,
     pane_progress: f32,
+    inline_transition: bool,
     header_opacity: f32,
     labels_visible: bool,
     expand_values: HashMap<usize, (bool, f32)>,
@@ -2504,7 +2510,11 @@ fn render_left_mode(
     let content_inset = if is_minimal {
         0.0
     } else if is_overlay {
-        NAV_PANE_COMPACT_W
+        if snap.inline_transition {
+            compact_anim_w
+        } else {
+            NAV_PANE_COMPACT_W
+        }
     } else {
         compact_anim_w
     };
@@ -2564,7 +2574,7 @@ fn render_left_mode(
             );
         }
 
-        let pane_solid = snap.pane_open || snap.pane_progress > 0.01;
+        let pane_solid = !snap.inline_transition && (snap.pane_open || snap.pane_progress > 0.01);
 
         if pane_clip_w > 0.5 && (pane_x + pane_clip_w) > 0.5 {
             let mut pane_box = div()
@@ -2588,7 +2598,7 @@ fn render_left_mode(
             }
             stage = stage.child(pane_box);
 
-            if snap.pane_progress > 0.01 {
+            if !snap.inline_transition && snap.pane_progress > 0.01 {
                 let a = (0.22 * snap.pane_progress * 255.0).round() as u8;
                 stage = stage.child(
                     div()
@@ -2758,6 +2768,7 @@ impl RenderOnce for NavigationView {
                 st.display_mode = new_display;
                 st.pane_open = new_display == NavDisplayMode::Expanded;
                 st.pane_progress.snap(if st.pane_open { 1.0 } else { 0.0 });
+                st.inline_transition = false;
                 st.labels_visible = new_display == NavDisplayMode::Top || !st.closed_compact();
                 st.header_opacity
                     .snap(if st.labels_visible { 1.0 } else { 0.0 });
@@ -2781,6 +2792,7 @@ impl RenderOnce for NavigationView {
                     st.pane_open = keep_open
                         || (new_display == NavDisplayMode::Expanded && !st.pane_force_closed);
                     if inline_toggle {
+                        st.inline_transition = true;
                         st.pane_progress.to(
                             if st.pane_open { 1.0 } else { 0.0 },
                             NAV_PANE_ANIM_SECS,
@@ -2789,6 +2801,7 @@ impl RenderOnce for NavigationView {
                         );
                         st.sync_labels_visible(now, animate);
                     } else {
+                        st.inline_transition = false;
                         st.pane_progress.snap(if st.pane_open { 1.0 } else { 0.0 });
                         st.labels_visible =
                             new_display == NavDisplayMode::Top || !st.closed_compact();
@@ -2810,6 +2823,9 @@ impl RenderOnce for NavigationView {
                 ease_out_cubic
             };
             let mut active = st.pane_progress.tick(now, pane_ease);
+            if !st.pane_progress.active {
+                st.inline_transition = false;
+            }
             st.sync_labels_visible(now, animate);
             let hdr_ease = if st.header_opacity.target > 0.5 {
                 nav_header_ease_in
@@ -2848,6 +2864,7 @@ impl RenderOnce for NavigationView {
                     root_w: st.root_w,
                     pane_open: st.pane_open,
                     pane_progress: st.pane_progress.current,
+                    inline_transition: st.inline_transition,
                     header_opacity: st.header_opacity.current,
                     labels_visible: st.labels_visible,
                     expand_values: exp_vals,
