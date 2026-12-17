@@ -254,8 +254,11 @@ impl RenderOnce for ContentDialog {
             window.focus(&focus_handle, cx);
         }
 
-        let (scale, fade, active) = eval_dialog_entrance(elapsed, animate);
-        if active {
+        // Keep the final geometry fixed and animate opacity only: scaling width,
+        // padding and font size per frame re-shapes and reflows the text every frame,
+        // which makes glyphs jump/reassemble during the entrance.
+        let (_, fade, _) = eval_dialog_entrance(elapsed, animate);
+        if fade < 1.0 {
             FluentAnimator::schedule_frame(window, cx);
         }
 
@@ -264,15 +267,15 @@ impl RenderOnce for ContentDialog {
         let viewport = window.viewport_size();
         let hairline = hairline_px(window);
 
-        let w = self.width.clamp(DLG_MIN_W, DLG_MAX_W) * scale;
-        let pad = DLG_PADDING * scale;
-        let corner = DLG_CORNER * scale;
-        let title_gap = DLG_TITLE_GAP * scale;
-        let title_size = DLG_TITLE_SIZE * scale;
-        let title_h = DLG_TITLE_H * scale;
-        let btn_gap = DLG_BTN_SPACING * scale;
-        let btn_h = DLG_BTN_H * scale;
-        let content_min_h = self.content_height * scale;
+        let w = self.width.clamp(DLG_MIN_W, DLG_MAX_W);
+        let pad = DLG_PADDING;
+        let corner = DLG_CORNER;
+        let title_gap = DLG_TITLE_GAP;
+        let title_size = DLG_TITLE_SIZE;
+        let title_h = DLG_TITLE_H;
+        let btn_gap = DLG_BTN_SPACING;
+        let btn_h = DLG_BTN_H;
+        let content_min_h = self.content_height;
 
         let on_primary = self.on_primary;
         let on_secondary = self.on_secondary;
@@ -397,7 +400,7 @@ impl RenderOnce for ContentDialog {
         let card = div()
             .relative()
             .w(px(w))
-            .min_h(px(DLG_MIN_H * scale))
+            .min_h(px(DLG_MIN_H))
             .max_h(px(DLG_MAX_H))
             .rounded(px(corner))
             .p(hairline)
