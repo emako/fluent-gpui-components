@@ -207,7 +207,7 @@ fn main() {
             ..Default::default()
         };
 
-        let _ = cx.open_window(options, |window, cx| {
+        cx.open_window(options, move |window, cx| {
             FluentTheme::sync_window_appearance(window, cx);
             FluentTheme::set_backdrop_initial(initial_backdrop, window, cx);
             let app = cx.new(GalleryApp::new);
@@ -219,7 +219,8 @@ fn main() {
                 })
                 .detach();
             app
-        });
+        })
+        .detach();
         cx.activate(true);
     });
 }

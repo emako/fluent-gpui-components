@@ -602,7 +602,7 @@ impl RenderOnce for ThemeRippleOverlay {
                             veil.a = outer_alpha;
 
                             let mut pb = PathBuilder::fill()
-                                .with_style(PathStyle::Fill(FillOptions::even_odd()));
+                                .with_style(PathStyle::Fill(FillOptions::default()));
                             let pad = 2.0;
                             pb.add_polygon(
                                 &[

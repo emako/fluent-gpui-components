@@ -383,7 +383,7 @@ impl RenderOnce for FlipView {
             let cb_wheel = cb.clone();
             root = root.on_scroll(move |ev: &ScrollEvent, w, cx| {
                 let wheel_y = match ev.delta {
-                    ScrollDelta::Lines(pt) => pt.y,
+                    ScrollDelta::Lines(pt) | ScrollDelta::Pages(pt) => pt.y,
                     ScrollDelta::Pixels(pt) => f32::from(pt.y),
                 };
                 if wheel_y == 0.0 {

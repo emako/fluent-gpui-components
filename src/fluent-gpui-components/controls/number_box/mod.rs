@@ -1103,7 +1103,7 @@ impl RenderOnce for NumberBox {
                         return;
                     }
                     let dy = match ev.delta {
-                        ScrollDelta::Lines(p) => p.y,
+                        ScrollDelta::Lines(p) | ScrollDelta::Pages(p) => p.y,
                         ScrollDelta::Pixels(p) => f32::from(p.y),
                     };
                     if dy.abs() < 1e-4 {

@@ -1410,7 +1410,7 @@ impl RenderOnce for CalendarView {
                     return;
                 }
                 let (wheel_y, smooth_pan) = match ev.delta {
-                    ScrollDelta::Lines(pt) => {
+                    ScrollDelta::Lines(pt) | ScrollDelta::Pages(pt) => {
                         let wy = pt.y / 3.0;
                         let is_frac = (wy - wy.round()).abs() > 0.001;
                         (wy, is_frac)

@@ -1501,7 +1501,7 @@ fn open_task_dialog_internal(
         };
 
         let handle_in_window = handle_for_open.clone();
-        let result = cx.open_window(window_options, move |window, cx| {
+        let open_task = cx.open_window(window_options, move |window, cx| {
             FluentTheme::sync_window_appearance(window, cx);
             effective_backdrop.apply(window);
             let entity = cx.new(|cx| {
@@ -1540,9 +1540,13 @@ fn open_task_dialog_internal(
             entity
         });
 
-        if result.is_err() {
-            handle_for_open.inner.borrow_mut().closed = true;
-        }
+        let handle_on_err = handle_for_open.clone();
+        cx.spawn(async move |_| {
+            if open_task.await.is_err() {
+                handle_on_err.inner.borrow_mut().closed = true;
+            }
+        })
+        .detach();
     });
 
     Some(handle)

@@ -827,7 +827,7 @@ impl RenderOnce for LoopingSelector {
                     return;
                 }
                 let (delta, smooth_pan) = match ev.delta {
-                    ScrollDelta::Lines(pt) => {
+                    ScrollDelta::Lines(pt) | ScrollDelta::Pages(pt) => {
                         let d = -pt.y / 3.0;
                         let is_frac = (d - d.round()).abs() > 0.001;
                         (d, is_frac)

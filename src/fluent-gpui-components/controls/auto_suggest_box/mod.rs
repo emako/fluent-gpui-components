@@ -650,7 +650,7 @@ impl RenderOnce for AutoSuggestBox {
                     .py(px(ASB_BORDER + ASB_PAD_Y))
                     .on_scroll(move |ev: &ScrollEvent, w, cx| {
                         let dy = match ev.delta {
-                            ScrollDelta::Lines(p) => -p.y * ASB_ROW_H,
+                            ScrollDelta::Lines(p) | ScrollDelta::Pages(p) => -p.y * ASB_ROW_H,
                             ScrollDelta::Pixels(p) => -f32::from(p.y),
                         };
                         let entry = AsbStore::ensure(cx).entries.entry(key).or_default();

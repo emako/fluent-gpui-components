@@ -108,7 +108,7 @@ impl ScrollViewer {
 /// Convert a GPUI `ScrollEvent` into `(dx, dy, smooth)` matching `flux_input.c:982-984`.
 pub fn scroll_event_delta(ev: &ScrollEvent, allow_x: bool, allow_y: bool) -> (f32, f32, bool) {
     match ev.delta {
-        ScrollDelta::Lines(pt) => {
+        ScrollDelta::Lines(pt) | ScrollDelta::Pages(pt) => {
             // Windows wheel typically reports 3.0 lines/detent -> 3 * 16 = 48px == FLUX_SCROLLBAR_SMALL_CHANGE
             let px_per_line = SCROLLBAR_SMALL_CHANGE / 3.0;
             let mut dx = -pt.x * px_per_line;
