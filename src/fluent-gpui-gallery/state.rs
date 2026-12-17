@@ -2,9 +2,9 @@ use std::collections::HashSet;
 
 use fluent_gpui_components::{
     Backdrop, CalendarDate, CheckState, ClockTime, ConnectedKind, DialogResult, DropOperation,
-    NavPaneMode, NavTransitionKind, ReducedMotionOverride, SortDir, SplitViewDisplayMode,
-    SplitViewPlacement, TaskDialogHandle, TextInputEvent, TextInputState, ThemeTransitionKind,
-    TreeNode, prop_mask, rgb_bytes,
+    FluentImageStore, NavPaneMode, NavTransitionKind, ReducedMotionOverride, SortDir,
+    SplitViewDisplayMode, SplitViewPlacement, TaskDialogHandle, TextInputEvent, TextInputState,
+    ThemeTransitionKind, TreeNode, prop_mask, rgb_bytes,
 };
 use gpui::{AppContext, Context, Entity, Hsla, Subscription};
 
@@ -459,6 +459,7 @@ impl GalleryApp {
             if let Some(cat) = crate::gallery_pages::ENTRIES[next as usize].category {
                 self.expanded_groups.insert(cat);
             }
+            FluentImageStore::clear(cx);
             cx.notify();
         }
     }
@@ -468,6 +469,7 @@ impl GalleryApp {
             self.prev_page = self.page;
             self.nav_is_back = true;
             self.page = prev;
+            FluentImageStore::clear(cx);
             cx.notify();
         }
     }
