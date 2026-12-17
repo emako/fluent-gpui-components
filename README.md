@@ -2,7 +2,7 @@
 
 Pure-Rust [Fluent Design](https://learn.microsoft.com/windows/apps/design/) (WinUI 3) components for [GPUI](https://gpui.rs), plus an interactive gallery.
 
-The library is a zero-FFI rewrite of the C and Rust-binding reference trees in [`vendor/fluxent`](https://github.com/Project-Xent/fluxent) and [`vendor/oxent`](https://github.com/Project-Xent/oxent). Widgets, color tokens, metrics, the Segoe Fluent Icons table, and the WinUI 3 motion timings live in Rust and render through GPUI (`gpui-pre` 0.3.12).
+The library is a zero-FFI rewrite of the C and Rust-binding reference trees in [`vendor/fluxent`](https://github.com/Project-Xent/fluxent) and [`vendor/oxent`](https://github.com/Project-Xent/oxent). Widgets, color tokens, metrics, the Segoe Fluent Icons table, and the WinUI 3 motion timings live in Rust and render through GPUI (`gpui-fast`, tracking upstream main).
 
 ## Crates
 
@@ -43,7 +43,7 @@ Those checkouts are pinned in `.gitmodules`:
 ```toml
 [dependencies]
 fluent-gpui-components = "0.1.0"
-gpui = { package = "gpui-pre", version = "=0.3.12" }
+gpui = { git = "https://github.com/longbridge/gpui-fast", branch = "main" }
 ```
 
 Call `fluent_gpui_components::init` once while building the GPUI `App`, then use the exported controls, `FluentTheme`, and `FluentText`.

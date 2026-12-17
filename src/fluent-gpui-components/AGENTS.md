@@ -4,7 +4,7 @@
 
 `fluent-gpui-components` is a **pure-Rust Fluent Design (WinUI 3) component library for GPUI**, accompanied by the interactive showcase application in `../fluent-gpui-gallery`.
 
-Both crates are refactored from the C/Direct2D/WinRT + Rust-binding vendor repositories under `vendor/` into idiomatic, zero-FFI GPUI components (`gpui-pre = 0.3.12`).
+Both crates are refactored from the C/Direct2D/WinRT + Rust-binding vendor repositories under `vendor/` into idiomatic, zero-FFI GPUI components (`gpui-fast` main via git dependency).
 
 ## Upstream Vendor Provenance (Commit SHAs)
 
