@@ -1,6 +1,6 @@
 use gpui::{
-    App, FontWeight, Hsla, IntoElement, ParentElement, RenderOnce, SharedString, Styled, Window,
-    div, px,
+    App, Font, FontFallbacks, FontWeight, Hsla, IntoElement, ParentElement, RenderOnce,
+    SharedString, Styled, Window, div, px,
 };
 
 use crate::theme::ActiveFluentTheme;
@@ -3145,13 +3145,22 @@ impl RenderOnce for FontIcon {
             self.color.unwrap_or(theme.colors.text_primary)
         };
 
+        // gpui-fast's DirectWrite layout_line requires a space glyph in the first
+        // font run's font. Icon fonts have no U+0020, so keep the system UI font
+        // as the primary family and reach the icon family through font fallback.
+        let font = Font {
+            family: SharedString::from(crate::typography::UI_FONT_FAMILY),
+            fallbacks: Some(FontFallbacks::from_fonts(vec![family.to_string()])),
+            weight: self.weight,
+            ..Default::default()
+        };
+
         let mut el = div()
             .flex()
             .items_center()
             .justify_center()
             .flex_shrink_0()
-            .font_family(family)
-            .font_weight(self.weight)
+            .font(font)
             .text_size(px(render_size))
             .line_height(px(render_size))
             .text_color(fg)
