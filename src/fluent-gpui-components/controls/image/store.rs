@@ -137,8 +137,96 @@ impl ImageLoadState {
     }
 }
 
+/// Display size cap in physical pixels used to downsample a raster image while
+/// decoding. Each dimension is optional; the decoder preserves aspect ratio and
+/// never upscales above the source resolution.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct ImageDecodeSize {
+    pub max_width: Option<u32>,
+    pub max_height: Option<u32>,
+}
+
+impl ImageDecodeSize {
+    pub fn new(max_width: Option<u32>, max_height: Option<u32>) -> Self {
+        Self {
+            max_width,
+            max_height,
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.max_width.is_none() && self.max_height.is_none()
+    }
+
+    fn cache_suffix(&self) -> String {
+        let w = self
+            .max_width
+            .map(|v| v.to_string())
+            .unwrap_or_else(|| "full".into());
+        let h = self
+            .max_height
+            .map(|v| v.to_string())
+            .unwrap_or_else(|| "full".into());
+        format!("{w}x{h}")
+    }
+
+    /// Pixel dimensions of a decoded frame after fitting `src_w` x `src_h` into
+    /// this cap without upscaling.
+    pub fn scaled_dims(&self, src_w: u32, src_h: u32) -> (u32, u32) {
+        if src_w == 0 || src_h == 0 {
+            return (src_w.max(1), src_h.max(1));
+        }
+        let mut scale = 1.0_f32;
+        if let Some(max_w) = self.max_width {
+            scale = scale.min(max_w.max(1) as f32 / src_w as f32);
+        }
+        if let Some(max_h) = self.max_height {
+            scale = scale.min(max_h.max(1) as f32 / src_h as f32);
+        }
+        if scale >= 0.999 {
+            return (src_w, src_h);
+        }
+        (
+            ((src_w as f32) * scale).round().max(1.0) as u32,
+            ((src_h as f32) * scale).round().max(1.0) as u32,
+        )
+    }
+}
+
+/// Default soft budget for retained decoded frames. Entries past this budget are
+/// evicted least-recently-used first (the entry currently being requested is kept).
+pub const IMAGE_CACHE_BUDGET_BYTES: usize = 32 * 1024 * 1024;
+
 struct ImageEntry {
     state: ImageLoadState,
+    /// Approximate retained bytes of the decoded frames (4 bytes per pixel).
+    bytes: usize,
+    /// Last access time on the `FluentAnimator` clock, used for LRU eviction.
+    last_used: f64,
+}
+
+fn downsample_rgba(rgba: RgbaImage, target: (u32, u32)) -> RgbaImage {
+    if rgba.dimensions() == target || target.0 == 0 || target.1 == 0 {
+        return rgba;
+    }
+    image::imageops::resize(
+        &rgba,
+        target.0,
+        target.1,
+        image::imageops::FilterType::Triangle,
+    )
+}
+
+fn payload_retained_bytes(payload: &DecodedPayload) -> usize {
+    match payload {
+        DecodedPayload::Raster { image, .. } => (0..image.frame_count())
+            .map(|index| {
+                let size = image.size(index);
+                (size.width.0.max(0) as usize) * (size.height.0.max(0) as usize) * 4
+            })
+            .sum(),
+        DecodedPayload::Svg { .. } => 0,
+    }
 }
 
 /// Global off-UI-thread image decoder & animation frame store ported from
@@ -184,20 +272,49 @@ impl FluentImageStore {
         window: &Window,
         cx: &mut App,
     ) -> Option<(Option<(f32, f32)>, Option<Arc<DecodedPayload>>, bool)> {
+        Self::ensure_and_get_sized(source, None, window, cx)
+    }
+
+    /// Like [`Self::ensure_and_get`], but downsamples raster decodes to fit
+    /// `decode_size` (physical pixels) and caches that variant separately.
+    pub fn ensure_and_get_sized(
+        source: &FluentImageSource,
+        decode_size: Option<ImageDecodeSize>,
+        window: &Window,
+        cx: &mut App,
+    ) -> Option<(Option<(f32, f32)>, Option<Arc<DecodedPayload>>, bool)> {
         Self::init(cx);
-        let key = source.cache_key();
-        let needs_spawn = !Self::global(cx).entries.contains_key(&key);
+        let size = decode_size.filter(|size| !size.is_empty());
+        let base_key = source.cache_key();
+        let key = match size {
+            Some(size) => format!("{base_key}@{}", size.cache_suffix()),
+            None => base_key,
+        };
+        let now = now_secs(cx);
+        let needs_spawn = {
+            let store = Self::global_mut(cx);
+            if let Some(entry) = store.entries.get_mut(&key) {
+                entry.last_used = now;
+                false
+            } else {
+                store.entries.insert(
+                    key.clone(),
+                    ImageEntry {
+                        state: ImageLoadState::Pending,
+                        bytes: 0,
+                        last_used: now,
+                    },
+                );
+                true
+            }
+        };
+        Self::global_mut(cx).enforce_budget(&key);
         if needs_spawn {
-            Self::global_mut(cx).entries.insert(
-                key.clone(),
-                ImageEntry {
-                    state: ImageLoadState::Pending,
-                },
-            );
             let src = source.clone();
             let svg_renderer = cx.svg_renderer();
             let bg = cx.background_executor().clone();
             let key_for_bg = key.clone();
+            let size_for_bg = size.unwrap_or_default();
 
             // Off-UI-thread two-phase load: probe header size -> wake UI -> full decode -> wake UI.
             window
@@ -237,13 +354,18 @@ impl FluentImageStore {
 
                     let decode_src = src.clone();
                     let decoded = bg
-                        .spawn(async move { decode_bytes(&decode_src, &bytes, &svg_renderer) })
+                        .spawn(async move {
+                            decode_bytes(&decode_src, &bytes, &svg_renderer, size_for_bg)
+                        })
                         .await;
 
                     let _ = cx.update(|window, cx| {
+                        let now = now_secs(cx);
                         if let Some(entry) = Self::global_mut(cx).entries.get_mut(&key_for_bg) {
                             match decoded {
                                 Some((nw, nh, payload)) => {
+                                    entry.bytes = payload_retained_bytes(&payload);
+                                    entry.last_used = now;
                                     entry.state = ImageLoadState::Ready {
                                         natural_w: nw,
                                         natural_h: nh,
@@ -252,6 +374,7 @@ impl FluentImageStore {
                                 }
                                 None => {
                                     entry.state = ImageLoadState::Failed;
+                                    entry.bytes = 0;
                                 }
                             }
                         }
@@ -269,6 +392,50 @@ impl FluentImageStore {
         };
         let failed = entry.state.is_failed();
         Some((nat, payload, failed))
+    }
+
+    /// Drop cached decoded images whose last use is older than `max_age_secs`
+    /// seconds on the `FluentAnimator` clock. Pending decodes are kept.
+    pub fn evict_idle(cx: &mut App, max_age_secs: f64) {
+        let now = now_secs(cx);
+        let store = Self::global_mut(cx);
+        store.entries.retain(|_, entry| {
+            matches!(entry.state, ImageLoadState::Pending) || now - entry.last_used < max_age_secs
+        });
+    }
+
+    /// Drop every cached decoded image and per-instance playback/report state.
+    pub fn clear(cx: &mut App) {
+        let store = Self::global_mut(cx);
+        store.entries.clear();
+        store.playback_starts.clear();
+        store.reported.clear();
+    }
+
+    /// Evict least-recently-used decoded entries until retained frames fit the
+    /// soft budget. `protected_key` is the entry requested this call and is never evicted.
+    fn enforce_budget(&mut self, protected_key: &str) {
+        let mut total: usize = self.entries.values().map(|entry| entry.bytes).sum();
+        if total <= IMAGE_CACHE_BUDGET_BYTES {
+            return;
+        }
+        let mut candidates: Vec<(f64, String)> = self
+            .entries
+            .iter()
+            .filter(|(key, entry)| {
+                key.as_str() != protected_key && !matches!(entry.state, ImageLoadState::Pending)
+            })
+            .map(|(key, entry)| (entry.last_used, key.clone()))
+            .collect();
+        candidates.sort_by(|a, b| a.0.total_cmp(&b.0));
+        for (_, key) in candidates {
+            if total <= IMAGE_CACHE_BUDGET_BYTES {
+                break;
+            }
+            if let Some(removed) = self.entries.remove(&key) {
+                total = total.saturating_sub(removed.bytes);
+            }
+        }
     }
 
     /// Resolve current frame index and playing status for an animated image instance,
@@ -520,6 +687,15 @@ fn rgba_to_bgra_frame(mut rgba: RgbaImage) -> Frame {
 /// Decode any raster image (static PNG/JPG/WEBP/BMP/ICO/TIFF, animated GIF, or animated APNG)
 /// into `(natural_w, natural_h, DecodedPayload)`.
 pub fn decode_raster_bytes(bytes: &[u8]) -> Option<(f32, f32, DecodedPayload)> {
+    decode_raster_bytes_sized(bytes, ImageDecodeSize::default())
+}
+
+/// Like [`decode_raster_bytes`], fitting raster frames into `decode_size` while
+/// still reporting the source's natural dimensions.
+fn decode_raster_bytes_sized(
+    bytes: &[u8],
+    decode_size: ImageDecodeSize,
+) -> Option<(f32, f32, DecodedPayload)> {
     let reader = ImageReader::new(Cursor::new(bytes))
         .with_guessed_format()
         .ok()?;
@@ -532,6 +708,7 @@ pub fn decode_raster_bytes(bytes: &[u8]) -> Option<(f32, f32, DecodedPayload)> {
             return None;
         }
         let (w, h) = raw_frames[0].buffer().dimensions();
+        let target = decode_size.scaled_dims(w, h);
         let mut delays = Vec::with_capacity(raw_frames.len());
         let mut gpui_frames: SmallVec<[Frame; 1]> = SmallVec::with_capacity(raw_frames.len());
         let mut total = 0.0;
@@ -539,7 +716,7 @@ pub fn decode_raster_bytes(bytes: &[u8]) -> Option<(f32, f32, DecodedPayload)> {
             let d = frame_delay_secs(&f);
             total += d;
             delays.push(d);
-            gpui_frames.push(rgba_to_bgra_frame(f.into_buffer()));
+            gpui_frames.push(rgba_to_bgra_frame(downsample_rgba(f.into_buffer(), target)));
         }
         let plays = parse_gif_plays(bytes);
         return Some((
@@ -561,6 +738,7 @@ pub fn decode_raster_bytes(bytes: &[u8]) -> Option<(f32, f32, DecodedPayload)> {
             let raw_frames = apng.into_frames().collect_frames().ok()?;
             if !raw_frames.is_empty() {
                 let (w, h) = raw_frames[0].buffer().dimensions();
+                let target = decode_size.scaled_dims(w, h);
                 let mut delays = Vec::with_capacity(raw_frames.len());
                 let mut gpui_frames: SmallVec<[Frame; 1]> =
                     SmallVec::with_capacity(raw_frames.len());
@@ -569,7 +747,7 @@ pub fn decode_raster_bytes(bytes: &[u8]) -> Option<(f32, f32, DecodedPayload)> {
                     let d = frame_delay_secs(&f);
                     total += d;
                     delays.push(d);
-                    gpui_frames.push(rgba_to_bgra_frame(f.into_buffer()));
+                    gpui_frames.push(rgba_to_bgra_frame(downsample_rgba(f.into_buffer(), target)));
                 }
                 let plays = parse_apng_plays(bytes);
                 return Some((
@@ -589,7 +767,8 @@ pub fn decode_raster_bytes(bytes: &[u8]) -> Option<(f32, f32, DecodedPayload)> {
     let dyn_img = reader.decode().ok()?;
     let rgba = dyn_img.to_rgba8();
     let (w, h) = rgba.dimensions();
-    let frame = rgba_to_bgra_frame(rgba);
+    let target = decode_size.scaled_dims(w, h);
+    let frame = rgba_to_bgra_frame(downsample_rgba(rgba, target));
     Some((
         w as f32,
         h as f32,
@@ -602,10 +781,19 @@ pub fn decode_raster_bytes(bytes: &[u8]) -> Option<(f32, f32, DecodedPayload)> {
     ))
 }
 
+fn now_secs(cx: &App) -> f64 {
+    if cx.has_global::<FluentAnimator>() {
+        FluentAnimator::global(cx).now()
+    } else {
+        0.0
+    }
+}
+
 fn decode_bytes(
     source: &FluentImageSource,
     bytes: &[u8],
     svg_renderer: &SvgRenderer,
+    decode_size: ImageDecodeSize,
 ) -> Option<(f32, f32, DecodedPayload)> {
     if source.is_svg_hint() {
         let (nw, nh) = probe_svg_size(bytes)?;
@@ -620,7 +808,7 @@ fn decode_bytes(
         ));
     }
 
-    decode_raster_bytes(bytes)
+    decode_raster_bytes_sized(bytes, decode_size)
 }
 
 #[cfg(test)]
@@ -634,6 +822,20 @@ mod tests {
 
         let vb_only = br#"<svg viewBox="0 0 120 60"></svg>"#;
         assert_eq!(probe_svg_size(vb_only), Some((120.0, 60.0)));
+    }
+
+    #[test]
+    fn decode_size_fits_display_cap_without_upscaling() {
+        let cap = ImageDecodeSize::new(Some(270), Some(165));
+        assert_eq!(cap.scaled_dims(3840, 2400), (264, 165));
+        let width_only = ImageDecodeSize::new(Some(270), None);
+        assert_eq!(width_only.scaled_dims(3840, 2400), (270, 169));
+        let large = ImageDecodeSize::new(Some(1000), Some(1000));
+        assert_eq!(large.scaled_dims(48, 48), (48, 48));
+        assert_eq!(
+            downsample_rgba(RgbaImage::new(16, 8), (4, 2)).dimensions(),
+            (4, 2)
+        );
     }
 
     #[test]

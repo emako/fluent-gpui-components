@@ -1,6 +1,8 @@
 pub mod store;
 
-pub use store::{DecodedPayload, FluentImageSource, FluentImageStore, ImageLoadState};
+pub use store::{
+    DecodedPayload, FluentImageSource, FluentImageStore, ImageDecodeSize, ImageLoadState,
+};
 
 use std::rc::Rc;
 
@@ -347,7 +349,12 @@ impl RenderOnce for FluentImage {
             .unwrap_or_else(|| ElementId::Name(format!("fluent-img-{key_str}").into()));
         let instance_key = anim_key(&instance_id);
 
-        let state = FluentImageStore::ensure_and_get(&source, window, cx);
+        let scale = window.scale_factor().max(0.01);
+        let decode_size = ImageDecodeSize::new(
+            self.width.map(|w| (w * scale).round().max(1.0) as u32),
+            self.height.map(|h| (h * scale).round().max(1.0) as u32),
+        );
+        let state = FluentImageStore::ensure_and_get_sized(&source, Some(decode_size), window, cx);
         let (natural, payload, failed) = state.unwrap_or((None, None, false));
 
         if let Some(opened) =

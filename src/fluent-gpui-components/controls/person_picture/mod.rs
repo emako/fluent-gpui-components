@@ -3,7 +3,7 @@ use gpui::{
     Styled, Window, canvas, div, px,
 };
 
-use crate::controls::image::store::{FluentImageSource, FluentImageStore};
+use crate::controls::image::store::{FluentImageSource, FluentImageStore, ImageDecodeSize};
 use crate::controls::image::{ImageStretch, NineGrid, paint_decoded_image};
 use crate::controls::primitives::inner_border_surface_layer;
 use crate::icon::font_icon;
@@ -199,10 +199,19 @@ impl RenderOnce for PersonPicture {
         };
 
         // Load profile image if not in group mode (`flux_person_picture_record.c:93`).
+        let scale = window.scale_factor().max(0.01);
+        let photo_px = ((d * scale).ceil().max(1.0)) as u32;
         let profile_photo = if !self.is_group {
             self.image
                 .as_ref()
-                .and_then(|src| FluentImageStore::ensure_and_get(src, window, cx))
+                .and_then(|src| {
+                    FluentImageStore::ensure_and_get_sized(
+                        src,
+                        Some(ImageDecodeSize::new(Some(photo_px), Some(photo_px))),
+                        window,
+                        cx,
+                    )
+                })
                 .and_then(|(nat, payload, _)| match (nat, payload) {
                     (Some((nw, nh)), Some(p)) if nw > 0.0 && nh > 0.0 => Some((nw, nh, p)),
                     _ => None,
@@ -280,10 +289,18 @@ impl RenderOnce for PersonPicture {
             let badge_bg = colors.accent_default;
             let badge_fg = colors.text_on_accent_primary;
 
+            let badge_px = ((plate * scale).ceil().max(1.0)) as u32;
             let badge_photo = self
                 .badge_image
                 .as_ref()
-                .and_then(|src| FluentImageStore::ensure_and_get(src, window, cx))
+                .and_then(|src| {
+                    FluentImageStore::ensure_and_get_sized(
+                        src,
+                        Some(ImageDecodeSize::new(Some(badge_px), Some(badge_px))),
+                        window,
+                        cx,
+                    )
+                })
                 .and_then(|(nat, payload, _)| match (nat, payload) {
                     (Some((nw, nh)), Some(p)) if nw > 0.0 && nh > 0.0 => Some((nw, nh, p)),
                     _ => None,

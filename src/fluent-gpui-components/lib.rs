@@ -30,7 +30,7 @@ pub use controls::flip_view::*;
 pub use controls::grid_view::*;
 pub use controls::hyperlink_button::*;
 pub use controls::image::store::{
-    DecodedPayload, FluentImageSource, FluentImageStore, ImageLoadState,
+    DecodedPayload, FluentImageSource, FluentImageStore, ImageDecodeSize, ImageLoadState,
 };
 pub use controls::image::{
     FluentImage, ImageStretch, NineGrid, compute_image_dest, fluent_image, measure_image_size,
