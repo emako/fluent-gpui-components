@@ -2,15 +2,14 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, Corners, Edges, ElementId, FocusHandle, FontWeight, Global,
-    InteractiveElement, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, ParentElement,
-    RenderOnce, SharedString, Styled, Window, anchored, deferred, div, point, px,
+    AnyElement, App, Bounds, Corners, Edges, Element, ElementId, FocusHandle, FontWeight, Global,
+    GlobalElementId, InspectorElementId, InteractiveElement, IntoElement, KeyDownEvent, LayoutId,
+    MouseButton, MouseDownEvent, ParentElement, Pixels, RenderOnce, SharedString, Styled, Window,
+    anchored, deferred, div, point, px, relative,
 };
 
 use crate::controls::button::{Button, ButtonStyle};
-use crate::controls::primitives::{
-    hairline_px, inner_border_stroke_layer, inner_border_surface_layer,
-};
+use crate::controls::primitives::{hairline_px, inner_border_stroke_layer};
 use crate::motion::{FluentAnimator, anim_key};
 use crate::theme::{ActiveFluentTheme, rgba_bytes};
 
@@ -28,6 +27,7 @@ const DLG_TITLE_SIZE: f32 = 20.0;
 const DLG_TITLE_H: f32 = 28.0;
 const DLG_BTN_H: f32 = 32.0;
 const DLG_ANIM_SECS: f64 = 0.250;
+const DLG_CLOSE_SECS: f64 = 0.167;
 const DLG_FADE_SECS: f64 = 0.083;
 
 type ClickCallback = Rc<dyn Fn(&mut Window, &mut App)>;
@@ -59,11 +59,157 @@ pub enum DialogButton {
     Close,
 }
 
-#[derive(Default)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct DialogPose {
+    scale: f32,
+    opacity: f32,
+}
+
+impl DialogPose {
+    const HIDDEN: Self = Self {
+        scale: 1.05,
+        opacity: 0.0,
+    };
+    const SHOWN: Self = Self {
+        scale: 1.0,
+        opacity: 1.0,
+    };
+
+    fn place(self, child: impl IntoElement) -> DialogContent {
+        DialogContent {
+            scale: self.scale,
+            child: child.into_any_element(),
+        }
+    }
+}
+
+// GPUI 0.3.12 has no subtree scale transform. Move each text block's leading
+// edge and vertical center after layout, keeping shaped glyphs and line breaks
+// stable. Prepainting at the transformed origin also moves child hitboxes.
+struct DialogContent {
+    scale: f32,
+    child: AnyElement,
+}
+
+impl IntoElement for DialogContent {
+    type Element = Self;
+
+    fn into_element(self) -> Self {
+        self
+    }
+}
+
+impl Element for DialogContent {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, ()) {
+        (self.child.request_layout(window, cx), ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let pivot = window.viewport_size().center();
+        let anchor = point(bounds.left(), bounds.center().y);
+        let offset = (anchor - pivot) * (self.scale - 1.0);
+        window.with_element_offset(offset, |window| self.child.prepaint(window, cx));
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut (),
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.child.paint(window, cx);
+    }
+}
+
+// ContentDialog_themeresources.xaml targets BackgroundElement.ScaleTransform
+// and LayoutRoot.Opacity independently. Sample the current pose on reversal.
+struct DialogTransition {
+    opening: bool,
+    start: f64,
+    from: DialogPose,
+}
+
+impl DialogTransition {
+    fn opening(now: f64) -> Self {
+        Self {
+            opening: true,
+            start: now,
+            from: DialogPose::HIDDEN,
+        }
+    }
+
+    fn sample(&self, now: f64) -> (DialogPose, bool) {
+        let (to, duration) = if self.opening {
+            (DialogPose::SHOWN, DLG_ANIM_SECS)
+        } else {
+            (DialogPose::HIDDEN, DLG_CLOSE_SECS)
+        };
+        let elapsed = (now - self.start).max(0.0);
+        if elapsed >= duration || self.from == to {
+            return (to, false);
+        }
+        // ControlFastOutSlowInKeySpline (0,0,0,1) has x(t) = t³ and y(t) = 3t² - 2t³.
+        let t = (elapsed / duration).cbrt() as f32;
+        let ease = t * t * (3.0 - 2.0 * t);
+        let fade = (elapsed / DLG_FADE_SECS).min(1.0) as f32;
+        (
+            DialogPose {
+                scale: self.from.scale + (to.scale - self.from.scale) * ease,
+                opacity: self.from.opacity + (to.opacity - self.from.opacity) * fade,
+            },
+            true,
+        )
+    }
+
+    fn step(&mut self, open: bool, now: f64, animate: bool) -> (DialogPose, bool) {
+        if !animate {
+            self.opening = open;
+            self.from = if open {
+                DialogPose::SHOWN
+            } else {
+                DialogPose::HIDDEN
+            };
+        } else if self.opening != open {
+            self.from = self.sample(now).0;
+            self.start = now;
+            self.opening = open;
+        }
+        self.sample(now)
+    }
+}
+
 struct DialogAnimState {
-    was_open: bool,
-    open_time: f64,
-    focus_handle: Option<FocusHandle>,
+    transition: DialogTransition,
+    focus_handle: FocusHandle,
 }
 
 #[derive(Default)]
@@ -82,8 +228,7 @@ impl ContentDialogStore {
     }
 }
 
-/// Pure function evaluating C `dialog_step` (`flux_content_dialog.c:105-118`):
-/// returns `(scale, fade, active)`.
+/// TaskDialog retains the original Fluxent entrance easing.
 pub(crate) fn eval_dialog_entrance(elapsed_secs: f64, animate: bool) -> (f32, f32, bool) {
     if !animate || elapsed_secs >= DLG_ANIM_SECS {
         return (1.0, 1.0, false);
@@ -94,8 +239,7 @@ pub(crate) fn eval_dialog_entrance(elapsed_secs: f64, animate: bool) -> (f32, f3
     (1.05 - 0.05 * ease, fade, true)
 }
 
-/// WinUI 3 modal `ContentDialog` ported 1-to-1 from `vendor/fluxent/src/controls/behavior/flux_content_dialog.c`,
-/// `flux_control_record.c`, and `flux_container_record.c::flux_rec_dialogbody`.
+/// WinUI 3 modal dialog. Keep the element mounted with `.open(false)` for its exit transition.
 #[derive(IntoElement)]
 pub struct ContentDialog {
     id: ElementId,
@@ -219,42 +363,26 @@ impl RenderOnce for ContentDialog {
         let now = FluentAnimator::global(cx).now();
         let animate = FluentAnimator::global(cx).animations_enabled();
 
-        if !self.open {
-            let store = ContentDialogStore::ensure(cx);
-            if let Some(st) = store.dialogs.get_mut(&key) {
-                st.was_open = false;
-            }
+        if self.open && !ContentDialogStore::ensure(cx).dialogs.contains_key(&key) {
+            let state = DialogAnimState {
+                transition: DialogTransition::opening(now),
+                focus_handle: cx.focus_handle(),
+            };
+            ContentDialogStore::ensure(cx).dialogs.insert(key, state);
+        }
+        let store = ContentDialogStore::ensure(cx);
+        let Some(st) = store.dialogs.get_mut(&key) else {
+            return div().into_any_element();
+        };
+        let (pose, active) = st.transition.step(self.open, now, animate);
+        let focus_handle = st.focus_handle.clone();
+        if !self.open && pose.opacity <= 0.0 {
+            store.dialogs.remove(&key);
             return div().into_any_element();
         }
-
-        let (elapsed, just_opened, existing_fh) = {
-            let store = ContentDialogStore::ensure(cx);
-            let st = store.dialogs.entry(key).or_default();
-            let just = !st.was_open;
-            if just {
-                st.was_open = true;
-                st.open_time = now;
-            }
-            ((now - st.open_time).max(0.0), just, st.focus_handle.clone())
-        };
-        let focus_handle = match existing_fh {
-            Some(fh) => fh,
-            None => {
-                let fh = cx.focus_handle();
-                ContentDialogStore::ensure(cx)
-                    .dialogs
-                    .entry(key)
-                    .or_default()
-                    .focus_handle = Some(fh.clone());
-                fh
-            }
-        };
-
-        if just_opened || !focus_handle.is_focused(window) {
+        if self.open && !focus_handle.contains_focused(window, cx) {
             window.focus(&focus_handle, cx);
         }
-
-        let (scale, fade, active) = eval_dialog_entrance(elapsed, animate);
         if active {
             FluentAnimator::schedule_frame(window, cx);
         }
@@ -264,15 +392,10 @@ impl RenderOnce for ContentDialog {
         let viewport = window.viewport_size();
         let hairline = hairline_px(window);
 
-        let w = self.width.clamp(DLG_MIN_W, DLG_MAX_W) * scale;
-        let pad = DLG_PADDING * scale;
+        let w = self.width.clamp(DLG_MIN_W, DLG_MAX_W);
+        let scale = pose.scale;
         let corner = DLG_CORNER * scale;
-        let title_gap = DLG_TITLE_GAP * scale;
-        let title_size = DLG_TITLE_SIZE * scale;
-        let title_h = DLG_TITLE_H * scale;
-        let btn_gap = DLG_BTN_SPACING * scale;
         let btn_h = DLG_BTN_H * scale;
-        let content_min_h = self.content_height * scale;
 
         let on_primary = self.on_primary;
         let on_secondary = self.on_secondary;
@@ -308,12 +431,20 @@ impl RenderOnce for ContentDialog {
 
         // Command area (`flux_content_dialog.c:434-441`): equal-width buttons (`flex_1`)
         // on card's `solid_background`, with `default_button` styled as `Accent`.
+        let command_h = 2.0 * DLG_PADDING
+            + if has_primary || has_secondary || has_close {
+                DLG_BTN_H
+            } else {
+                0.0
+            };
         let mut command_area = div()
             .w_full()
-            .p(px(pad))
+            .h(px(command_h * scale))
+            .flex_shrink_0()
+            .px(px(DLG_PADDING * scale))
             .flex()
             .items_center()
-            .gap(px(btn_gap));
+            .gap(px(DLG_BTN_SPACING * scale));
 
         if let Some(p_lbl) = self.primary_text {
             let f = fire.clone();
@@ -367,54 +498,64 @@ impl RenderOnce for ContentDialog {
             );
         }
 
-        // Top content region (`flux_rec_dialogbody`: `layer_alt` + 1px bottom `card_stroke_default`).
+        // The text column measures the card at its resting width. Never pass an
+        // animated width, font size or line height to the text shaper.
         let mut content_region = div()
             .w_full()
-            .bg(colors.layer_alt)
-            .border_b_1()
-            .border_color(colors.card_stroke_default)
-            .p(px(pad))
+            .p(px(DLG_PADDING))
+            .pb(px(DLG_PADDING + 1.0))
             .flex()
             .flex_col()
-            .gap(px(title_gap));
+            .gap(px(DLG_TITLE_GAP));
 
         if !self.title.is_empty() {
             content_region = content_region.child(
-                div()
-                    .w_full()
-                    .min_h(px(title_h))
-                    .text_size(px(title_size))
-                    .line_height(px(title_h))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(colors.text_primary)
-                    .child(self.title),
+                pose.place(
+                    div()
+                        .w_full()
+                        .min_h(px(DLG_TITLE_H))
+                        .text_size(px(DLG_TITLE_SIZE))
+                        .line_height(px(DLG_TITLE_H))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(colors.text_primary)
+                        .child(self.title),
+                ),
             );
         }
-        content_region =
-            content_region.child(div().w_full().min_h(px(content_min_h)).children(self.body));
+        content_region = content_region.child(
+            pose.place(
+                div()
+                    .w_full()
+                    .min_h(px(self.content_height))
+                    .children(self.body),
+            ),
+        );
 
+        // Scale the visual surface about (0.5, 0.5) independently of the text
+        // column. The button hitboxes follow their rendered bounds.
         let inner_r = (corner - f32::from(hairline)).max(0.0);
-        let card = div()
-            .relative()
-            .w(px(w))
-            .min_h(px(DLG_MIN_H * scale))
-            .max_h(px(DLG_MAX_H))
+        let surface = div()
+            .absolute()
+            .inset(relative((1.0 - scale) * 0.5))
             .rounded(px(corner))
             .p(hairline)
             .shadow_lg()
             .overflow_hidden()
-            .on_mouse_down(MouseButton::Left, |_: &MouseDownEvent, _, cx| {
-                cx.stop_propagation();
-            })
             .child(
                 div()
-                    .w_full()
+                    .size_full()
                     .rounded(px(inner_r))
                     .bg(colors.solid_background)
                     .overflow_hidden()
                     .flex()
                     .flex_col()
-                    .child(content_region)
+                    .child(
+                        div()
+                            .flex_1()
+                            .bg(colors.layer_alt)
+                            .border_b_1()
+                            .border_color(colors.card_stroke_default),
+                    )
                     .child(command_area),
             )
             .child(inner_border_stroke_layer(
@@ -423,22 +564,37 @@ impl RenderOnce for ContentDialog {
                 Edges::all(true),
             ));
 
+        let card = div()
+            .relative()
+            .w(px(w))
+            .min_h(px(DLG_MIN_H))
+            .max_h(px(DLG_MAX_H))
+            .p(hairline)
+            .pb(hairline + px(command_h))
+            .on_mouse_down(MouseButton::Left, |_: &MouseDownEvent, _, cx| {
+                cx.stop_propagation();
+            })
+            .child(surface)
+            .child(content_region.overflow_hidden());
+
         let default_btn = self.default_button;
         let fire_key = fire;
-        let overlay = div()
+        let mut overlay = div()
             .id(self.id)
             .track_focus(&focus_handle)
             .w(viewport.width)
             .h(viewport.height)
-            .opacity(fade)
+            .opacity(pose.opacity)
             .bg(rgba_bytes(0, 0, 0, 0x4d))
             .flex()
             .items_center()
             .justify_center()
             // Lock hover, clicks, and scrolling for every control under the modal smoke backdrop.
             .occlude()
-            .on_key_down(
-                move |ev: &KeyDownEvent, w, cx| match ev.keystroke.key.as_str() {
+            .child(card);
+        if self.open {
+            overlay = overlay.on_key_down(move |ev: &KeyDownEvent, w, cx| {
+                match ev.keystroke.key.as_str() {
                     "escape" => {
                         fire_key(DialogResult::None, w, cx);
                         cx.stop_propagation();
@@ -458,12 +614,12 @@ impl RenderOnce for ContentDialog {
                         }
                     }
                     _ => {}
-                },
-            )
-            .child(card);
-
-        // Keep `inner_border_surface_layer` imported/usable and mount modal at full window root.
-        let _ = inner_border_surface_layer;
+                }
+            });
+        } else {
+            // The closing dialog must not fire a second result or click through.
+            overlay = overlay.child(div().absolute().inset_0().occlude());
+        }
 
         deferred(anchored().position(point(px(0.0), px(0.0))).child(overlay))
             .with_priority(50)
@@ -478,6 +634,42 @@ pub fn content_dialog(id: impl Into<ElementId>, title: impl Into<SharedString>) 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn content_dialog_follows_winui_keyframes() {
+        let mut motion = DialogTransition::opening(0.0);
+        assert_eq!(motion.sample(0.0), (DialogPose::HIDDEN, true));
+        // With the WinUI spline, 1/8 of the duration gives 1/2 of the scale change.
+        let (pose, active) = motion.sample(0.250 / 8.0);
+        assert!(active);
+        assert!((pose.scale - 1.025).abs() < 1e-6);
+        assert!((pose.opacity - 0.03125 / 0.083).abs() < 1e-6);
+        let (pose, active) = motion.sample(0.083);
+        assert!(active && pose.scale > 1.0);
+        assert_eq!(pose.opacity, 1.0);
+        assert_eq!(motion.sample(0.250), (DialogPose::SHOWN, false));
+
+        assert_eq!(motion.step(false, 1.0, true), (DialogPose::SHOWN, true));
+        let (pose, _) = motion.sample(1.0 + 0.167 / 8.0);
+        assert!((pose.scale - 1.025).abs() < 1e-6);
+        assert!((pose.opacity - (1.0 - 0.020875 / 0.083)).abs() < 1e-6);
+        assert_eq!(motion.sample(1.083).0.opacity, 0.0);
+        assert_eq!(motion.sample(1.168), (DialogPose::HIDDEN, false));
+    }
+
+    #[test]
+    fn content_dialog_reverses_without_jumping_and_respects_reduced_motion() {
+        let mut motion = DialogTransition::opening(0.0);
+        let during_open = motion.sample(0.040).0;
+        assert_eq!(motion.step(false, 0.040, true).0, during_open);
+        let during_close = motion.sample(0.060).0;
+        assert_eq!(motion.step(true, 0.060, true).0, during_close);
+        assert_eq!(motion.step(true, 0.070, false), (DialogPose::SHOWN, false));
+        assert_eq!(
+            motion.step(false, 0.080, false),
+            (DialogPose::HIDDEN, false)
+        );
+    }
 
     #[test]
     fn dialog_entrance_matches_fluxent_250ms_scale_and_83ms_fade() {
