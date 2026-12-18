@@ -4,7 +4,7 @@ use gpui::{
 };
 
 use crate::controls::image::store::{FluentImageSource, FluentImageStore};
-use crate::controls::image::{ImageStretch, NineGrid, paint_decoded_image};
+use crate::controls::image::{DisplayRequest, ImageStretch, NineGrid, paint_decoded_image};
 use crate::controls::primitives::inner_border_surface_layer;
 use crate::icon::font_icon;
 use crate::theme::{ActiveFluentTheme, rgb_bytes};
@@ -202,7 +202,14 @@ impl RenderOnce for PersonPicture {
         let profile_photo = if !self.is_group {
             self.image
                 .as_ref()
-                .and_then(|src| FluentImageStore::ensure_and_get(src, window, cx))
+                .and_then(|src| {
+                    FluentImageStore::request_for_display(
+                        src,
+                        DisplayRequest::avatar(d, window.scale_factor()),
+                        window,
+                        cx,
+                    )
+                })
                 .and_then(|(nat, payload, _)| match (nat, payload) {
                     (Some((nw, nh)), Some(p)) if nw > 0.0 && nh > 0.0 => Some((nw, nh, p)),
                     _ => None,
@@ -283,7 +290,14 @@ impl RenderOnce for PersonPicture {
             let badge_photo = self
                 .badge_image
                 .as_ref()
-                .and_then(|src| FluentImageStore::ensure_and_get(src, window, cx))
+                .and_then(|src| {
+                    FluentImageStore::request_for_display(
+                        src,
+                        DisplayRequest::avatar(plate, window.scale_factor()),
+                        window,
+                        cx,
+                    )
+                })
                 .and_then(|(nat, payload, _)| match (nat, payload) {
                     (Some((nw, nh)), Some(p)) if nw > 0.0 && nh > 0.0 => Some((nw, nh, p)),
                     _ => None,

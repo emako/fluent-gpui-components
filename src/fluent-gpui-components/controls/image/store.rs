@@ -3,16 +3,14 @@ use std::io::Cursor;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use gpui::{
-    App, DevicePixels, Global, ParsedSvg, RenderImage, SharedString, SvgRenderer, SvgSize, Window,
-    size,
-};
+use gpui::{DevicePixels, ParsedSvg, RenderImage, SharedString, SvgRenderer, SvgSize, size};
 use image::codecs::gif::GifDecoder;
 use image::codecs::png::PngDecoder;
 use image::{AnimationDecoder, Frame, ImageFormat, ImageReader, RgbaImage};
 use smallvec::SmallVec;
 
-use crate::motion::FluentAnimator;
+use super::cache::Dimensions;
+pub use super::cache::{FluentImageStore, ImageCacheStats};
 
 /// Source of image data for [`super::FluentImage`] and [`crate::controls::person_picture::PersonPicture`].
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -42,7 +40,7 @@ impl FluentImageSource {
         }
     }
 
-    fn is_svg_hint(&self) -> bool {
+    pub(super) fn is_svg_hint(&self) -> bool {
         match self {
             Self::Path(p) => p
                 .extension()
@@ -137,197 +135,6 @@ impl ImageLoadState {
     }
 }
 
-struct ImageEntry {
-    state: ImageLoadState,
-}
-
-/// Global off-UI-thread image decoder & animation frame store ported from
-/// `vendor/fluxent/src/render/flux_image.c` and `flux_image_decode.c`.
-pub struct FluentImageStore {
-    entries: HashMap<String, ImageEntry>,
-    /// Playback start timestamps keyed by `(instance_key)` matching `FluxImageData::start`.
-    playback_starts: HashMap<u64, f64>,
-    /// Reported open/fail callback flags keyed by `instance_key`.
-    reported: HashMap<u64, u8>,
-}
-
-impl Global for FluentImageStore {}
-
-impl Default for FluentImageStore {
-    fn default() -> Self {
-        Self {
-            entries: HashMap::new(),
-            playback_starts: HashMap::new(),
-            reported: HashMap::new(),
-        }
-    }
-}
-
-impl FluentImageStore {
-    pub fn init(cx: &mut App) {
-        if !cx.has_global::<Self>() {
-            cx.set_global(Self::default());
-        }
-    }
-
-    pub fn global(cx: &App) -> &Self {
-        cx.global::<Self>()
-    }
-
-    pub fn global_mut(cx: &mut App) -> &mut Self {
-        cx.global_mut::<Self>()
-    }
-
-    /// Ensure an image source has started background decoding and return its current state.
-    pub fn ensure_and_get(
-        source: &FluentImageSource,
-        window: &Window,
-        cx: &mut App,
-    ) -> Option<(Option<(f32, f32)>, Option<Arc<DecodedPayload>>, bool)> {
-        Self::init(cx);
-        let key = source.cache_key();
-        let needs_spawn = !Self::global(cx).entries.contains_key(&key);
-        if needs_spawn {
-            Self::global_mut(cx).entries.insert(
-                key.clone(),
-                ImageEntry {
-                    state: ImageLoadState::Pending,
-                },
-            );
-            let src = source.clone();
-            let svg_renderer = cx.svg_renderer();
-            let bg = cx.background_executor().clone();
-            let key_for_bg = key.clone();
-
-            // Off-UI-thread two-phase load: probe header size -> wake UI -> full decode -> wake UI.
-            window
-                .spawn(cx, async move |cx| {
-                    let probe_src = src.clone();
-                    let probed = bg
-                        .spawn(async move {
-                            let bytes = read_source_bytes(&probe_src)?;
-                            let dims = probe_dimensions(&probe_src, &bytes);
-                            Some((bytes, dims))
-                        })
-                        .await;
-
-                    let Some((bytes, dims)) = probed else {
-                        let _ = cx.update(|window, cx| {
-                            if let Some(entry) = Self::global_mut(cx).entries.get_mut(&key_for_bg) {
-                                entry.state = ImageLoadState::Failed;
-                            }
-                            window.refresh();
-                        });
-                        return;
-                    };
-
-                    if let Some((w, h)) = dims {
-                        let _ = cx.update(|window, cx| {
-                            if let Some(entry) = Self::global_mut(cx).entries.get_mut(&key_for_bg) {
-                                if matches!(entry.state, ImageLoadState::Pending) {
-                                    entry.state = ImageLoadState::Sized {
-                                        natural_w: w,
-                                        natural_h: h,
-                                    };
-                                }
-                            }
-                            window.refresh();
-                        });
-                    }
-
-                    let decode_src = src.clone();
-                    let decoded = bg
-                        .spawn(async move { decode_bytes(&decode_src, &bytes, &svg_renderer) })
-                        .await;
-
-                    let _ = cx.update(|window, cx| {
-                        if let Some(entry) = Self::global_mut(cx).entries.get_mut(&key_for_bg) {
-                            match decoded {
-                                Some((nw, nh, payload)) => {
-                                    entry.state = ImageLoadState::Ready {
-                                        natural_w: nw,
-                                        natural_h: nh,
-                                        payload: Arc::new(payload),
-                                    };
-                                }
-                                None => {
-                                    entry.state = ImageLoadState::Failed;
-                                }
-                            }
-                        }
-                        window.refresh();
-                    });
-                })
-                .detach();
-        }
-
-        let entry = Self::global(cx).entries.get(&key)?;
-        let nat = entry.state.natural_size();
-        let payload = match &entry.state {
-            ImageLoadState::Ready { payload, .. } => Some(payload.clone()),
-            _ => None,
-        };
-        let failed = entry.state.is_failed();
-        Some((nat, payload, failed))
-    }
-
-    /// Resolve current frame index and playing status for an animated image instance,
-    /// matching `flux_image_frame` & `flux_image_playing` in `vendor/fluxent/src/render/flux_image.c`.
-    pub fn step_playback(
-        instance_key: u64,
-        payload: &DecodedPayload,
-        window: &Window,
-        cx: &mut App,
-    ) -> usize {
-        let DecodedPayload::Raster {
-            image,
-            delays,
-            total_duration,
-            plays,
-        } = payload
-        else {
-            return 0;
-        };
-        let nframe = image.frame_count();
-        if nframe <= 1 || *total_duration <= 0.0 {
-            return 0;
-        }
-        let now = FluentAnimator::global(cx).now();
-        let start = *Self::global_mut(cx)
-            .playback_starts
-            .entry(instance_key)
-            .or_insert(now);
-        let elapsed = (now - start).max(0.0);
-        let playing = *plays == 0 || elapsed < *total_duration * (*plays as f64);
-        if !playing {
-            return nframe - 1;
-        }
-        let frame_idx = frame_index_at(elapsed, delays, *total_duration);
-        FluentAnimator::schedule_frame(window, cx);
-        frame_idx
-    }
-
-    /// Track one-shot `on_opened` / `on_failed` reporting per element instance.
-    pub fn take_report_event(
-        instance_key: u64,
-        ready: bool,
-        failed: bool,
-        cx: &mut App,
-    ) -> Option<bool> {
-        if !ready && !failed {
-            return None;
-        }
-        let store = Self::global_mut(cx);
-        if store.reported.contains_key(&instance_key) {
-            return None;
-        }
-        store
-            .reported
-            .insert(instance_key, if failed { 2 } else { 1 });
-        Some(!failed)
-    }
-}
-
 /// Exact port of `flux_image_frame` (`vendor/fluxent/src/render/flux_image.c:163-172`).
 pub fn frame_index_at(seconds: f64, delays: &[f64], total_duration: f64) -> usize {
     if delays.len() <= 1 || total_duration <= 0.0 {
@@ -364,16 +171,13 @@ pub fn rasterize_svg_at(
         )
         .ok()?;
     if let Ok(mut guard) = cache.lock() {
-        // Keep cache bounded per SVG.
-        if guard.len() > 16 {
-            guard.clear();
-        }
+        // The store retires individual sizes together with their atlas tiles.
         guard.insert(key, rendered.clone());
     }
     Some(rendered)
 }
 
-fn read_source_bytes(source: &FluentImageSource) -> Option<Arc<[u8]>> {
+pub(super) fn read_source_bytes(source: &FluentImageSource) -> Option<Arc<[u8]>> {
     match source {
         FluentImageSource::Path(p) => std::fs::read(p).ok().map(Arc::from),
         FluentImageSource::Bytes { data, .. } => Some(data.clone()),
@@ -444,7 +248,7 @@ fn svg_viewbox_size(tag: &str) -> Option<(f32, f32)> {
     }
 }
 
-fn probe_dimensions(source: &FluentImageSource, bytes: &[u8]) -> Option<(f32, f32)> {
+pub(super) fn probe_dimensions(source: &FluentImageSource, bytes: &[u8]) -> Option<(f32, f32)> {
     if source.is_svg_hint() {
         return probe_svg_size(bytes);
     }
@@ -517,79 +321,94 @@ fn rgba_to_bgra_frame(mut rgba: RgbaImage) -> Frame {
     Frame::new(rgba)
 }
 
-/// Decode any raster image (static PNG/JPG/WEBP/BMP/ICO/TIFF, animated GIF, or animated APNG)
-/// into `(natural_w, natural_h, DecodedPayload)`.
+/// Decode without a display constraint for callers that need source pixels.
 pub fn decode_raster_bytes(bytes: &[u8]) -> Option<(f32, f32, DecodedPayload)> {
-    let reader = ImageReader::new(Cursor::new(bytes))
-        .with_guessed_format()
-        .ok()?;
-    let format = reader.format();
+    decode_raster_at(bytes, None)
+}
 
-    if format == Some(ImageFormat::Gif) {
-        let decoder = GifDecoder::new(Cursor::new(bytes)).ok()?;
-        let raw_frames = decoder.into_frames().collect_frames().ok()?;
-        if raw_frames.is_empty() {
-            return None;
-        }
-        let (w, h) = raw_frames[0].buffer().dimensions();
-        let mut delays = Vec::with_capacity(raw_frames.len());
-        let mut gpui_frames: SmallVec<[Frame; 1]> = SmallVec::with_capacity(raw_frames.len());
-        let mut total = 0.0;
-        for f in raw_frames {
-            let d = frame_delay_secs(&f);
-            total += d;
-            delays.push(d);
-            gpui_frames.push(rgba_to_bgra_frame(f.into_buffer()));
-        }
-        let plays = parse_gif_plays(bytes);
-        return Some((
-            w as f32,
-            h as f32,
-            DecodedPayload::Raster {
-                image: Arc::new(RenderImage::new(gpui_frames)),
-                delays,
-                total_duration: total,
-                plays,
-            },
-        ));
-    }
-
-    if format == Some(ImageFormat::Png) {
-        let decoder = PngDecoder::new(Cursor::new(bytes)).ok()?;
-        if decoder.is_apng().unwrap_or(false) {
-            let apng = decoder.apng().ok()?;
-            let raw_frames = apng.into_frames().collect_frames().ok()?;
-            if !raw_frames.is_empty() {
-                let (w, h) = raw_frames[0].buffer().dimensions();
-                let mut delays = Vec::with_capacity(raw_frames.len());
-                let mut gpui_frames: SmallVec<[Frame; 1]> =
-                    SmallVec::with_capacity(raw_frames.len());
-                let mut total = 0.0;
-                for f in raw_frames {
-                    let d = frame_delay_secs(&f);
-                    total += d;
-                    delays.push(d);
-                    gpui_frames.push(rgba_to_bgra_frame(f.into_buffer()));
+fn display_frame(mut rgba: RgbaImage, target: Option<Dimensions>) -> Frame {
+    if let Some((w, h)) = target {
+        if w < rgba.width() || h < rgba.height() {
+            // Resample premultiplied channels so transparent pixels cannot bleed
+            // their hidden RGB into the visible edge.
+            for pixel in rgba.pixels_mut() {
+                let a = u16::from(pixel[3]);
+                if a != 255 {
+                    for c in &mut pixel.0[..3] {
+                        *c = ((u16::from(*c) * a + 127) / 255) as u8;
+                    }
                 }
-                let plays = parse_apng_plays(bytes);
-                return Some((
-                    w as f32,
-                    h as f32,
-                    DecodedPayload::Raster {
-                        image: Arc::new(RenderImage::new(gpui_frames)),
-                        delays,
-                        total_duration: total,
-                        plays,
-                    },
-                ));
+            }
+            rgba = image::imageops::resize(&rgba, w, h, image::imageops::FilterType::Triangle);
+            for pixel in rgba.pixels_mut() {
+                let a = u16::from(pixel[3]);
+                if a != 0 && a != 255 {
+                    for c in &mut pixel.0[..3] {
+                        *c = ((u16::from(*c) * 255 + a / 2) / a).min(255) as u8;
+                    }
+                }
             }
         }
     }
+    rgba_to_bgra_frame(rgba)
+}
 
-    let dyn_img = reader.decode().ok()?;
-    let rgba = dyn_img.to_rgba8();
+fn decode_animation(
+    frames: image::Frames<'_>,
+    target: Option<Dimensions>,
+    plays: u32,
+) -> Option<(f32, f32, DecodedPayload)> {
+    let mut natural = None;
+    let mut delays = Vec::new();
+    let mut output = SmallVec::<[Frame; 1]>::new();
+    // The decoder composites disposal/blend operations on its source canvas.
+    // Release each full-size frame before requesting the next one.
+    for frame in frames {
+        let frame = frame.ok()?;
+        natural.get_or_insert(frame.buffer().dimensions());
+        delays.push(frame_delay_secs(&frame));
+        output.push(display_frame(frame.into_buffer(), target));
+    }
+    let (w, h) = natural?;
+    Some((
+        w as f32,
+        h as f32,
+        DecodedPayload::Raster {
+            image: Arc::new(RenderImage::new(output)),
+            total_duration: delays.iter().sum(),
+            delays,
+            plays,
+        },
+    ))
+}
+
+pub(super) fn decode_raster_at(
+    bytes: &[u8],
+    target: Option<Dimensions>,
+) -> Option<(f32, f32, DecodedPayload)> {
+    let reader = ImageReader::new(Cursor::new(bytes))
+        .with_guessed_format()
+        .ok()?;
+    match reader.format() {
+        Some(ImageFormat::Gif) => {
+            let decoder = GifDecoder::new(Cursor::new(bytes)).ok()?;
+            return decode_animation(decoder.into_frames(), target, parse_gif_plays(bytes));
+        }
+        Some(ImageFormat::Png) => {
+            let decoder = PngDecoder::new(Cursor::new(bytes)).ok()?;
+            if decoder.is_apng().ok()? {
+                return decode_animation(
+                    decoder.apng().ok()?.into_frames(),
+                    target,
+                    parse_apng_plays(bytes),
+                );
+            }
+        }
+        _ => {}
+    }
+    let rgba = reader.decode().ok()?.into_rgba8();
     let (w, h) = rgba.dimensions();
-    let frame = rgba_to_bgra_frame(rgba);
+    let frame = display_frame(rgba, target);
     Some((
         w as f32,
         h as f32,
@@ -600,27 +419,6 @@ pub fn decode_raster_bytes(bytes: &[u8]) -> Option<(f32, f32, DecodedPayload)> {
             plays: 0,
         },
     ))
-}
-
-fn decode_bytes(
-    source: &FluentImageSource,
-    bytes: &[u8],
-    svg_renderer: &SvgRenderer,
-) -> Option<(f32, f32, DecodedPayload)> {
-    if source.is_svg_hint() {
-        let (nw, nh) = probe_svg_size(bytes)?;
-        let parsed = svg_renderer.parse_svg(bytes).ok()?;
-        return Some((
-            nw,
-            nh,
-            DecodedPayload::Svg {
-                parsed: Arc::new(parsed),
-                raster_cache: Mutex::new(HashMap::new()),
-            },
-        ));
-    }
-
-    decode_raster_bytes(bytes)
 }
 
 #[cfg(test)]
@@ -645,5 +443,55 @@ mod tests {
         assert_eq!(frame_index_at(0.06, &delays, total), 1);
         assert_eq!(frame_index_at(0.11, &delays, total), 2);
         assert_eq!(frame_index_at(0.21, &delays, total), 0);
+    }
+
+    #[test]
+    fn resized_frames_preserve_color_at_transparent_edges() {
+        let mut rgba = RgbaImage::new(2, 1);
+        rgba.put_pixel(0, 0, image::Rgba([255, 0, 0, 255]));
+        rgba.put_pixel(1, 0, image::Rgba([0, 0, 255, 0]));
+        let frame = display_frame(rgba, Some((1, 1)));
+        let pixel = frame.buffer().get_pixel(0, 0);
+        assert_eq!(&pixel.0[..3], &[0, 0, 255]);
+        assert!(pixel[3].abs_diff(128) <= 1);
+    }
+
+    #[test]
+    fn downsampling_keeps_natural_size_and_animation_timing() {
+        use image::codecs::gif::{GifEncoder, Repeat};
+
+        let mut bytes = Vec::new();
+        {
+            let mut encoder = GifEncoder::new(&mut bytes);
+            encoder.set_repeat(Repeat::Infinite).unwrap();
+            for ms in [50, 100] {
+                let data = RgbaImage::from_pixel(64, 32, image::Rgba([32, 64, 128, 255]));
+                encoder
+                    .encode_frame(Frame::from_parts(
+                        data,
+                        0,
+                        0,
+                        image::Delay::from_numer_denom_ms(ms, 1),
+                    ))
+                    .unwrap();
+            }
+        }
+        let (w, h, payload) = decode_raster_at(&bytes, Some((16, 8))).unwrap();
+        assert_eq!((w, h), (64., 32.));
+        let DecodedPayload::Raster {
+            image,
+            delays,
+            plays,
+            ..
+        } = payload
+        else {
+            panic!()
+        };
+        assert_eq!(delays, [0.05, 0.10]);
+        assert_eq!(plays, 0);
+        assert_eq!(image.frame_count(), 2);
+        for i in 0..2 {
+            assert_eq!(image.as_bytes(i).unwrap().len(), 16 * 8 * 4);
+        }
     }
 }

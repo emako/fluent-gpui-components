@@ -1,3 +1,5 @@
+mod cache;
+pub(crate) use cache::DisplayRequest;
 pub mod store;
 
 pub use store::{DecodedPayload, FluentImageSource, FluentImageStore, ImageLoadState};
@@ -9,7 +11,6 @@ use gpui::{
     Styled, Window, canvas, div, point, px, size,
 };
 
-use crate::motion::anim_key;
 use store::rasterize_svg_at;
 
 /// Image stretch mode matching `FluxImageStretch` / `oxent::ImageStretch`.
@@ -144,7 +145,7 @@ pub(crate) fn paint_decoded_image(
     corner_radii: Corners<Pixels>,
     frame_index: usize,
     window: &mut Window,
-    cx: &App,
+    cx: &mut App,
 ) {
     let dest = compute_image_dest(bounds, nat_w, nat_h, stretch);
     let dw = f32::from(dest.size.width);
@@ -164,10 +165,12 @@ pub(crate) fn paint_decoded_image(
             let svg_renderer = cx.svg_renderer();
             if let Some(render_img) = rasterize_svg_at(parsed, raster_cache, pw, ph, &svg_renderer)
             {
+                FluentImageStore::pin(&render_img, window, cx);
                 let _ = window.paint_image(bounds, dest, corner_radii, render_img, 0, false);
             }
         }
         DecodedPayload::Raster { image, .. } => {
+            FluentImageStore::pin(image, window, cx);
             let idx = frame_index.min(image.frame_count().saturating_sub(1));
             if nine_grid.is_active() {
                 paint_nine_grid(image.clone(), idx, nat_w, nat_h, dest, nine_grid, window);
@@ -341,13 +344,24 @@ impl RenderOnce for FluentImage {
                 .into_any_element();
         };
 
-        let key_str = source.cache_key();
-        let instance_id = self
-            .id
-            .unwrap_or_else(|| ElementId::Name(format!("fluent-img-{key_str}").into()));
-        let instance_key = anim_key(&instance_id);
+        let source_key = source.cache_key();
+        let instance = match self.id {
+            Some(id) => ElementId::from((id, source_key)),
+            None => ElementId::Name(format!("fluent-img-{source_key}").into()),
+        };
+        let instance_key = FluentImageStore::track_instance(instance, window, cx);
 
-        let state = FluentImageStore::ensure_and_get(&source, window, cx);
+        let request = DisplayRequest {
+            width: self.width,
+            height: self.height,
+            stretch: if self.nine_grid.is_active() {
+                ImageStretch::None
+            } else {
+                self.stretch
+            },
+            scale: window.scale_factor(),
+        };
+        let state = FluentImageStore::request_for_display(&source, request, window, cx);
         let (natural, payload, failed) = state.unwrap_or((None, None, false));
 
         if let Some(opened) =
