@@ -360,7 +360,7 @@ pub fn render_settings(
                                         a.nav_mode = if v {
                                             NavPaneMode::Top
                                         } else {
-                                            NavPaneMode::Left
+                                            NavPaneMode::Auto
                                         };
                                         cx.notify();
                                     });
@@ -374,7 +374,7 @@ pub fn render_settings(
                                         a.nav_mode = if v {
                                             NavPaneMode::Compact
                                         } else {
-                                            NavPaneMode::Left
+                                            NavPaneMode::Auto
                                         };
                                         cx.notify();
                                     });

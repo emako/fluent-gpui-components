@@ -7,16 +7,18 @@ mod state;
 
 use fluent_gpui_components::{
     ActiveFluentTheme, ButtonStyle, FluentAnimator, FluentTheme, NavItem, NavKind, NavPaneMode,
-    ThemeMode, UI_FONT_FAMILY, anim_key, auto_suggest_box, icon_button, nav_transition,
-    navigation_view, scroll_viewer, theme_ripple_overlay, title_bar,
+    NavigationView, ThemeMode, UI_FONT_FAMILY, anim_key, auto_suggest_box, icon_button,
+    nav_transition, navigation_view, scroll_viewer, theme_ripple_overlay, title_bar,
 };
 use gpui::{
-    App, AppContext, Bounds, Context, ElementId, IntoElement, ParentElement, Render, Styled,
-    TitlebarOptions, Window, WindowBounds, WindowOptions, div, px, size,
+    App, AppContext, Bounds, Context, ElementId, Focusable, IntoElement, ParentElement, Render,
+    Styled, TitlebarOptions, Window, WindowBounds, WindowOptions, div, px, size,
 };
 
 use crate::gallery_pages::ENTRIES;
 use crate::state::GalleryApp;
+
+const GALLERY_NAV_ID: &str = "gallery-nav";
 
 impl Render for GalleryApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -63,7 +65,7 @@ impl Render for GalleryApp {
             });
 
         let view_back = cx.entity().clone();
-        let view_pane = cx.entity().clone();
+        let search_focus = self.search_input.read(cx).focus_handle(cx);
         let view_theme = cx.entity().clone();
         let view_nav = cx.entity().clone();
         let view_grp = cx.entity().clone();
@@ -92,22 +94,12 @@ impl Render for GalleryApp {
             .subtitle("WinUI 3 Pure Rust")
             .tall(true)
             .show_back(!self.history.is_empty())
-            .show_pane_toggle(true)
             .trailing(theme_toggle_btn)
             .on_back(move |_, cx| {
                 view_back.update(cx, |a, cx| a.go_back(cx));
             })
-            .on_pane_toggle(move |_, cx| {
-                view_pane.update(cx, |a, cx| {
-                    a.nav_mode = match a.nav_mode {
-                        NavPaneMode::Left | NavPaneMode::Auto => NavPaneMode::Compact,
-                        NavPaneMode::Compact | NavPaneMode::Minimal | NavPaneMode::Top => {
-                            NavPaneMode::Left
-                        }
-                    };
-                    cx.notify();
-                });
-            });
+            .on_pane_toggle(|window, cx| NavigationView::toggle_pane(GALLERY_NAV_ID, window, cx))
+            .show_pane_toggle(self.nav_mode != NavPaneMode::Top);
 
         let transition_kind = nav_transition(
             self.prev_page as i32,
@@ -144,11 +136,12 @@ impl Render for GalleryApp {
                     .child(pages::render_page(self, window, cx)),
             );
 
-        let shell = navigation_view("gallery-nav", nav_items, self.page as usize)
+        let shell = navigation_view(GALLERY_NAV_ID, nav_items, self.page as usize)
             .mode(self.nav_mode)
             .pane_width(276.0)
             .window_title_bar(true)
             .search(search)
+            .on_search_open(move |window, cx| window.focus(&search_focus, cx))
             .content(page_content)
             .on_select(move |idx, _, cx| {
                 if let Some(entry) = ENTRIES.get(idx) {
@@ -203,7 +196,7 @@ fn main() {
                 appears_transparent: true,
                 traffic_light_position: None,
             }),
-            window_min_size: Some(size(px(820.0), px(540.0))),
+            window_min_size: Some(size(px(480.0), px(540.0))),
             ..Default::default()
         };
 

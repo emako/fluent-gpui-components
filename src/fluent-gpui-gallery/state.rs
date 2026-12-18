@@ -302,7 +302,7 @@ impl GalleryApp {
             prev_page: Page::Home,
             nav_is_back: false,
             history: Vec::new(),
-            nav_mode: NavPaneMode::Left,
+            nav_mode: NavPaneMode::Auto,
             settings_theme_open: false,
             settings_backdrop_open: false,
             segmented: Default::default(),

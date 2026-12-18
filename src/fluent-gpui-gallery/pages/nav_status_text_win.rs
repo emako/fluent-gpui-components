@@ -6,7 +6,9 @@ use fluent_gpui_components::{
     navigation_view, number_box, password_box, progress_bar, progress_ring, rgba_u32, selector_bar,
     slider, system_caption_height, tab_view, text_box, title_bar, with_tooltip,
 };
-use gpui::{AnyElement, Context, FontWeight, IntoElement, ParentElement, Styled, Window, div, px};
+use gpui::{
+    AnyElement, Context, Focusable, FontWeight, IntoElement, ParentElement, Styled, Window, div, px,
+};
 
 use crate::pages::home_settings::{example_plain, example_section, page_header};
 use crate::state::GalleryApp;
@@ -167,6 +169,7 @@ pub fn render_nav_view(
                 }),
         );
 
+    let search_focus = app.nav_demo_search.read(cx).focus_handle(cx);
     let search = auto_suggest_box("nv-demo-search", app.nav_demo_search.clone())
         .placeholder("Find a page")
         .suggestions(["Documents", "Favorites"])
@@ -210,6 +213,7 @@ pub fn render_nav_view(
         .back_enabled(app.nav_demo_sel != NAV_DEMO_HOME)
         .always_show_header(!app.nav_demo_hide_header)
         .search(search)
+        .on_search_open(move |window, cx| window.focus(&search_focus, cx))
         .page_header(page_hdr)
         .content_overlay(overlay)
         .content(body)

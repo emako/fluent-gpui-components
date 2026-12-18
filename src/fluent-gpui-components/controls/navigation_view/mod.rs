@@ -14,10 +14,13 @@ use crate::controls::primitives::{
     compute_popup_position, hairline_px, inner_border_surface_layer, step_popup_open_progress,
 };
 use crate::controls::scroll_viewer::scroll_viewer;
+use crate::controls::split_view::{
+    SplitViewDisplayMode, SplitViewGeometry, SplitViewPlacement, compute_split_geometry,
+};
 use crate::icon::font_icon;
 use crate::motion::{
     FluentAnimator, NavIndicatorAnchor, NavIndicatorFrame, NavIndicatorPlace, anim_key,
-    cubic_bezier, ease_out_cubic,
+    cubic_bezier,
 };
 use crate::theme::{ActiveFluentTheme, FluentThemeColors, metrics, rgba_bytes};
 
@@ -77,7 +80,8 @@ const NAV_FLY_MIN_W: f32 = 140.0;
 const NAV_FLY_MAX_W: f32 = 360.0;
 const NAV_FLY_MAX_H: f32 = 420.0;
 
-const NAV_PANE_ANIM_SECS: f64 = 0.250;
+// SplitView's ClosedCompactLeft <-> OpenInlineLeft transitions use the same duration.
+const NAV_PANE_ANIM_SECS: f64 = 0.200;
 const NAV_OVERLAY_OPEN_SECS: f64 = 0.350;
 const NAV_OVERLAY_CLOSE_SECS: f64 = 0.120;
 const NAV_EXPAND_SECS: f64 = 0.200;
@@ -119,6 +123,33 @@ enum NavDisplayMode {
 }
 
 impl NavDisplayMode {
+    fn left_geometry(
+        self,
+        open: bool,
+        progress: f32,
+        pane_w: f32,
+        root_w: f32,
+    ) -> SplitViewGeometry {
+        let mode = match self {
+            Self::Expanded => SplitViewDisplayMode::CompactInline,
+            Self::Compact => SplitViewDisplayMode::CompactOverlay,
+            Self::Minimal => SplitViewDisplayMode::Overlay,
+            Self::Top => unreachable!("top navigation has no left pane"),
+        };
+        let animating = if open { progress < 1.0 } else { progress > 0.0 };
+        compute_split_geometry(
+            mode,
+            SplitViewPlacement::Left,
+            open,
+            animating,
+            open,
+            progress,
+            pane_w,
+            NAV_PANE_COMPACT_W,
+            if root_w > 0.0 { root_w } else { pane_w },
+        )
+    }
+
     #[inline]
     fn is_overlay(self) -> bool {
         matches!(self, NavDisplayMode::Compact | NavDisplayMode::Minimal)
@@ -243,7 +274,7 @@ fn nav_header_ease_in(t: f32) -> f32 {
 }
 
 #[inline]
-fn nav_header_ease_out(t: f32) -> f32 {
+fn nav_inline_ease(t: f32) -> f32 {
     cubic_bezier(t.clamp(0.0, 1.0), 0.0, 0.35, 0.15, 1.0)
 }
 
@@ -437,6 +468,24 @@ struct NavViewStore {
 impl Global for NavViewStore {}
 
 impl NavViewStore {
+    fn toggle_pane(key: u64, window: &mut Window, cx: &mut App) {
+        let now = FluentAnimator::global(cx).now();
+        let animate = FluentAnimator::global(cx).animations_enabled();
+        let focus = Self::with_state(key, cx, |st| {
+            if !st.initialized || st.display_mode == NavDisplayMode::Top {
+                return None;
+            }
+            st.keyboard_focus = false;
+            st.pane_force_closed = st.pane_open;
+            st.set_pane_open(!st.pane_open, now, animate);
+            Some(st.focus_handle.clone())
+        });
+        if let Some(focus) = focus {
+            window.focus(&focus, cx);
+            FluentAnimator::schedule_frame(window, cx);
+        }
+    }
+
     fn with_state<R>(key: u64, cx: &mut App, f: impl FnOnce(&mut NavViewState) -> R) -> R {
         if cx.try_global::<Self>().is_none() {
             cx.set_global(Self::default());
@@ -522,6 +571,12 @@ impl NavigationView {
         self
     }
 
+    /// Toggle the pane of a rendered navigation view from an external title bar.
+    /// This preserves the configured display mode and does nothing in top navigation.
+    pub fn toggle_pane(id: impl Into<ElementId>, window: &mut Window, cx: &mut App) {
+        NavViewStore::toggle_pane(anim_key(&id.into()), window, cx);
+    }
+
     pub fn show_settings(mut self, show: bool) -> Self {
         self.show_settings = show;
         self
@@ -582,6 +637,7 @@ impl NavigationView {
         self
     }
 
+    /// Called when the search icon opens the pane. Focus the search input here.
     pub fn on_search_open(mut self, f: impl Fn(&mut Window, &mut App) + 'static) -> Self {
         self.on_search_open = Some(Rc::new(f));
         self
@@ -2041,12 +2097,12 @@ fn render_left_flyout(
 
 #[inline(never)]
 fn render_left_content_layer(
-    content_inset: f32,
+    geom: &SplitViewGeometry,
     content_grid: AnyElement,
     colors: &FluentThemeColors,
     window: &Window,
 ) -> AnyElement {
-    if content_inset < 0.5 {
+    if geom.content_x < 0.5 {
         return div()
             .flex_1()
             .w_full()
@@ -2064,8 +2120,6 @@ fn render_left_content_layer(
         .flex_1()
         .h_full()
         .rounded_tl(content_radius)
-        .pt(hairline)
-        .pl(hairline)
         .overflow_hidden()
         .child(inner_border_surface_layer(
             colors.layer_default,
@@ -2083,7 +2137,17 @@ fn render_left_content_layer(
                 bottom: false,
             },
         ))
-        .child(content_grid)
+        // Keep the surface flush with the right edge while translating the page
+        // at its final width, matching SplitView's ContentTransform.
+        .child(
+            div()
+                .absolute()
+                .top(hairline)
+                .left(hairline)
+                .right(px(-geom.content_tx))
+                .bottom_0()
+                .child(content_grid),
+        )
         .into_any_element()
 }
 
@@ -2120,13 +2184,7 @@ fn render_left_toggle_row(
             cx.stop_propagation();
         })
         .on_click(move |_, window, cx| {
-            let now = FluentAnimator::global(cx).now();
-            let anim_on = FluentAnimator::global(cx).animations_enabled();
-            NavViewStore::with_state(key, cx, |st| {
-                st.pane_force_closed = st.pane_open;
-                st.set_pane_open(!st.pane_open, now, anim_on);
-            });
-            FluentAnimator::schedule_frame(window, cx);
+            NavViewStore::toggle_pane(key, window, cx);
         });
 
     let mut toggle_row = div()
@@ -2206,13 +2264,12 @@ fn render_left_mode(
         cx,
     );
 
-    let open_pane_w = if snap.root_w > 0.0 {
-        snap.root_w.min(view.pane_width)
-    } else {
-        view.pane_width
-    };
-    let compact_anim_w =
-        NAV_PANE_COMPACT_W + snap.pane_progress * (open_pane_w - NAV_PANE_COMPACT_W);
+    let geom = snap.display_mode.left_geometry(
+        snap.pane_open,
+        snap.pane_progress,
+        view.pane_width,
+        snap.root_w,
+    );
 
     let mut main_list = div()
         .relative()
@@ -2374,16 +2431,11 @@ fn render_left_mode(
         .flex_1()
         .child(main_list);
 
-    let pane_flow_w = if is_minimal {
-        open_pane_w
-    } else if is_overlay {
-        if snap.pane_open || snap.pane_progress > 0.001 {
-            open_pane_w
-        } else {
-            NAV_PANE_COMPACT_W
-        }
+    // Lay out the search box and labels once at the target width and animate the clip.
+    let pane_flow_w = if closed_compact {
+        NAV_PANE_COMPACT_W
     } else {
-        compact_anim_w
+        geom.open_w
     };
     let pane_top_reserve = if !view.window_title_bar {
         back_row_h + NAV_TOGGLE_ROW_H
@@ -2501,33 +2553,24 @@ fn render_left_mode(
         view.content,
     );
 
-    let content_inset = if is_minimal {
-        0.0
-    } else if is_overlay {
-        NAV_PANE_COMPACT_W
-    } else {
-        compact_anim_w
-    };
     let content_top_pad = if is_minimal && !view.window_title_bar && !show_page_header {
         NAV_TOGGLE_H + NAV_GRID_MARGIN_Y
     } else {
         0.0
     };
-    let content_layer = render_left_content_layer(content_inset, content_grid, colors, window);
+    let content_layer = render_left_content_layer(&geom, content_grid, colors, window);
 
     let mut stage = div()
         .relative()
         .flex_1()
         .min_h(px(0.0))
         .w_full()
-        .overflow_hidden();
-
-    if is_overlay {
-        stage = stage.child(
+        .overflow_hidden()
+        .child(
             div()
                 .absolute()
                 .top(px(content_top_pad))
-                .left(px(content_inset))
+                .left(px(geom.content_x + geom.content_tx))
                 .right_0()
                 .bottom_0()
                 .flex()
@@ -2535,11 +2578,9 @@ fn render_left_mode(
                 .child(content_layer),
         );
 
-        let (pane_x, pane_clip_w) = if is_minimal {
-            ((snap.pane_progress - 1.0) * open_pane_w, open_pane_w)
-        } else {
-            (0.0, compact_anim_w)
-        };
+    if is_overlay {
+        let pane_x = geom.pane_x + geom.pane_tx;
+        let pane_clip_w = geom.pane_w;
         let pane_right = (pane_x + pane_clip_w).max(0.0);
 
         if snap.pane_open {
@@ -2582,7 +2623,8 @@ fn render_left_mode(
                 .child(pane_inner);
             if pane_solid {
                 pane_box = pane_box
-                    .bg(colors.solid_background)
+                    // WinUI AcrylicInAppFillColorDefaultBrush fallback.
+                    .bg(colors.flyout_background)
                     .border_r_1()
                     .border_color(colors.divider_stroke_default);
             }
@@ -2606,17 +2648,16 @@ fn render_left_mode(
             }
         }
     } else {
-        stage = stage
-            .flex()
-            .child(
-                div()
-                    .w(px(compact_anim_w))
-                    .h_full()
-                    .flex_shrink_0()
-                    .overflow_hidden()
-                    .child(pane_inner),
-            )
-            .child(content_layer);
+        stage = stage.child(
+            div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .w(px(geom.pane_w))
+                .h_full()
+                .overflow_hidden()
+                .child(pane_inner),
+        );
     }
 
     if !view.window_title_bar {
@@ -2747,7 +2788,6 @@ impl RenderOnce for NavigationView {
         }
 
         let requested_mode = self.mode;
-        let window_title_bar = self.window_title_bar;
         let has_external_toggle = self.on_toggle_group.is_some();
 
         let (snap, any_anim_active) = NavViewStore::with_state(key, cx, |st| {
@@ -2768,33 +2808,16 @@ impl RenderOnce for NavigationView {
                     st.pane_force_closed = false;
                 }
                 if st.display_mode != new_display {
-                    let inline_toggle = window_title_bar
-                        && matches!(
-                            (st.display_mode, new_display),
-                            (NavDisplayMode::Expanded, NavDisplayMode::Compact)
-                                | (NavDisplayMode::Compact, NavDisplayMode::Expanded)
-                        );
                     let keep_open = new_display == NavDisplayMode::Compact
                         && st.display_mode == NavDisplayMode::Minimal
                         && st.pane_open;
                     st.display_mode = new_display;
                     st.pane_open = keep_open
                         || (new_display == NavDisplayMode::Expanded && !st.pane_force_closed);
-                    if inline_toggle {
-                        st.pane_progress.to(
-                            if st.pane_open { 1.0 } else { 0.0 },
-                            NAV_PANE_ANIM_SECS,
-                            now,
-                            animate,
-                        );
-                        st.sync_labels_visible(now, animate);
-                    } else {
-                        st.pane_progress.snap(if st.pane_open { 1.0 } else { 0.0 });
-                        st.labels_visible =
-                            new_display == NavDisplayMode::Top || !st.closed_compact();
-                        st.header_opacity
-                            .snap(if st.labels_visible { 1.0 } else { 0.0 });
-                    }
+                    st.pane_progress.snap(if st.pane_open { 1.0 } else { 0.0 });
+                    st.labels_visible = !st.closed_compact();
+                    st.header_opacity
+                        .snap(if st.labels_visible { 1.0 } else { 0.0 });
                     st.flyout_owner = NavFlyoutOwner::None;
                 } else if requested_changed
                     && new_display == NavDisplayMode::Expanded
@@ -2807,14 +2830,14 @@ impl RenderOnce for NavigationView {
             let pane_ease = if st.display_mode.is_overlay() {
                 nav_overlay_ease
             } else {
-                ease_out_cubic
+                nav_inline_ease
             };
             let mut active = st.pane_progress.tick(now, pane_ease);
             st.sync_labels_visible(now, animate);
             let hdr_ease = if st.header_opacity.target > 0.5 {
                 nav_header_ease_in
             } else {
-                nav_header_ease_out
+                nav_inline_ease
             };
             active |= st.header_opacity.tick(now, hdr_ease);
 
@@ -2902,6 +2925,42 @@ pub fn navigation_view(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn expanded_pane_moves_the_page_without_reflowing_it_each_frame() {
+        for open in [true, false] {
+            for progress in [0.0, 0.5, 1.0] {
+                let geom = NavDisplayMode::Expanded.left_geometry(open, progress, 276.0, 1160.0);
+                assert_eq!(geom.pane_w, 48.0 + progress * 228.0);
+                assert_eq!(geom.content_x + geom.content_tx, geom.pane_w);
+                assert_eq!(geom.content_w, if open { 884.0 } else { 1112.0 });
+            }
+        }
+    }
+
+    #[test]
+    fn overlay_panes_leave_the_page_stationary_during_open_and_close() {
+        for open in [true, false] {
+            for progress in [0.0, 0.5, 1.0] {
+                let compact = NavDisplayMode::Compact.left_geometry(open, progress, 276.0, 900.0);
+                assert_eq!(
+                    (compact.content_x, compact.content_tx, compact.content_w),
+                    (48.0, 0.0, 852.0)
+                );
+                assert_eq!(compact.pane_w, 48.0 + progress * 228.0);
+
+                let minimal = NavDisplayMode::Minimal.left_geometry(open, progress, 276.0, 500.0);
+                assert_eq!(
+                    (minimal.content_x, minimal.content_tx, minimal.content_w),
+                    (0.0, 0.0, 500.0)
+                );
+                assert_eq!(
+                    minimal.pane_x + minimal.pane_tx + minimal.pane_w,
+                    progress * 276.0
+                );
+            }
+        }
+    }
 
     #[test]
     fn adaptive_breakpoints_match_flux_nav_view_c() {
