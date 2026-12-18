@@ -3,6 +3,7 @@ name: Release Gallery
 on:
   push:
     tags:
+      - '[0-9]*'
       - 'v*'
 
 permissions:
@@ -32,7 +33,7 @@ jobs:
         run: |
           $tag = $env:GITHUB_REF_NAME
           $options = @()
-          if ($tag -match '^v\d+\.\d+\.\d+-') {
+          if ($tag -match '^v?\d+\.\d+\.\d+-') {
             $options += '--prerelease'
           }
           gh release create $tag $env:ARCHIVE --verify-tag --generate-notes --title $tag @options

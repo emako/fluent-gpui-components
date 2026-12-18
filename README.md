@@ -40,16 +40,18 @@ Those checkouts are pinned in `.gitmodules`:
 
 ## Gallery releases
 
-Push a new `v*` tag on the commit you want to release. For example, to publish `v0.1.0` from HEAD, run
+Push a new tag starting with a digit or `v` on the commit you want to release.
+For example, to publish `0.1.0` from HEAD, run
 
 ```powershell
-git tag v0.1.0
-git push origin v0.1.0
+git tag 0.1.0
+git push origin 0.1.0
 ```
 
 GitHub Actions builds the Windows x64 gallery and publishes a GitHub Release with generated
 notes and `fluent-gpui-gallery-windows-x64.zip` containing the executable and license.
-Tags such as `v0.1.0-rc.1` produce prereleases. Moving or deleting a tag skips publication.
+Tags such as `0.1.0-rc.1` and `v0.1.0-rc.1` produce prereleases.
+Moving or deleting a tag skips publication.
 
 ## Using the library
 
