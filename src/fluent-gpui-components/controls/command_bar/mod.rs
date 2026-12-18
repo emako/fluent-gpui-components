@@ -7,6 +7,7 @@ use gpui::{
     StatefulInteractiveElement, Styled, Window, anchored, deferred, div, point, px, size,
 };
 
+use crate::controls::animated_icon::copy::action_icon;
 use crate::controls::primitives::{
     anchor_bounds_tracker, control_chrome_layer, inner_border_surface_layer,
 };
@@ -737,6 +738,8 @@ fn render_primary_item(
                 inner_box = inner_box.bg(fill);
             }
             slot = slot.child(inner_box);
+            let (mut slot, glyph) =
+                action_icon(slot, icon.clone(), ABB_ICON, fg, is_enabled, window, cx);
 
             // Icon + label placement matching `abb_icon` & `abb_label` (`flux_cmdbar_record.c:70-97`).
             match view {
@@ -752,7 +755,7 @@ fn render_primary_item(
                                 .flex()
                                 .items_center()
                                 .justify_center()
-                                .child(font_icon(icon.clone()).size(ABB_ICON).color(fg)),
+                                .child(glyph),
                         )
                         .child(
                             div()
@@ -779,7 +782,7 @@ fn render_primary_item(
                                 .flex()
                                 .items_center()
                                 .justify_center()
-                                .child(font_icon(icon.clone()).size(ABB_ICON).color(fg)),
+                                .child(glyph),
                         )
                         .child(
                             div()
@@ -807,7 +810,7 @@ fn render_primary_item(
                             .flex()
                             .items_center()
                             .justify_center()
-                            .child(font_icon(icon.clone()).size(ABB_ICON).color(fg)),
+                            .child(glyph),
                     );
                 }
             }

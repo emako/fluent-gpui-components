@@ -603,7 +603,8 @@ pub const ENTRIES: [Entry; 65] = [
     },
 ];
 
-pub const ALIASES: [(Page, &str); 14] = [
+pub const ALIASES: [(Page, &str); 15] = [
+    (Page::Button, "CopyButton"),
     (Page::Segmented, "Segment"),
     (Page::SettingsControls, "SettingsCard"),
     (Page::SettingsControls, "SettingCard"),
@@ -731,6 +732,7 @@ mod tests {
             assert_eq!(entry.page as usize, index);
         }
         assert_eq!(find("Settings"), Some(Page::Settings));
+        assert_eq!(find("CopyButton"), Some(Page::Button));
         assert_eq!(find("Segment"), Some(Page::Segmented));
         for name in [
             "SettingsCard",

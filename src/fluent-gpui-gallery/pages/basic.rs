@@ -1,10 +1,10 @@
 use fluent_gpui_components::{
     ButtonStyle, CheckState, FluentAnimator, MenuFlyout, MenuFlyoutEntry, PopupAnimStyle,
     PopupPlacement, SliderSnap, TickPlacement, anchor_bounds_tracker, anim_key, button, checkbox,
-    color_picker, combo_box, compute_popup_position, dropdown_button,
+    color_picker, combo_box, compute_popup_position, copy_button, dropdown_button,
     eval_popup_menu_frame_directed, hyperlink_button, icon_button, menu_flyout, radio_button,
     radio_buttons, rating_control, repeat_button, rgb_bytes, slider, split_button,
-    step_popup_open_progress, toggle_button, toggle_split_button, toggle_switch,
+    step_popup_open_progress, toggle_button, toggle_split_button, toggle_switch, with_tooltip,
 };
 use gpui::{
     AnyElement, Context, ElementId, InteractiveElement, IntoElement, ParentElement, Styled, Window,
@@ -139,6 +139,20 @@ pub fn render_button(app: &GalleryApp, w: &mut Window, cx: &mut Context<GalleryA
                 .child(icon_button("btn-ico", "Heart").style(ButtonStyle::Default))
                 .child(button("btn-dis", "Disabled").enabled(false)),
             Some(format!("Clicks: {}", app.btn_clicks)),
+        ))
+        .child(example_section(
+            "CopyButton",
+            div()
+                .flex()
+                .items_center()
+                .gap(px(12.0))
+                .child("Fluent GPUI Gallery")
+                .child(with_tooltip(
+                    "btn-copy-tip",
+                    copy_button("btn-copy", "Fluent GPUI Gallery"),
+                    "Copy to clipboard",
+                )),
+            None,
         ))
         .child(example_section(
             "ToggleButton, RepeatButton, and HyperlinkButton.",

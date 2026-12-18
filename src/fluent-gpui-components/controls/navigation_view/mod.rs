@@ -2,12 +2,14 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, BorderStyle, Bounds, Corners, Edges, ElementId, FocusHandle, FontWeight,
+    AnyElement, App, BorderStyle, Bounds, Corners, Div, Edges, ElementId, FocusHandle, FontWeight,
     Global, Hsla, InteractiveElement, IntoElement, KeyDownEvent, MouseButton, ParentElement,
-    Pixels, RenderOnce, SharedString, StatefulInteractiveElement, Styled, Window, anchored, canvas,
-    deferred, div, linear_color_stop, linear_gradient, point, px, quad,
+    Pixels, RenderOnce, SharedString, Stateful, StatefulInteractiveElement, Styled, Window,
+    anchored, canvas, deferred, div, linear_color_stop, linear_gradient, point,
+    prelude::FluentBuilder, px, quad,
 };
 
+use crate::controls::animated_icon::NavGlyph;
 use crate::controls::interaction::{focus_ring_overlay, measure_text_w, up_down_chevron_canvas};
 use crate::controls::primitives::{
     POPUP_FLYOUT_OFFSET_DIP, PopupAnimStyle, PopupPlacement, anchor_bounds_tracker,
@@ -972,6 +974,8 @@ fn build_back_or_close_btn(
     back_enabled: bool,
     colors: &FluentThemeColors,
     on_back: Option<ClickCallback>,
+    window: &mut Window,
+    cx: &mut App,
 ) -> AnyElement {
     let btn_id = ElementId::Name(
         format!("{id_str}-{}", if is_close { "close-pane" } else { "back" }).into(),
@@ -992,10 +996,10 @@ fn build_back_or_close_btn(
         .flex()
         .items_center()
         .justify_center()
-        .flex_shrink_0()
-        .child(font_icon("Back").size(NAV_ICON_GLYPH).color(fg));
+        .flex_shrink_0();
     if enabled {
-        btn = btn
+        btn = NavGlyph::Back
+            .button(btn, fg, window, cx)
             .hover(move |s| s.bg(hover_bg))
             .active(move |s| s.bg(active_bg))
             .on_mouse_down(MouseButton::Left, |_, _, cx| {
@@ -1014,6 +1018,8 @@ fn build_back_or_close_btn(
                     cb(window, cx);
                 }
             });
+    } else {
+        btn = btn.child(NavGlyph::Back.disabled(fg));
     }
     btn.into_any_element()
 }
@@ -1045,6 +1051,40 @@ fn build_content_grid(
             .children(body),
     )
     .into_any_element()
+}
+
+fn nav_item_icon(
+    button: Stateful<Div>,
+    icon: &SharedString,
+    color: Hsla,
+    window: &mut Window,
+    cx: &mut App,
+) -> (Stateful<Div>, AnyElement) {
+    match icon.as_ref() {
+        "Settings" | "settings" => NavGlyph::Settings.bind(button, color, window, cx),
+        "GlobalNavButton" => NavGlyph::Menu.bind(button, color, window, cx),
+        _ => (
+            button,
+            font_icon(icon.clone())
+                .size(NAV_ICON_GLYPH)
+                .color(color)
+                .into_any_element(),
+        ),
+    }
+}
+
+fn track_chevron(button: Stateful<Div>, key: u64) -> Stateful<Div> {
+    button
+        .on_hover(move |h, w, cx| FluentAnimator::set_hovered(key, *h, w, cx))
+        .on_mouse_down(MouseButton::Left, move |_, w, cx| {
+            FluentAnimator::set_pressed(key, true, w, cx)
+        })
+        .on_mouse_up(MouseButton::Left, move |_, w, cx| {
+            FluentAnimator::set_pressed(key, false, w, cx)
+        })
+        .on_mouse_up_out(MouseButton::Left, move |_, w, cx| {
+            FluentAnimator::set_pressed(key, false, w, cx)
+        })
 }
 
 #[inline(never)]
@@ -1118,11 +1158,8 @@ fn render_top_primary_item(
         .active(move |s| s.bg(active_bg));
 
     if let Some(icon) = &item.icon {
-        btn_inner = btn_inner.child(
-            font_icon(icon.clone())
-                .size(NAV_ICON_GLYPH)
-                .color(colors.text_primary),
-        );
+        let (button, glyph) = nav_item_icon(btn_inner, icon, colors.text_primary, window, cx);
+        btn_inner = button.child(glyph);
     }
     if !item.label.is_empty() {
         btn_inner = btn_inner.child(
@@ -1135,7 +1172,7 @@ fn render_top_primary_item(
         );
     }
     if has_kids {
-        btn_inner = btn_inner.child(up_down_chevron_canvas(
+        btn_inner = track_chevron(btn_inner, chev_key).child(up_down_chevron_canvas(
             chev_frame,
             colors.text_secondary,
             16.0,
@@ -1206,6 +1243,8 @@ fn render_top_footer_item(
     item: &NavItem,
     colors: &FluentThemeColors,
     on_select: Option<IndexCallback>,
+    window: &mut Window,
+    cx: &mut App,
 ) -> AnyElement {
     if item.kind == NavKind::FooterHeader {
         return div()
@@ -1237,11 +1276,8 @@ fn render_top_footer_item(
         .hover(move |s| s.bg(hover_bg))
         .active(move |s| s.bg(active_bg));
     if let Some(icon) = &item.icon {
-        btn_inner = btn_inner.child(
-            font_icon(icon.clone())
-                .size(NAV_ICON_GLYPH)
-                .color(colors.text_primary),
-        );
+        let (button, glyph) = nav_item_icon(btn_inner, icon, colors.text_primary, window, cx);
+        btn_inner = button.child(glyph);
     }
     if !item.label.is_empty() {
         btn_inner = btn_inner.child(
@@ -1553,6 +1589,8 @@ fn render_top_mode(
             view.back_enabled,
             colors,
             view.on_back.clone(),
+            window,
+            cx,
         ));
     }
     if let Some(hdr) = view.pane_header_slot {
@@ -1634,6 +1672,8 @@ fn render_top_mode(
             &view.items[idx],
             colors,
             view.on_select.clone(),
+            window,
+            cx,
         ));
     }
 
@@ -1659,11 +1699,7 @@ fn render_top_mode(
                         .justify_center()
                         .hover(move |s| s.bg(hover_bg))
                         .active(move |s| s.bg(active_bg))
-                        .child(
-                            font_icon("Settings")
-                                .size(NAV_ICON_GLYPH)
-                                .color(colors.text_primary),
-                        ),
+                        .map(|b| NavGlyph::Settings.button(b, colors.text_primary, window, cx)),
                 )
                 .child(nav_indicator_layer(
                     key,
@@ -1808,6 +1844,8 @@ fn render_left_item_row(
         .overflow_hidden();
 
     if let Some(icon) = &item.icon {
+        let (button, glyph) = nav_item_icon(row, icon, colors.text_primary, window, cx);
+        row = button;
         left = left.child(
             div()
                 .w(px(NAV_ICON_BOX))
@@ -1816,11 +1854,7 @@ fn render_left_item_row(
                 .items_center()
                 .justify_center()
                 .flex_shrink_0()
-                .child(
-                    font_icon(icon.clone())
-                        .size(NAV_ICON_GLYPH)
-                        .color(colors.text_primary),
-                ),
+                .child(glyph),
         );
     }
 
@@ -1845,7 +1879,7 @@ fn render_left_item_row(
     row = row.child(left);
 
     if has_children && show_label {
-        row = row.child(
+        row = track_chevron(row, chev_key).child(
             div()
                 .w(px(28.0))
                 .h_full()
@@ -2161,6 +2195,8 @@ fn render_left_toggle_row(
     pane_title: Option<SharedString>,
     header_opacity: f32,
     colors: &FluentThemeColors,
+    window: &mut Window,
+    cx: &mut App,
 ) -> AnyElement {
     let hover_bg = colors.subtle_fill_secondary;
     let active_bg = colors.subtle_fill_tertiary;
@@ -2175,11 +2211,7 @@ fn render_left_toggle_row(
         .flex_shrink_0()
         .hover(move |s| s.bg(hover_bg))
         .active(move |s| s.bg(active_bg))
-        .child(
-            font_icon("GlobalNavButton")
-                .size(NAV_ICON_GLYPH)
-                .color(colors.text_primary),
-        )
+        .map(|b| NavGlyph::Menu.button(b, colors.text_primary, window, cx))
         .on_mouse_down(MouseButton::Left, |_, _, cx| {
             cx.stop_propagation();
         })
@@ -2483,11 +2515,7 @@ fn render_left_mode(
                             .justify_center()
                             .hover(move |s| s.bg(hover_bg))
                             .active(move |s| s.bg(active_bg))
-                            .child(
-                                font_icon("Search")
-                                    .size(NAV_ICON_GLYPH)
-                                    .color(colors.text_primary),
-                            )
+                            .map(|b| NavGlyph::Find.button(b, colors.text_primary, window, cx))
                             .on_click(move |_, window, cx| {
                                 let now = FluentAnimator::global(cx).now();
                                 let anim_on = FluentAnimator::global(cx).animations_enabled();
@@ -2675,6 +2703,8 @@ fn render_left_mode(
                         view.back_enabled,
                         colors,
                         view.on_back.clone(),
+                        window,
+                        cx,
                     )),
             );
         }
@@ -2690,6 +2720,8 @@ fn render_left_mode(
             view.pane_title,
             snap.header_opacity,
             colors,
+            window,
+            cx,
         ));
     }
 

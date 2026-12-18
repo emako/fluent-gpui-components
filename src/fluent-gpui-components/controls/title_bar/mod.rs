@@ -8,6 +8,7 @@ use gpui::{
     canvas, div, px,
 };
 
+use crate::controls::animated_icon::NavGlyph;
 use crate::controls::interaction::{control_hover_press, focus_ring_overlay, measure_text_w};
 use crate::controls::tooltip::with_tooltip;
 use crate::icon::font_icon;
@@ -782,12 +783,11 @@ impl RenderOnce for TitleBar {
                 .bg(anim_bg)
                 .flex()
                 .items_center()
-                .justify_center()
-                .child(font_icon("Back").size(16.0).color(anim_fg));
-
+                .justify_center();
             if enabled {
                 let on_back_kb = self.on_back.clone();
-                back_btn = back_btn
+                back_btn = NavGlyph::Back
+                    .button(back_btn, anim_fg, window, cx)
                     .track_focus(&back_fh)
                     .tab_stop(true)
                     .on_hover(move |&h, w, cx| {
@@ -830,7 +830,7 @@ impl RenderOnce for TitleBar {
                 }
                 left = left.child(with_tooltip(format!("{id_str}-back-tt"), back_btn, "Back"));
             } else {
-                left = left.child(back_btn);
+                left = left.child(back_btn.child(NavGlyph::Back.disabled(anim_fg)));
             }
         }
 
@@ -899,8 +899,8 @@ impl RenderOnce for TitleBar {
                             cb(w, cx);
                         }
                     }
-                })
-                .child(font_icon("GlobalNavButton").size(16.0).color(anim_fg));
+                });
+            pane_btn = NavGlyph::Menu.button(pane_btn, anim_fg, window, cx);
 
             if let Some(cb) = self.on_pane_toggle {
                 pane_btn = pane_btn.on_click(move |_, w, cx| cb(w, cx));

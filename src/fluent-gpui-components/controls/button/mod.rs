@@ -6,9 +6,9 @@ use gpui::{
     StatefulInteractiveElement, Styled, Window, div, px,
 };
 
+use crate::controls::animated_icon::copy::action_icon;
 use crate::controls::interaction::click_target;
 use crate::controls::primitives::control_chrome_layer;
-use crate::icon::font_icon;
 use crate::motion::{ANIM_FAST_SECS, Easing, FluentAnimator, anim_key};
 use crate::theme::{ActiveFluentTheme, metrics};
 
@@ -271,6 +271,19 @@ impl RenderOnce for Button {
             el = el.h(px(h)).min_h(px(h));
         }
 
+        if let Some(icon) = self.icon {
+            let (button, glyph) = action_icon(
+                el,
+                icon,
+                16.0,
+                fg,
+                self.enabled && self.on_click.is_some(),
+                window,
+                cx,
+            );
+            el = button.child(glyph);
+        }
+
         if self.enabled {
             el = click_target(el, key, window, cx).role(Role::Button);
             if let Some(cb) = self.on_click {
@@ -278,9 +291,6 @@ impl RenderOnce for Button {
             }
         }
 
-        if let Some(icon) = self.icon {
-            el = el.child(font_icon(icon).size(16.0).color(fg));
-        }
         if !self.label.is_empty() {
             el = el.child(self.label);
         }
@@ -297,6 +307,17 @@ fn button_ink_key(id: &ElementId) -> u64 {
     id.hash(&mut hasher);
     "ink".hash(&mut hasher);
     hasher.finish()
+}
+
+/// Copy text to the clipboard and play the WinUI Gallery success animation.
+pub fn copy_button(id: impl Into<ElementId>, text: impl Into<SharedString>) -> Button {
+    let text = text.into();
+    icon_button(id, "Copy")
+        .width(30.0)
+        .height(30.0)
+        .on_click(move |_, cx| {
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string(text.to_string()));
+        })
 }
 
 pub fn icon_button(id: impl Into<ElementId>, icon: impl Into<SharedString>) -> Button {
