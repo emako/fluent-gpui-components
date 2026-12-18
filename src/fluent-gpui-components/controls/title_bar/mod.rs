@@ -436,10 +436,16 @@ fn width_observer(key: u64, slot: u8) -> AnyElement {
         .inset_0()
         .child(
             canvas(
-                move |bounds: Bounds<Pixels>, _w, cx| {
+                move |bounds: Bounds<Pixels>, window, cx| {
                     let w = f32::from(bounds.size.width);
                     TitleBarStore::with_state(key, cx, |st| match slot {
-                        0 => st.bar_width = w,
+                        0 => {
+                            if st.bar_width != w {
+                                st.bar_width = w;
+                                // Reconsider the subtitle even on the last frame of a resize.
+                                window.request_animation_frame();
+                            }
+                        }
                         1 => st.left_slot_w = w,
                         2 => st.center_slot_w = w,
                         3 => st.right_slot_w = w,
@@ -712,6 +718,7 @@ impl RenderOnce for TitleBar {
             0.0
         };
         let right_header_x = bar_width - caption_w - trailing_extent - right_header_extent;
+        let subtitle_fits = bar_width <= 0.0 || title_x + text_extent <= right_header_x;
         let compact_text = titlebar_should_compact_text(
             bar_width,
             title_x,
@@ -728,7 +735,7 @@ impl RenderOnce for TitleBar {
             .h_full()
             .flex()
             .items_center()
-            .flex_shrink_0()
+            .min_w(px(0.0))
             .pl(px(if integrated { 0.0 } else { 2.0 }));
 
         if self.show_back {
@@ -969,11 +976,10 @@ impl RenderOnce for TitleBar {
                     .text_size(px(TB_TEXT_SIZE))
                     .font_weight(FontWeight::NORMAL)
                     .text_color(title_ink)
-                    .whitespace_nowrap()
-                    .text_ellipsis()
+                    .truncate()
                     .child(self.title),
             );
-            if let Some(sub) = self.subtitle.filter(|s| !s.is_empty()) {
+            if let Some(sub) = self.subtitle.filter(|s| subtitle_fits && !s.is_empty()) {
                 text_row = text_row.child(
                     div()
                         .ml(px(TB_TITLE_MARGIN))
@@ -981,8 +987,7 @@ impl RenderOnce for TitleBar {
                         .text_size(px(TB_TEXT_SIZE))
                         .font_weight(FontWeight::NORMAL)
                         .text_color(subtitle_ink)
-                        .whitespace_nowrap()
-                        .text_ellipsis()
+                        .truncate()
                         .child(sub),
                 );
             } else {
@@ -1025,7 +1030,7 @@ impl RenderOnce for TitleBar {
             center = center.child(make_drag_spacer(integrated));
         }
 
-        // Right cluster: `[right_header] [48px drag reserve] [trailing] [8px margin] [Min] [Max] [Close]`
+        // Right cluster: `[right_header] [48px drag reserve] [trailing] [8px margin]`
         let mut right = div().h_full().flex().items_center().flex_shrink_0();
         if let Some(right_hdr) = self.right_header_slot {
             right = right.child(
@@ -1063,6 +1068,29 @@ impl RenderOnce for TitleBar {
             );
             right = right.child(gap);
         }
+
+        // Only application content may shrink or clip. Reserve the caption hit targets
+        // in the current layout, even before the first slot measurements arrive.
+        let content = div()
+            .flex_1()
+            .min_w(px(0.0))
+            .h_full()
+            .flex()
+            .items_center()
+            .overflow_hidden()
+            .child(left)
+            .child(center)
+            .child(right);
+        let mut root = div()
+            .id(self.id)
+            .relative()
+            .w_full()
+            .h(px(height))
+            .flex()
+            .items_center()
+            .flex_shrink_0()
+            .child(width_observer(key, 0))
+            .child(content);
 
         if integrated {
             let idle_cap_fg = if inactive {
@@ -1203,7 +1231,12 @@ impl RenderOnce for TitleBar {
                 .on_click(|_, window, _| window.remove_window())
                 .child(font_icon("ChromeClose").size(10.0).color(cls_anim_fg));
 
-            right = right
+            let captions = div()
+                .w(px(caption_w))
+                .h_full()
+                .flex()
+                .flex_shrink_0()
+                .items_center()
                 .child(with_tooltip(
                     format!("{id_str}-min-tt"),
                     min_btn,
@@ -1215,21 +1248,8 @@ impl RenderOnce for TitleBar {
                     close_btn,
                     "Close",
                 ));
+            root = root.child(captions);
         }
-
-        let root = div()
-            .id(self.id)
-            .relative()
-            .w_full()
-            .h(px(height))
-            .flex()
-            .items_center()
-            .justify_between()
-            .flex_shrink_0()
-            .child(width_observer(key, 0))
-            .child(left)
-            .child(center)
-            .child(right);
 
         #[cfg(target_os = "windows")]
         let root = if integrated {
