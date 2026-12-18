@@ -1,0 +1,38 @@
+name: Release Gallery
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    if: github.event.created
+    runs-on: windows-2025
+    env:
+      ARCHIVE: fluent-gpui-gallery-windows-x64.zip
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build Gallery for Windows x64
+        run: cargo build --locked --release -p fluent-gpui-gallery
+
+      - name: Package Gallery
+        run: |
+          Compress-Archive -LiteralPath target/release/fluent-gpui-gallery.exe, LICENSE -DestinationPath $env:ARCHIVE
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = $env:GITHUB_REF_NAME
+          $options = @()
+          if ($tag -match '^v\d+\.\d+\.\d+-') {
+            $options += '--prerelease'
+          }
+          gh release create $tag $env:ARCHIVE --verify-tag --generate-notes --title $tag @options

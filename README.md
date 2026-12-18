@@ -38,6 +38,19 @@ Those checkouts are pinned in `.gitmodules`:
 | `vendor/fluxent` | https://github.com/Project-Xent/fluxent.git | `330985260e9c735ed247e0198edee0d9d5a704de` |
 | `vendor/oxent` | https://github.com/Project-Xent/oxent.git | `48ba926ac749d5b2f8b49e89b4122c69305c81db` |
 
+## Gallery releases
+
+Push a new `v*` tag on the commit you want to release. For example, to publish `v0.1.0` from HEAD, run
+
+```powershell
+git tag v0.1.0
+git push origin v0.1.0
+```
+
+GitHub Actions builds the Windows x64 gallery and publishes a GitHub Release with generated
+notes and `fluent-gpui-gallery-windows-x64.zip` containing the executable and license.
+Tags such as `v0.1.0-rc.1` produce prereleases. Moving or deleting a tag skips publication.
+
 ## Using the library
 
 ```toml
