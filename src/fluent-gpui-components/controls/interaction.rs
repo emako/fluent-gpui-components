@@ -3,11 +3,11 @@ use std::cell::Cell;
 use gpui::{
     AnyElement, App, BorderStyle, Bounds, Corners, Div, Edges, FocusHandle, Font, FontFeatures,
     FontStyle, FontWeight, Hsla, InteractiveElement, IntoElement, MouseButton, ParentElement,
-    PathBuilder, Pixels, SharedString, Stateful, StatefulInteractiveElement, Styled, TextRun,
-    Window, canvas, div, point, px, quad,
+    Pixels, SharedString, Stateful, StatefulInteractiveElement, Styled, TextRun, Window, canvas,
+    div, point, px, quad,
 };
 
-use crate::motion::{FluentAnimator, chevron};
+use crate::motion::FluentAnimator;
 use crate::theme::{ActiveFluentTheme, metrics};
 use crate::typography::UI_FONT_FAMILY;
 
@@ -186,23 +186,15 @@ pub(crate) fn up_down_chevron_canvas(
     width: f32,
     height: f32,
 ) -> AnyElement {
-    canvas(
-        |_bounds, _w, _cx| (),
-        move |bounds, _, window, _cx| {
-            let cx_pt = f32::from(bounds.origin.x) + f32::from(bounds.size.width) * 0.5;
-            let cy_pt = f32::from(bounds.origin.y) + f32::from(bounds.size.height) * 0.5;
-            let pts = chevron::up_down_points(frame, cx_pt, cy_pt, 1.0);
-            let mut pb = PathBuilder::stroke(px(1.15));
-            pb.move_to(point(px(pts[0].0), px(pts[0].1)));
-            pb.line_to(point(px(pts[1].0), px(pts[1].1)));
-            pb.line_to(point(px(pts[2].0), px(pts[2].1)));
-            if let Ok(path) = pb.build() {
-                window.paint_path(path, color);
-            }
-        },
-    )
-    .w(px(width))
-    .h(px(height))
-    .flex_shrink_0()
-    .into_any_element()
+    div()
+        .w(px(width))
+        .h(px(height))
+        .flex()
+        .items_center()
+        .justify_center()
+        .flex_shrink_0()
+        .child(crate::controls::animated_icon::up_down_icon(
+            frame, color, 12.0,
+        ))
+        .into_any_element()
 }

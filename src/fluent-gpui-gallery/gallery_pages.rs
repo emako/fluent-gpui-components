@@ -40,6 +40,7 @@ pub enum Page {
     Pager,
     ScrollBar,
     CatMedia,
+    AnimatedIcon,
     Image,
     PersonPicture,
     Motion,
@@ -80,7 +81,7 @@ pub struct Entry {
     pub blurb: &'static str,
 }
 
-pub const ENTRIES: [Entry; 65] = [
+pub const ENTRIES: [Entry; 66] = [
     Entry {
         page: Page::Home,
         kind: NavKind::Item,
@@ -367,7 +368,15 @@ pub const ENTRIES: [Entry; 65] = [
         category: None,
         icon: Some("SlideShow"),
         label: Some("Media & motion"),
-        blurb: "Images, PersonPicture, and Fluent motion curves.",
+        blurb: "Animated icons, images, PersonPicture, and Fluent motion curves.",
+    },
+    Entry {
+        page: Page::AnimatedIcon,
+        kind: NavKind::Child,
+        category: Some(Page::CatMedia),
+        icon: None,
+        label: Some("AnimatedIcon"),
+        blurb: "Interactive icons for buttons and navigation.",
     },
     Entry {
         page: Page::Image,
@@ -732,6 +741,7 @@ mod tests {
             assert_eq!(entry.page as usize, index);
         }
         assert_eq!(find("Settings"), Some(Page::Settings));
+        assert_eq!(find("AnimatedIcon"), Some(Page::AnimatedIcon));
         assert_eq!(find("CopyButton"), Some(Page::Button));
         assert_eq!(find("Segment"), Some(Page::Segmented));
         for name in [

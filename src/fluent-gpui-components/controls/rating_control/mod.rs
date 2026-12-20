@@ -15,7 +15,7 @@ const FLUX_RATING_CAPTION_GAP: f32 = 12.0;
 
 #[derive(Default)]
 struct RatingPointer {
-    hovered: HashMap<u64, f64>,
+    hovered: HashMap<u64, (f64, f32)>,
     pressed: Option<RatingPress>,
     focus_handles: HashMap<u64, FocusHandle>,
 }
@@ -54,19 +54,14 @@ impl RatingPointer {
             .insert(key, handle.clone());
         handle
     }
+}
 
-    fn preview_value(key: u64, enabled: bool, read_only: bool, cx: &App) -> f64 {
-        if !enabled || read_only {
-            return -1.0;
-        }
-        let Some(state) = cx.try_global::<Self>() else {
-            return -1.0;
-        };
-        if let Some(press) = state.pressed.as_ref().filter(|p| p.key == key) {
-            return press.hover_value;
-        }
-        state.hovered.get(&key).copied().unwrap_or(-1.0)
-    }
+// RatingControl::ApplyScaleExpressionAnimation. WinUI draws at double the
+// resting size, with a 0.5 scale floor and a 0.8 peak under the pointer.
+fn star_scale(center: f32, focal: Option<f32>) -> f32 {
+    let Some(x) = focal else { return 1.0 };
+    let dx = center - x;
+    (2.0 * 0.8 * (1.0 - 0.0005 * dx * dx)).max(1.0)
 }
 
 fn rating_coerce(v: f64, max_rating: i32) -> f64 {
@@ -285,7 +280,14 @@ impl RenderOnce for RatingControl {
         let read_only = self.read_only;
         let is_clear_enabled = self.clearable;
         let initial_set_value = self.initial_set_value;
-        let hover_v = RatingPointer::preview_value(key, enabled, read_only, cx);
+        let preview = cx
+            .try_global::<RatingPointer>()
+            .and_then(|state| state.hovered.get(&key).copied())
+            .filter(|_| enabled && !read_only);
+        let hover_v = preview.map_or(-1.0, |p| p.0);
+        let focal = preview
+            .map(|p| p.1)
+            .filter(|_| crate::motion::FluentAnimator::global(cx).animations_enabled());
         let hovering = hover_v >= 0.0;
         let has_value = value >= 0.0;
         let display_v = if has_value {
@@ -328,6 +330,8 @@ impl RenderOnce for RatingControl {
             .h(px(32.0));
 
         for i in 0..max_rating {
+            let center = star_size * 0.5 + i as f32 * (star_size + gap);
+            let ink = icon_optical_size(star_size * star_scale(center, focal));
             let mut star_box = div()
                 .relative()
                 .w(px(star_size))
@@ -341,8 +345,8 @@ impl RenderOnce for RatingControl {
                         .items_center()
                         .justify_center()
                         .font_family(unset_family)
-                        .text_size(px(icon_optical_size(star_size)))
-                        .line_height(px(icon_optical_size(star_size)))
+                        .text_size(px(ink))
+                        .line_height(px(ink))
                         .text_color(unselected_color)
                         .child(unset_glyph.clone()),
                 );
@@ -358,8 +362,8 @@ impl RenderOnce for RatingControl {
                             .items_center()
                             .justify_center()
                             .font_family(set_family)
-                            .text_size(px(icon_optical_size(star_size)))
-                            .line_height(px(icon_optical_size(star_size)))
+                            .text_size(px(ink))
+                            .line_height(px(ink))
                             .text_color(fill_color)
                             .child(set_glyph.clone()),
                     );
@@ -381,8 +385,8 @@ impl RenderOnce for RatingControl {
                                     .items_center()
                                     .justify_center()
                                     .font_family(set_family)
-                                    .text_size(px(icon_optical_size(star_size)))
-                                    .line_height(px(icon_optical_size(star_size)))
+                                    .text_size(px(ink))
+                                    .line_height(px(ink))
                                     .text_color(fill_color)
                                     .child(set_glyph.clone()),
                             ),
@@ -418,9 +422,10 @@ impl RenderOnce for RatingControl {
                                 let local_x = f32::from(event.position.x) - press.strip_left;
                                 let next_v =
                                     rating_value_at(local_x, press.strip_w, press.max_rating, true);
-                                if (press.hover_value - next_v).abs() > f64::EPSILON {
-                                    press.hover_value = next_v;
-                                    state.hovered.insert(key, next_v);
+                                press.hover_value = next_v;
+                                if state.hovered.insert(key, (next_v, local_x))
+                                    != Some((next_v, local_x))
+                                {
                                     window.refresh();
                                 }
                                 return;
@@ -428,10 +433,10 @@ impl RenderOnce for RatingControl {
                             if hitbox.is_hovered(window) {
                                 let local_x = f32::from(event.position.x) - strip_left;
                                 let next_v = rating_value_at(local_x, strip_w, max_rating, false);
-                                let prev = state.hovered.get(&key).copied().unwrap_or(-1.0);
                                 if next_v >= 0.0 {
-                                    if (prev - next_v).abs() > f64::EPSILON {
-                                        state.hovered.insert(key, next_v);
+                                    if state.hovered.insert(key, (next_v, local_x))
+                                        != Some((next_v, local_x))
+                                    {
                                         window.refresh();
                                     }
                                 } else if state.hovered.remove(&key).is_some() {
@@ -460,7 +465,7 @@ impl RenderOnce for RatingControl {
                             let local_x = f32::from(event.position.x) - strip_left;
                             let v = rating_value_at(local_x, strip_w, max_rating, true);
                             let state = RatingPointer::global_mut(cx);
-                            state.hovered.insert(key, v);
+                            state.hovered.insert(key, (v, local_x));
                             state.pressed = Some(RatingPress {
                                 key,
                                 hover_value: v,
@@ -589,6 +594,15 @@ pub fn rating_control(id: impl Into<ElementId>) -> RatingControl {
 
 #[cfg(test)]
 mod rating_tests {
+    use super::star_scale;
+    #[test]
+    fn star_scale_tracks_sub_rating_movement() {
+        assert_eq!(star_scale(8.0, None), 1.0);
+        assert_eq!(star_scale(8.0, Some(8.0)), 1.6);
+        assert!(star_scale(8.0, Some(12.0)) < star_scale(8.0, Some(9.0)));
+        assert_eq!(star_scale(8.0, Some(32.0)), star_scale(56.0, Some(32.0)));
+        assert_eq!(star_scale(8.0, Some(56.0)), 1.0);
+    }
     #[test]
     fn rating_coercion_and_clear_semantics_match_fluxent() {
         use super::{rating_coerce, rating_next_for_set, rating_value_at};

@@ -3,7 +3,7 @@
 //! `datetime`, `interaction`, `picker_flyout`, `primitives`, and `text_input` are shared
 //! by those controls. They are not controls themselves.
 
-pub(crate) mod animated_icon;
+pub mod animated_icon;
 pub mod datetime;
 pub mod image;
 pub(crate) mod interaction;

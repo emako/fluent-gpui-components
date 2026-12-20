@@ -104,7 +104,7 @@ impl PipsPager {
 }
 
 impl RenderOnce for PipsPager {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let colors = cx.fluent_theme().colors.clone();
         let id_str = self.id.to_string();
         let key = anim_key(&self.id);
@@ -139,6 +139,16 @@ impl RenderOnce for PipsPager {
         let prev_enabled = cur > 0;
         let next_enabled = cur + 1 < n;
 
+        let scales =
+            [(false, prev_enabled, 1), (true, next_enabled, 2)].map(|(next, enabled, id)| {
+                crate::controls::animated_icon::navigation_scale(
+                    key,
+                    next,
+                    enabled && pressed_nav == id && hover_nav == id,
+                    window,
+                    cx,
+                )
+            });
         let make_nav_btn = |is_next: bool| {
             let nav_id: u8 = if is_next { 2 } else { 1 };
             let enabled = if is_next { next_enabled } else { prev_enabled };
@@ -158,7 +168,7 @@ impl RenderOnce for PipsPager {
             } else {
                 colors.ctrl_strong_fill_default
             };
-            let size = if enabled && pressed { 7.0 } else { 8.0 };
+            let size = 8.0 * scales[is_next as usize];
 
             let mut btn = div()
                 .id(ElementId::Name(

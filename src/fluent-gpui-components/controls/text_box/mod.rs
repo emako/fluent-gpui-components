@@ -772,7 +772,16 @@ impl RenderOnce for TextBox {
                         FluentAnimator::set_pressed(reveal_key, false, w, cx);
                         st_rev_out.update(cx, |s, cx| s.set_password_revealed(false, cx));
                     })
-                    .child(font_icon("RedEye").size(12.0).color(rev_fg)),
+                    .child(
+                        crate::animated_icon(
+                            format!("{id_str}-peek-icon"),
+                            crate::AnimatedIconSource::Password,
+                        )
+                        .checked(revealed)
+                        .pressed(revealed)
+                        .size(14.0)
+                        .color(rev_fg),
+                    ),
             );
         } else if show_clear {
             // TextBox Clear button (`tb_draw_delete`, `flux_textbox_record.c:482-510`)

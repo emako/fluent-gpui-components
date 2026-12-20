@@ -21,7 +21,7 @@ use gpui::{
 
 use crate::controls::scroll_bar::scroll_bar;
 use crate::controls::scroll_viewer::scroll_event_delta;
-use crate::icon::{FLUENT_ICONS, ICON_FONT_FAMILY, icon_optical_size, resolve_icon_glyph};
+use crate::icon::{FLUENT_ICONS, ICON_FONT_FAMILY, icon_optical_size};
 use crate::motion::{
     FluentAnimator, SCROLL_EDGE_HOVER_PX, anim_key, cubic_bezier, lerp_color, lerpf,
 };
@@ -38,7 +38,7 @@ const TREE_CHEVRON_PAD: f32 = 14.0;
 const TREE_CHEVRON_BOX: f32 = 12.0;
 const TREE_CHEVRON_ZONE: f32 = TREE_CHEVRON_PAD + TREE_CHEVRON_BOX + TREE_CHEVRON_PAD; // 40.0
 // FluentSystemIcons-Regular (20px grid) at 10px matches Segoe Fluent Icons at 8px visually.
-const TREE_CHEVRON_FONT: f32 = 10.0;
+
 const TREE_CHECK_MARGIN_L: f32 = 10.0;
 const TREE_CHECK_W: f32 = 32.0;
 const TREE_CHECKBOX_SIZE: f32 = 20.0;
@@ -402,6 +402,7 @@ struct TreeRuntimeSnap {
     hover_flat: Option<usize>,
     hover_local_x: f32,
     pressed_flat: Option<usize>,
+    press_on_chevron: bool,
     focused_flat: i32,
     keyboard_focus: bool,
 }
@@ -454,6 +455,7 @@ impl TreeStore {
                 hover_flat: None,
                 hover_local_x: -1.0,
                 pressed_flat: None,
+                press_on_chevron: false,
                 focused_flat: -1,
                 keyboard_focus: false,
             };
@@ -470,6 +472,7 @@ impl TreeStore {
             hover_flat: st.hover_flat,
             hover_local_x: st.hover_local_x,
             pressed_flat: st.pressed_flat,
+            press_on_chevron: st.press_on_chevron,
             focused_flat: st.focused_flat,
             keyboard_focus: st.keyboard_focus,
         }
@@ -770,6 +773,7 @@ fn render_tree_row(
     hovered: bool,
     hover_local_x: f32,
     pressed: bool,
+    chevron_pressed: bool,
     focused: bool,
     y_pos: f32,
     opacity: f32,
@@ -864,32 +868,29 @@ fn render_tree_row(
         );
     }
 
-    // Expand/collapse chevron (`tree_rec_content`: `flux_adv_record.c:410-414`)
+    // A path stays stable when another branch inserts or removes visible rows.
     if row.has_children {
-        let chev_name = if row.expanded {
-            "ChevronDown"
-        } else {
-            "ChevronRight"
-        };
-        let chev_glyph = resolve_icon_glyph(chev_name);
-        if !chev_glyph.is_empty() {
-            ib = ib.child(
-                div()
-                    .absolute()
-                    .left(px(chevron_x))
-                    .top(px(cr_y))
-                    .w(px(TREE_CHEVRON_BOX))
-                    .h(px(cr_h))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .font_family(ICON_FONT_FAMILY)
-                    .text_size(px(icon_optical_size(TREE_CHEVRON_FONT)))
-                    .line_height(px(icon_optical_size(TREE_CHEVRON_FONT)))
-                    .text_color(fg)
-                    .child(chev_glyph),
-            );
-        }
+        let arrow = crate::animated_icon(
+            format!("{tree_id}-chevron-{:?}", row.path),
+            crate::AnimatedIconSource::ChevronRightDown,
+        )
+        .checked(row.expanded)
+        .pressed(chevron_pressed)
+        .enabled(enabled)
+        .size(TREE_CHEVRON_BOX)
+        .color(fg);
+        ib = ib.child(
+            div()
+                .absolute()
+                .left(px(chevron_x))
+                .top(px(cr_y))
+                .w(px(TREE_CHEVRON_BOX))
+                .h(px(cr_h))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(arrow),
+        );
     }
 
     // Optional node icon (`tree_rec_content`: `flux_adv_record.c:415-420`)
@@ -1249,6 +1250,7 @@ impl RenderOnce for TreeView {
                     hovered,
                     rt.hover_local_x,
                     pressed,
+                    pressed && rt.press_on_chevron,
                     row_focused,
                     y_pos,
                     opacity,

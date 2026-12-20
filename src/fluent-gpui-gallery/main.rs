@@ -6,9 +6,9 @@ mod pages;
 mod state;
 
 use fluent_gpui_components::{
-    ActiveFluentTheme, ButtonStyle, FluentAnimator, FluentTheme, NavItem, NavKind, NavPaneMode,
-    NavigationView, ThemeMode, UI_FONT_FAMILY, anim_key, auto_suggest_box, icon_button,
-    nav_transition, navigation_view, scroll_viewer, theme_ripple_overlay, title_bar,
+    ActiveFluentTheme, AnimatedIconSource, ButtonStyle, FluentAnimator, FluentTheme, NavItem,
+    NavKind, NavPaneMode, NavigationView, ThemeMode, UI_FONT_FAMILY, anim_key, auto_suggest_box,
+    button, nav_transition, navigation_view, scroll_viewer, theme_ripple_overlay, title_bar,
 };
 use gpui::{
     App, AppContext, Bounds, Context, ElementId, Focusable, IntoElement, ParentElement, Render,
@@ -75,12 +75,9 @@ impl Render for GalleryApp {
         } else {
             ThemeMode::Dark
         };
-        let theme_icon = if theme.is_dark() {
-            "WeatherSunny"
-        } else {
-            "WeatherMoon"
-        };
-        let theme_toggle_btn = icon_button("tb-theme-toggle", theme_icon)
+        let theme_toggle_btn = button("tb-theme-toggle", "")
+            .animated_icon(AnimatedIconSource::Theme)
+            .icon_checked(!theme.is_dark())
             .style(ButtonStyle::Subtle)
             .dim_when_window_inactive(true)
             .on_click(move |window, cx| {

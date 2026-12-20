@@ -4,14 +4,14 @@ use std::rc::Rc;
 use gpui::{
     AnyElement, App, Bounds, Corners, Edges, ElementId, FocusHandle, FontWeight, Global,
     InteractiveElement, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, MouseUpEvent,
-    ParentElement, PathBuilder, RenderOnce, SharedString, StatefulInteractiveElement, Styled,
-    Window, canvas, div, point, px,
+    ParentElement, RenderOnce, SharedString, StatefulInteractiveElement, Styled, Window, canvas,
+    div, px,
 };
 use smallvec::SmallVec;
 
 use crate::controls::primitives::{inner_border_surface_layer, paint_inner_border_surface};
 use crate::icon::font_icon;
-use crate::motion::{FluentAnimator, anim_key, chevron};
+use crate::motion::{FluentAnimator, anim_key};
 use crate::theme::{ActiveFluentTheme, metrics, rgba_bytes};
 
 type BoolCallback = Rc<dyn Fn(bool, &mut Window, &mut App)>;
@@ -291,26 +291,17 @@ impl RenderOnce for Expander {
             colors.subtle_fill_secondary
         };
 
-        let chev_canvas = canvas(
-            |_bounds, _w, _cx| (),
-            move |bounds, _, window, _cx| {
-                let cx_pt = f32::from(bounds.origin.x) + f32::from(bounds.size.width) * 0.5;
-                let cy_pt = f32::from(bounds.origin.y) + f32::from(bounds.size.height) * 0.5;
-                // Exact `flux_animated_chevron.c`: base coordinates at scale 1.0, 1px round stroke
-                let pts = chevron::up_down_points(chev_frame, cx_pt, cy_pt, 1.0);
-                let mut pb = PathBuilder::stroke(px(1.15));
-                pb.move_to(point(px(pts[0].0), px(pts[0].1)));
-                pb.line_to(point(px(pts[1].0), px(pts[1].1)));
-                pb.line_to(point(px(pts[2].0), px(pts[2].1)));
-                if let Ok(path) = pb.build() {
-                    window.paint_path(path, chev_fg);
-                }
-            },
-        )
-        .size(px(EXP_CHEVRON_BOX))
-        .rounded(px(metrics::CORNER_RADIUS))
-        .bg(chev_box_bg)
-        .flex_shrink_0();
+        let chev_canvas = div()
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(crate::controls::animated_icon::up_down_icon(
+                chev_frame, chev_fg, 12.0,
+            ))
+            .size(px(EXP_CHEVRON_BOX))
+            .rounded(px(metrics::CORNER_RADIUS))
+            .bg(chev_box_bg)
+            .flex_shrink_0();
 
         let radius = px(metrics::CORNER_RADIUS);
         let header_corners = if show_content {

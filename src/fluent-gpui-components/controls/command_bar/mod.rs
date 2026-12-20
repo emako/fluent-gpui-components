@@ -7,7 +7,7 @@ use gpui::{
     StatefulInteractiveElement, Styled, Window, anchored, deferred, div, point, px, size,
 };
 
-use crate::controls::animated_icon::copy::action_icon;
+use crate::controls::animated_icon::action_icon;
 use crate::controls::primitives::{
     anchor_bounds_tracker, control_chrome_layer, inner_border_surface_layer,
 };
@@ -511,6 +511,7 @@ fn compute_dynamic_moved(
 pub struct CommandBar {
     id: ElementId,
     items: Vec<CommandBarItem>,
+    animated_icons: HashMap<usize, crate::AnimatedIconSource>,
     open: Option<bool>,
     sticky: bool,
     dynamic: bool,
@@ -528,6 +529,7 @@ impl CommandBar {
         Self {
             id: id.into(),
             items,
+            animated_icons: Default::default(),
             open: None,
             sticky: false,
             dynamic: false,
@@ -544,6 +546,13 @@ impl CommandBar {
     /// Control open state externally (`None` = self-managed internal open state, matching C).
     pub fn open(mut self, open: bool) -> Self {
         self.open = Some(open);
+        self
+    }
+
+    /// Assign an animation by original item index. The item's regular icon
+    /// remains available for overflow menu rows.
+    pub fn animated_icon(mut self, index: usize, source: crate::AnimatedIconSource) -> Self {
+        self.animated_icons.insert(index, source);
         self
     }
 
@@ -603,6 +612,7 @@ fn render_primary_item(
     id_str: &str,
     idx: usize,
     item: &CommandBarItem,
+    source: Option<crate::AnimatedIconSource>,
     view: AppBarView,
     content_h: f32,
     enabled_bar: bool,
@@ -738,8 +748,18 @@ fn render_primary_item(
                 inner_box = inner_box.bg(fill);
             }
             slot = slot.child(inner_box);
-            let (mut slot, glyph) =
-                action_icon(slot, icon.clone(), ABB_ICON, fg, is_enabled, window, cx);
+            let (mut slot, glyph) = if let Some(source) = source {
+                let mut animated = crate::animated_icon(btn_key, source)
+                    .size(ABB_ICON)
+                    .color(fg)
+                    .enabled(is_enabled);
+                if item.is_toggle() {
+                    animated = animated.checked(checked);
+                }
+                animated.bind(slot, window, cx)
+            } else {
+                action_icon(slot, icon.clone(), ABB_ICON, fg, is_enabled, window, cx)
+            };
 
             // Icon + label placement matching `abb_icon` & `abb_label` (`flux_cmdbar_record.c:70-97`).
             match view {
@@ -976,6 +996,7 @@ impl RenderOnce for CommandBar {
                 &id_str,
                 idx,
                 item,
+                self.animated_icons.get(&idx).copied(),
                 view,
                 content_h,
                 self.enabled,

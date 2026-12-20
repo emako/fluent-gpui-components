@@ -15,7 +15,7 @@ use crate::controls::primitives::{
 use crate::controls::scroll_bar::scroll_bar;
 use crate::controls::scroll_viewer::scroll_event_delta;
 use crate::controls::text_input::TextInputState;
-use crate::icon::font_icon;
+
 use crate::motion::{ANIM_FAST_SECS, Easing, FluentAnimator, anim_key};
 use crate::theme::{ActiveFluentTheme, metrics};
 
@@ -400,8 +400,9 @@ impl RenderOnce for ComboBox {
                 .child(
                     div()
                         .relative()
-                        .top(px(bounce_y))
-                        .child(font_icon("ChevronDown").size(12.0).color(chevron_fg)),
+                        .child(crate::controls::animated_icon::down_icon(
+                            bounce_y, chevron_fg, 12.0,
+                        )),
                 );
 
             if self.enabled {
@@ -443,13 +444,14 @@ impl RenderOnce for ComboBox {
                 .child(
                     div()
                         .relative()
-                        .top(px(bounce_y))
                         .w(px(12.0))
                         .flex()
                         .items_center()
                         .justify_center()
                         .flex_shrink_0()
-                        .child(font_icon("ChevronDown").size(12.0).color(chevron_fg)),
+                        .child(crate::controls::animated_icon::down_icon(
+                            bounce_y, chevron_fg, 12.0,
+                        )),
                 );
 
             if self.enabled {

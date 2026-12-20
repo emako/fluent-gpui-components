@@ -12,6 +12,7 @@ pub struct ToggleButton {
     id: ElementId,
     label: SharedString,
     icon: Option<SharedString>,
+    animated_icon: Option<crate::AnimatedIconSource>,
     checked: bool,
     enabled: bool,
     on_change: Option<BoolCallback>,
@@ -23,6 +24,7 @@ impl ToggleButton {
             id: id.into(),
             label: label.into(),
             icon: None,
+            animated_icon: None,
             checked: false,
             enabled: true,
             on_change: None,
@@ -30,7 +32,15 @@ impl ToggleButton {
     }
 
     pub fn icon(mut self, icon: impl Into<SharedString>) -> Self {
+        self.animated_icon = None;
         self.icon = Some(icon.into());
+        self
+    }
+
+    /// Animate the icon in response to interaction with the whole button.
+    pub fn animated_icon(mut self, source: crate::AnimatedIconSource) -> Self {
+        self.icon = None;
+        self.animated_icon = Some(source);
         self
     }
 
@@ -61,6 +71,9 @@ impl RenderOnce for ToggleButton {
                 ButtonStyle::Default
             })
             .enabled(self.enabled);
+        if let Some(source) = self.animated_icon {
+            btn = btn.animated_icon(source).icon_checked(self.checked);
+        }
         if let Some(icon) = self.icon {
             btn = btn.icon(icon);
         }

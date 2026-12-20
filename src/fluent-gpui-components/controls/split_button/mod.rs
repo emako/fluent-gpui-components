@@ -159,8 +159,9 @@ impl RenderOnce for SplitButton {
             .child(
                 div()
                     .relative()
-                    .top(px(bounce_y))
-                    .child(font_icon("ChevronDown").size(12.0).color(fg)),
+                    .child(crate::controls::animated_icon::down_icon(
+                        bounce_y, fg, 12.0,
+                    )),
             );
         if self.enabled {
             secondary = secondary

@@ -200,12 +200,13 @@ impl RenderOnce for DropDownButton {
         btn = btn.child(self.label).child(
             div()
                 .relative()
-                .top(px(bounce_y))
                 .w(px(12.0))
                 .flex()
                 .items_center()
                 .justify_center()
-                .child(font_icon("ChevronDown").size(10.0).color(chev_color)),
+                .child(crate::controls::animated_icon::down_icon(
+                    bounce_y, chev_color, 12.0,
+                )),
         );
 
         let Some(entries) = self.menu_entries else {

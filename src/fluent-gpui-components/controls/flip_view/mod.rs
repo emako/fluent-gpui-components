@@ -238,6 +238,15 @@ impl RenderOnce for FlipView {
         let prev_enabled = cur > 0 && n > 1;
         let next_enabled = cur + 1 < n && n > 1;
 
+        let scales = [(false, 1), (true, 2)].map(|(next, id)| {
+            crate::controls::animated_icon::navigation_scale(
+                key,
+                next,
+                pressed_btn == id && hover_btn == id,
+                window,
+                cx,
+            )
+        });
         let make_overlay_nav = |is_next: bool| {
             let btn_id: u8 = if is_next { 2 } else { 1 };
             let is_hov = hover_btn == btn_id;
@@ -253,7 +262,7 @@ impl RenderOnce for FlipView {
                 (true, false) => "CaretSolidUp",
                 (true, true) => "CaretSolidDown",
             };
-            let glyph_size = if is_press { 7.0 } else { 8.0 };
+            let glyph_size = 8.0 * scales[is_next as usize];
 
             let mut btn = div()
                 .id(ElementId::Name(

@@ -9,6 +9,7 @@ pub mod motion;
 pub mod theme;
 pub mod typography;
 
+pub use controls::animated_icon::*;
 pub use controls::auto_suggest_box::*;
 pub use controls::breadcrumb_bar::*;
 pub use controls::button::*;

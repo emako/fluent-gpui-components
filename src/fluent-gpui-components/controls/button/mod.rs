@@ -6,7 +6,7 @@ use gpui::{
     StatefulInteractiveElement, Styled, Window, div, px,
 };
 
-use crate::controls::animated_icon::copy::action_icon;
+use crate::controls::animated_icon::action_icon;
 use crate::controls::interaction::click_target;
 use crate::controls::primitives::control_chrome_layer;
 use crate::motion::{ANIM_FAST_SECS, Easing, FluentAnimator, anim_key};
@@ -29,6 +29,8 @@ pub struct Button {
     id: ElementId,
     label: SharedString,
     icon: Option<SharedString>,
+    animated_icon: Option<crate::AnimatedIconSource>,
+    icon_checked: Option<bool>,
     style: ButtonStyle,
     enabled: bool,
     width: Option<f32>,
@@ -45,6 +47,8 @@ impl Button {
             id: id.into(),
             label: label.into(),
             icon: None,
+            animated_icon: None,
+            icon_checked: None,
             style: ButtonStyle::Default,
             enabled: true,
             width: None,
@@ -56,10 +60,22 @@ impl Button {
     }
 
     pub fn icon(mut self, icon: impl Into<SharedString>) -> Self {
+        self.animated_icon = None;
         self.icon = Some(icon.into());
         self
     }
 
+    /// Animate the icon in response to interaction with the whole button.
+    pub fn animated_icon(mut self, source: crate::AnimatedIconSource) -> Self {
+        self.icon = None;
+        self.animated_icon = Some(source);
+        self
+    }
+
+    pub fn icon_checked(mut self, checked: bool) -> Self {
+        self.icon_checked = Some(checked);
+        self
+    }
     pub fn style(mut self, style: ButtonStyle) -> Self {
         self.style = style;
         self
@@ -235,7 +251,7 @@ impl RenderOnce for Button {
             FluentAnimator::step_color(key, target_bg, ANIM_FAST_SECS, Easing::OutQuad, window, cx);
 
         let mut el = div()
-            .id(self.id)
+            .id(self.id.clone())
             .relative()
             .min_h(px(32.0))
             .px(px(metrics::BTN_PAD_LEFT))
@@ -271,7 +287,16 @@ impl RenderOnce for Button {
             el = el.h(px(h)).min_h(px(h));
         }
 
-        if let Some(icon) = self.icon {
+        if let Some(source) = self.animated_icon {
+            let mut icon = crate::animated_icon(self.id, source)
+                .enabled(self.enabled)
+                .color(fg);
+            if let Some(checked) = self.icon_checked {
+                icon = icon.checked(checked);
+            }
+            let (button, glyph) = icon.bind(el, window, cx);
+            el = button.child(glyph);
+        } else if let Some(icon) = self.icon {
             let (button, glyph) = action_icon(
                 el,
                 icon,

@@ -9,7 +9,7 @@ use gpui::{
     prelude::FluentBuilder, px, quad,
 };
 
-use crate::controls::animated_icon::NavGlyph;
+use crate::controls::animated_icon::AnimatedIconSource;
 use crate::controls::interaction::{focus_ring_overlay, measure_text_w, up_down_chevron_canvas};
 use crate::controls::primitives::{
     POPUP_FLYOUT_OFFSET_DIP, PopupAnimStyle, PopupPlacement, anchor_bounds_tracker,
@@ -998,7 +998,7 @@ fn build_back_or_close_btn(
         .justify_center()
         .flex_shrink_0();
     if enabled {
-        btn = NavGlyph::Back
+        btn = AnimatedIconSource::Back
             .button(btn, fg, window, cx)
             .hover(move |s| s.bg(hover_bg))
             .active(move |s| s.bg(active_bg))
@@ -1019,7 +1019,7 @@ fn build_back_or_close_btn(
                 }
             });
     } else {
-        btn = btn.child(NavGlyph::Back.disabled(fg));
+        btn = btn.child(AnimatedIconSource::Back.disabled(fg));
     }
     btn.into_any_element()
 }
@@ -1061,8 +1061,8 @@ fn nav_item_icon(
     cx: &mut App,
 ) -> (Stateful<Div>, AnyElement) {
     match icon.as_ref() {
-        "Settings" | "settings" => NavGlyph::Settings.bind(button, color, window, cx),
-        "GlobalNavButton" => NavGlyph::Menu.bind(button, color, window, cx),
+        "Settings" | "settings" => AnimatedIconSource::Settings.bind(button, color, window, cx),
+        "GlobalNavButton" => AnimatedIconSource::Menu.bind(button, color, window, cx),
         _ => (
             button,
             font_icon(icon.clone())
@@ -1699,7 +1699,9 @@ fn render_top_mode(
                         .justify_center()
                         .hover(move |s| s.bg(hover_bg))
                         .active(move |s| s.bg(active_bg))
-                        .map(|b| NavGlyph::Settings.button(b, colors.text_primary, window, cx)),
+                        .map(|b| {
+                            AnimatedIconSource::Settings.button(b, colors.text_primary, window, cx)
+                        }),
                 )
                 .child(nav_indicator_layer(
                     key,
@@ -2211,7 +2213,7 @@ fn render_left_toggle_row(
         .flex_shrink_0()
         .hover(move |s| s.bg(hover_bg))
         .active(move |s| s.bg(active_bg))
-        .map(|b| NavGlyph::Menu.button(b, colors.text_primary, window, cx))
+        .map(|b| AnimatedIconSource::Menu.button(b, colors.text_primary, window, cx))
         .on_mouse_down(MouseButton::Left, |_, _, cx| {
             cx.stop_propagation();
         })
@@ -2515,7 +2517,9 @@ fn render_left_mode(
                             .justify_center()
                             .hover(move |s| s.bg(hover_bg))
                             .active(move |s| s.bg(active_bg))
-                            .map(|b| NavGlyph::Find.button(b, colors.text_primary, window, cx))
+                            .map(|b| {
+                                AnimatedIconSource::Find.button(b, colors.text_primary, window, cx)
+                            })
                             .on_click(move |_, window, cx| {
                                 let now = FluentAnimator::global(cx).now();
                                 let anim_on = FluentAnimator::global(cx).animations_enabled();

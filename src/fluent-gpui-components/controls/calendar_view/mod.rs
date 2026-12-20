@@ -1307,6 +1307,15 @@ impl RenderOnce for CalendarView {
 
         let paint_colors = colors.clone();
         let paint_st = snapshot;
+        let nav_scales = [CAL_PREV, CAL_NEXT].map(|part| {
+            crate::controls::animated_icon::navigation_scale(
+                key,
+                part == CAL_NEXT,
+                enabled && paint_st.pressed == part && paint_st.hover == part,
+                window,
+                cx,
+            )
+        });
 
         div()
             .id(self.id)
@@ -1700,7 +1709,7 @@ impl RenderOnce for CalendarView {
                                     rect,
                                     ox,
                                     oy,
-                                    FLUX_CAL_NAV_GLYPH,
+                                    FLUX_CAL_NAV_GLYPH * nav_scales[(part == CAL_NEXT) as usize],
                                     part == CAL_NEXT,
                                     fg,
                                     window,

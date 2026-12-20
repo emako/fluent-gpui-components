@@ -1000,6 +1000,7 @@ pub fn render_commandbar(
         cmd(9, true, "Ctrl+P"),
     ];
     let labeled_bar = command_bar("cb-labeled", labeled_items)
+        .animated_icon(4, fluent_gpui_components::AnimatedIconSource::Favorite)
         .open(app.cmd_open)
         .on_open(move |open, _, cx| {
             v1_open.update(cx, |a, cx| {
@@ -1038,6 +1039,7 @@ pub fn render_commandbar(
         cmd(8, true, "Ctrl+I"),
     ];
     let dynamic_bar = command_bar("cb-dynamic", dynamic_items)
+        .animated_icon(5, fluent_gpui_components::AnimatedIconSource::Delete)
         .label_position(CommandBarLabelPosition::Right)
         .dynamic_overflow(true)
         .on_invoke(move |idx, _, cx| {

@@ -1,3 +1,4 @@
+mod animated_icon;
 pub mod basic;
 pub mod collections;
 pub mod datetime_layout;
@@ -26,6 +27,7 @@ pub fn render_page(
         Page::Settings => home_settings::render_settings(app, window, cx),
 
         // Basic input
+        Page::AnimatedIcon => animated_icon::render(),
         Page::Button => basic::render_button(app, window, cx),
         Page::Split => basic::render_split(app, window, cx),
         Page::ToggleSplit => basic::render_toggle_split(app, window, cx),

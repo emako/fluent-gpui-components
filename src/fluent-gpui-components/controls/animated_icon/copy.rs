@@ -1,13 +1,8 @@
 //! WinUI Gallery CopyButton.xaml, CopyToClipboardSuccessAnimation (4b8855ba).
-use std::cell::Cell;
-use std::time::Duration;
-
 use crate::icon::font_icon;
 use crate::motion::{FluentAnimator, cubic_bezier, lerpf};
-use gpui::{
-    AnyElement, App, Div, Element, Hsla, IntoElement, ParentElement, SharedString, Stateful,
-    StatefulInteractiveElement, Styled, Window, div, px,
-};
+use gpui::{AnyElement, App, Hsla, IntoElement, ParentElement, Styled, Window, div, px};
+use std::time::Duration;
 
 #[derive(Debug, PartialEq)]
 struct Frame {
@@ -73,51 +68,18 @@ fn sample(ms: f32, animate: bool) -> Frame {
     }
 }
 
-pub(in crate::controls) fn action_icon(
-    button: Stateful<Div>,
-    icon: SharedString,
+pub(super) fn render(
+    ms: f32,
     size: f32,
     color: Hsla,
-    enabled: bool,
     window: &mut Window,
     cx: &mut App,
-) -> (Stateful<Div>, AnyElement) {
-    if !enabled || !matches!(icon.as_ref(), "Copy" | "copy") {
-        return (
-            button,
-            font_icon(icon).size(size).color(color).into_any_element(),
-        );
-    }
-    let id = Element::id(&button).expect("stateful copy button");
-    let start = window.use_keyed_state(id, cx, |_, _| Cell::new(None::<f64>));
-    let anim = FluentAnimator::global(cx);
-    let ms = start
-        .read(cx)
-        .get()
-        .map_or(END, |time| ((anim.now() - time) * 1000.0) as f32);
-    let animate = anim.animations_enabled();
+) -> AnyElement {
+    let animate = FluentAnimator::global(cx).animations_enabled();
     let frame = sample(ms, animate);
     if animate && (ms < HOLD_START || (HOLD_END..END).contains(&ms)) {
         FluentAnimator::schedule_frame(window, cx);
     }
-    let button = button.on_click(move |_, w, cx| {
-        start.read(cx).set(Some(FluentAnimator::global(cx).now()));
-        w.refresh();
-        // Sleep through the hold. Timers only wake the window, so a previous
-        // click can never reset a newer storyboard.
-        let timer = cx
-            .background_executor()
-            .timer(Duration::from_millis(HOLD_END as u64));
-        w.spawn(cx, async move |cx| {
-            timer.await;
-            let _ = cx.update(|w, _| w.refresh());
-            cx.background_executor()
-                .timer(Duration::from_millis((END - HOLD_END) as u64))
-                .await;
-            let _ = cx.update(|w, _| w.refresh());
-        })
-        .detach();
-    });
     let glyph = div()
         .size(px(size))
         .flex_shrink_0()
@@ -126,9 +88,24 @@ pub(in crate::controls) fn action_icon(
         .justify_center()
         .opacity(frame.opacity)
         .child(font_icon(frame.glyph).size(size * frame.scale).color(color));
-    (button, glyph.into_any_element())
+    glyph.into_any_element()
 }
-
+pub(super) fn wake_after_hold(w: &mut Window, cx: &mut App) {
+    // Sleep through the hold. Timers only wake the window, so a previous
+    // click can never reset a newer storyboard.
+    let timer = cx
+        .background_executor()
+        .timer(Duration::from_millis(HOLD_END as u64));
+    w.spawn(cx, async move |cx| {
+        timer.await;
+        let _ = cx.update(|w, _| w.refresh());
+        cx.background_executor()
+            .timer(Duration::from_millis((END - HOLD_END) as u64))
+            .await;
+        let _ = cx.update(|w, _| w.refresh());
+    })
+    .detach();
+}
 #[cfg(test)]
 mod tests {
     use super::*;
