@@ -48,6 +48,7 @@ pub(super) fn render() -> AnyElement {
         ("Delete", Delete),
         ("Mute", Mute),
         ("Show password", Password),
+        ("Lock", Lock),
         ("Theme", Theme),
         ("Download", Download),
     ]);

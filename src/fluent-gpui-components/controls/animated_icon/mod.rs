@@ -10,6 +10,7 @@ mod accept;
 mod chevrons;
 mod copy;
 mod custom;
+mod lock;
 mod navigation;
 mod paths;
 
@@ -44,6 +45,8 @@ pub enum AnimatedIconSource {
     Delete,
     Mute,
     Password,
+    /// KeysFlyout padlock. Checked means locked, unchecked means unlocked.
+    Lock,
     Theme,
     Download,
 }
@@ -222,6 +225,13 @@ impl AnimatedIcon {
                 }
             }
             Copy => copy::render(elapsed, size, color, window, cx),
+            Lock => {
+                let (angle, bounce) = lock::sample(&mut s.toggle, checked, now, animate);
+                if s.toggle.active {
+                    FluentAnimator::schedule_frame(window, cx);
+                }
+                lock::draw(angle, bounce, color, size)
+            }
             ChevronRightDown => {
                 let (angle, offset, running) = s.disclosure.sample(checked, pressed, now, animate);
                 if running {
