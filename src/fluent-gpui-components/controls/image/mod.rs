@@ -1,9 +1,13 @@
 mod cache;
+mod mask;
 pub(crate) use cache::DisplayRequest;
+pub use mask::{AlphaMask, ImageCastingSource};
 pub mod store;
 
 pub use store::{DecodedPayload, FluentImageSource, FluentImageStore, ImageLoadState};
 
+type FailureEvent = Rc<dyn Fn(&FluentImageSource, &mut Window, &mut App)>;
+use crate::controls::callbacks::UiAction;
 use std::rc::Rc;
 
 use gpui::{
@@ -144,6 +148,7 @@ pub(crate) fn paint_decoded_image(
     nine_grid: NineGrid,
     corner_radii: Corners<Pixels>,
     frame_index: usize,
+    mask: Option<gpui::Hsla>,
     window: &mut Window,
     cx: &mut App,
 ) {
@@ -166,16 +171,22 @@ pub(crate) fn paint_decoded_image(
             if let Some(render_img) = rasterize_svg_at(parsed, raster_cache, pw, ph, &svg_renderer)
             {
                 FluentImageStore::pin(&render_img, window, cx);
-                let _ = window.paint_image(bounds, dest, corner_radii, render_img, 0, false);
+                if let Some((pixels, frame)) = mask::painted_image(&render_img, 0, mask, window, cx)
+                {
+                    let _ = window.paint_image(bounds, dest, corner_radii, pixels, frame, false);
+                }
             }
         }
         DecodedPayload::Raster { image, .. } => {
             FluentImageStore::pin(image, window, cx);
             let idx = frame_index.min(image.frame_count().saturating_sub(1));
+            let Some((image, idx)) = mask::painted_image(image, idx, mask, window, cx) else {
+                return;
+            };
             if nine_grid.is_active() {
-                paint_nine_grid(image.clone(), idx, nat_w, nat_h, dest, nine_grid, window);
+                paint_nine_grid(image, idx, nat_w, nat_h, dest, nine_grid, window);
             } else {
-                let _ = window.paint_image(bounds, dest, corner_radii, image.clone(), idx, false);
+                let _ = window.paint_image(bounds, dest, corner_radii, image, idx, false);
             }
         }
     }
@@ -255,8 +266,9 @@ fn paint_nine_grid(
 ///
 /// Supports off-UI-thread decoding, natural-size measurement, `Uniform` / `Fill` / `None` /
 /// `UniformToFill` stretch modes, animated GIF, APNG, crisp vector SVG rasterization, and NineGrid.
-#[derive(IntoElement)]
+#[derive(IntoElement, Clone)]
 pub struct FluentImage {
+    mask: Option<gpui::Hsla>,
     id: Option<ElementId>,
     source: Option<FluentImageSource>,
     width: Option<f32>,
@@ -264,20 +276,23 @@ pub struct FluentImage {
     stretch: ImageStretch,
     nine_grid: NineGrid,
     corner_radius: f32,
-    on_opened: Option<Rc<dyn Fn(&mut Window, &mut App)>>,
-    on_failed: Option<Rc<dyn Fn(&mut Window, &mut App)>>,
+    failure: Option<FailureEvent>,
+    on_opened: Option<UiAction>,
+    on_failed: Option<UiAction>,
 }
 
 impl FluentImage {
     pub fn new(source: impl Into<FluentImageSource>) -> Self {
         Self {
             id: None,
+            mask: None,
             source: Some(source.into()),
             width: None,
             height: None,
             stretch: ImageStretch::Uniform,
             nine_grid: NineGrid::default(),
             corner_radius: 0.0,
+            failure: None,
             on_opened: None,
             on_failed: None,
         }
@@ -329,6 +344,13 @@ impl FluentImage {
         self
     }
 
+    pub fn on_image_failed(
+        mut self,
+        f: impl Fn(&FluentImageSource, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.failure = Some(Rc::new(f));
+        self
+    }
     pub fn on_failed(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
         self.on_failed = Some(Rc::new(handler));
         self
@@ -371,8 +393,13 @@ impl RenderOnce for FluentImage {
                 if let Some(ref cb) = self.on_opened {
                     cb(window, cx);
                 }
-            } else if let Some(ref cb) = self.on_failed {
-                cb(window, cx);
+            } else {
+                if let Some(cb) = &self.failure {
+                    cb(&source, window, cx);
+                }
+                if let Some(cb) = &self.on_failed {
+                    cb(window, cx);
+                }
             }
         }
 
@@ -406,6 +433,7 @@ impl RenderOnce for FluentImage {
                                 nine,
                                 radii,
                                 frame_index,
+                                self.mask,
                                 window,
                                 cx,
                             );

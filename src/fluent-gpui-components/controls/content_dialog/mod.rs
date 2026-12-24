@@ -1,8 +1,11 @@
-use std::collections::HashMap;
+mod handle;
+use crate::controls::closing::{CloseGate, CloseRequest, Closing};
+pub use handle::{ContentDialogHandle, DialogFuture};
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, Bounds, Corners, Edges, Element, ElementId, FocusHandle, FontWeight, Global,
+    AnyElement, App, Bounds, Corners, Edges, Element, ElementId, FocusHandle, FontWeight,
     GlobalElementId, InspectorElementId, InteractiveElement, IntoElement, KeyDownEvent, LayoutId,
     MouseButton, MouseDownEvent, ParentElement, Pixels, RenderOnce, SharedString, Styled, Window,
     anchored, deferred, div, point, px, relative,
@@ -208,24 +211,13 @@ impl DialogTransition {
 }
 
 struct DialogAnimState {
+    session: Option<handle::MountedSession>,
     transition: DialogTransition,
     focus_handle: FocusHandle,
-}
-
-#[derive(Default)]
-struct ContentDialogStore {
-    dialogs: HashMap<u64, DialogAnimState>,
-}
-
-impl Global for ContentDialogStore {}
-
-impl ContentDialogStore {
-    fn ensure(cx: &mut App) -> &mut Self {
-        if !cx.has_global::<Self>() {
-            cx.set_global(Self::default());
-        }
-        cx.global_mut::<Self>()
-    }
+    restore: Option<FocusHandle>,
+    gate: CloseGate,
+    result: Rc<Cell<Option<DialogResult>>>,
+    opened: bool,
 }
 
 /// TaskDialog retains the original Fluxent entrance easing.
@@ -256,6 +248,20 @@ pub struct ContentDialog {
     on_secondary: Option<ClickCallback>,
     on_close: Option<ClickCallback>,
     on_result: Option<ResultCallback>,
+    handle: Option<ContentDialogHandle>,
+    primary_command: Option<crate::FluentCommand>,
+    secondary_command: Option<crate::FluentCommand>,
+    close_command: Option<crate::FluentCommand>,
+    on_opened: Option<ClickCallback>,
+    on_closed: Option<ResultCallback>,
+    on_closing: Option<Closing<DialogResult>>,
+    primary_enabled: bool,
+    secondary_enabled: bool,
+    full_size: bool,
+    title_element: Option<AnyElement>,
+    primary_style: Option<ButtonStyle>,
+    secondary_style: Option<ButtonStyle>,
+    close_style: Option<ButtonStyle>,
 }
 
 impl ContentDialog {
@@ -275,14 +281,87 @@ impl ContentDialog {
             on_secondary: None,
             on_close: None,
             on_result: None,
+            handle: None,
+            primary_command: None,
+            secondary_command: None,
+            close_command: None,
+            on_opened: None,
+            on_closed: None,
+            on_closing: None,
+            primary_enabled: true,
+            secondary_enabled: true,
+            full_size: false,
+            title_element: None,
+            primary_style: None,
+            secondary_style: None,
+            close_style: None,
         }
     }
 
+    pub fn handle(mut self, handle: ContentDialogHandle) -> Self {
+        self.handle = Some(handle);
+        self
+    }
+    pub fn primary_command(mut self, c: crate::FluentCommand) -> Self {
+        self.primary_command = Some(c);
+        self
+    }
+    pub fn secondary_command(mut self, c: crate::FluentCommand) -> Self {
+        self.secondary_command = Some(c);
+        self
+    }
+    pub fn close_command(mut self, c: crate::FluentCommand) -> Self {
+        self.close_command = Some(c);
+        self
+    }
     pub fn open(mut self, open: bool) -> Self {
         self.open = open;
         self
     }
 
+    pub fn title_element(mut self, element: impl IntoElement) -> Self {
+        self.title_element = Some(element.into_any_element());
+        self
+    }
+    pub fn full_size_desired(mut self, full: bool) -> Self {
+        self.full_size = full;
+        self
+    }
+    pub fn primary_button_enabled(mut self, enabled: bool) -> Self {
+        self.primary_enabled = enabled;
+        self
+    }
+    pub fn secondary_button_enabled(mut self, enabled: bool) -> Self {
+        self.secondary_enabled = enabled;
+        self
+    }
+    pub fn primary_button_style(mut self, style: ButtonStyle) -> Self {
+        self.primary_style = Some(style);
+        self
+    }
+    pub fn secondary_button_style(mut self, style: ButtonStyle) -> Self {
+        self.secondary_style = Some(style);
+        self
+    }
+    pub fn close_button_style(mut self, style: ButtonStyle) -> Self {
+        self.close_style = Some(style);
+        self
+    }
+    pub fn on_opened(mut self, f: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.on_opened = Some(Rc::new(f));
+        self
+    }
+    pub fn on_closing(
+        mut self,
+        f: impl Fn(&CloseRequest<DialogResult>, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_closing = Some(Rc::new(f));
+        self
+    }
+    pub fn on_closed(mut self, f: impl Fn(DialogResult, &mut Window, &mut App) + 'static) -> Self {
+        self.on_closed = Some(Rc::new(f));
+        self
+    }
     pub fn body(mut self, body: impl IntoElement) -> Self {
         self.body = Some(body.into_any_element());
         self
@@ -351,6 +430,8 @@ impl ContentDialog {
         self
     }
 
+    /// With a handle this fires after exit. With controlled `.open(...)` the
+    /// host uses this request to set open=false. `.on_closed` always follows exit.
     pub fn on_result(mut self, f: impl Fn(DialogResult, &mut Window, &mut App) + 'static) -> Self {
         self.on_result = Some(Rc::new(f));
         self
@@ -358,27 +439,96 @@ impl ContentDialog {
 }
 
 impl RenderOnce for ContentDialog {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        if let Some(handle) = &self.handle {
+            self.open = handle.is_open();
+        }
         let key = anim_key(&self.id);
         let now = FluentAnimator::global(cx).now();
         let animate = FluentAnimator::global(cx).animations_enabled();
 
-        if self.open && !ContentDialogStore::ensure(cx).dialogs.contains_key(&key) {
-            let state = DialogAnimState {
+        // Keep the lease in the frame itself so a removed dialog resolves
+        // its waiters as soon as the frame is discarded.
+        let life = window.with_global_id(("dialog", key).into(), |id, w| {
+            w.with_element_state(
+                id,
+                |old: Option<Rc<RefCell<Option<DialogAnimState>>>>, _| {
+                    let current = old.unwrap_or_default();
+                    (current.clone(), current)
+                },
+            )
+        });
+        let mut life = life.borrow_mut();
+        if let Some(st) = life.as_ref()
+            && match (&st.session, &self.handle) {
+                (Some(a), Some(b)) => !a.matches(b),
+                (None, None) => false,
+                _ => true,
+            }
+        {
+            life.take();
+        }
+        if self.open && life.is_none() {
+            *life = Some(DialogAnimState {
+                session: self.handle.as_ref().and_then(|h| h.mount()),
                 transition: DialogTransition::opening(now),
                 focus_handle: cx.focus_handle(),
-            };
-            ContentDialogStore::ensure(cx).dialogs.insert(key, state);
+                restore: window.focused(cx),
+                gate: CloseGate::default(),
+                result: Rc::new(Cell::new(None)),
+                opened: false,
+            });
         }
-        let store = ContentDialogStore::ensure(cx);
-        let Some(st) = store.dialogs.get_mut(&key) else {
+        let Some(st) = life.as_mut() else {
             return div().into_any_element();
         };
+        if self.open && !st.transition.opening {
+            st.result.set(None);
+            st.gate = CloseGate::default();
+            st.opened = false;
+        }
+        if !self.open && st.transition.opening {
+            st.gate = CloseGate::default();
+        }
         let (pose, active) = st.transition.step(self.open, now, animate);
         let focus_handle = st.focus_handle.clone();
-        if !self.open && pose.opacity <= 0.0 {
-            store.dialogs.remove(&key);
+        let gate = st.gate.clone();
+        let result = st.result.clone();
+        let opened = self.open && !active && !st.opened;
+        if opened {
+            st.opened = true
+        }
+        let finished = !self.open && !active;
+        let restore = if finished {
+            life.take().and_then(|state| {
+                if let Some(session) = state.session {
+                    session.finish(result.get().unwrap_or_default());
+                }
+                state.restore
+            })
+        } else {
+            None
+        };
+        drop(life);
+        if finished {
+            if self.handle.is_some()
+                && let Some(cb) = self.on_result
+            {
+                let value = result.get().unwrap_or_default();
+                window.defer(cx, move |w, cx| cb(value, w, cx));
+            }
+            if focus_handle.contains_focused(window, cx)
+                && let Some(fh) = restore
+            {
+                window.focus(&fh, cx);
+            }
+            if let Some(cb) = self.on_closed {
+                window.defer(cx, move |w, cx| cb(result.get().unwrap_or_default(), w, cx));
+            }
             return div().into_any_element();
+        }
+        if opened && let Some(cb) = self.on_opened {
+            window.defer(cx, move |w, cx| cb(w, cx));
         }
         if self.open && !focus_handle.contains_focused(window, cx) {
             window.focus(&focus_handle, cx);
@@ -392,7 +542,12 @@ impl RenderOnce for ContentDialog {
         let viewport = window.viewport_size();
         let hairline = hairline_px(window);
 
-        let w = self.width.clamp(DLG_MIN_W, DLG_MAX_W);
+        let max_w = (f32::from(viewport.width) - 32.).clamp(1., DLG_MAX_W);
+        let w = if self.full_size {
+            max_w
+        } else {
+            self.width.clamp(DLG_MIN_W.min(max_w), max_w)
+        };
         let scale = pose.scale;
         let corner = DLG_CORNER * scale;
         let btn_h = DLG_BTN_H * scale;
@@ -402,29 +557,61 @@ impl RenderOnce for ContentDialog {
         let on_close = self.on_close;
         let on_result = self.on_result;
 
+        let on_closing = self.on_closing;
+        let enabled = |command: &Option<crate::FluentCommand>| {
+            self.open && !gate.pending() && command.as_ref().is_none_or(|c| c.can_execute(cx))
+        };
+        let primary_enabled = self.primary_enabled && enabled(&self.primary_command);
+        let secondary_enabled = self.secondary_enabled && enabled(&self.secondary_command);
+        let close_enabled = enabled(&self.close_command);
+        let requested = self.handle.as_ref().is_some_and(|h| h.requested());
+        let controller = self.handle;
         let fire = Rc::new(move |res: DialogResult, w: &mut Window, cx: &mut App| {
-            match res {
-                DialogResult::Primary => {
-                    if let Some(ref cb) = on_primary {
-                        cb(w, cx);
-                    }
-                }
-                DialogResult::Secondary => {
-                    if let Some(ref cb) = on_secondary {
-                        cb(w, cx);
-                    }
-                }
-                DialogResult::None => {
-                    if let Some(ref cb) = on_close {
-                        cb(w, cx);
-                    }
-                }
+            let (allowed, action, command) = match res {
+                DialogResult::Primary => (
+                    primary_enabled,
+                    on_primary.clone(),
+                    self.primary_command.clone(),
+                ),
+                DialogResult::Secondary => (
+                    secondary_enabled,
+                    on_secondary.clone(),
+                    self.secondary_command.clone(),
+                ),
+                DialogResult::None => (close_enabled, on_close.clone(), self.close_command.clone()),
+            };
+            if !allowed {
+                return;
             }
-            if let Some(ref cb) = on_result {
-                cb(res, w, cx);
-            }
+            let handle = controller.clone();
+            let result = result.clone();
+            let notify = on_result.clone();
+            gate.request(res, &on_closing, w, cx, move |w, cx| {
+                if let Some(command) = command
+                    && !command.execute(w, cx)
+                {
+                    return false;
+                }
+                if let Some(handle) = &handle {
+                    handle.exit();
+                }
+                result.set(Some(res));
+                if let Some(cb) = action {
+                    cb(w, cx)
+                }
+                if handle.is_none()
+                    && let Some(cb) = notify
+                {
+                    cb(res, w, cx)
+                }
+                true
+            });
         });
 
+        if requested {
+            let fire = fire.clone();
+            window.defer(cx, move |w, cx| fire(DialogResult::None, w, cx));
+        }
         let has_primary = self.primary_text.is_some();
         let has_secondary = self.secondary_text.is_some();
         let has_close = self.close_text.is_some();
@@ -437,7 +624,12 @@ impl RenderOnce for ContentDialog {
             } else {
                 0.0
             };
+        let actions = window
+            .use_keyed_state(("dialog-actions", key), cx, |_, cx| cx.focus_handle())
+            .read(cx)
+            .clone();
         let mut command_area = div()
+            .track_focus(&actions)
             .w_full()
             .h(px(command_h * scale))
             .flex_shrink_0()
@@ -456,7 +648,8 @@ impl RenderOnce for ContentDialog {
             command_area = command_area.child(
                 div().flex_1().child(
                     Button::new(ElementId::Name(format!("{id_str}-prim").into()), p_lbl)
-                        .style(style)
+                        .style(self.primary_style.unwrap_or(style))
+                        .enabled(primary_enabled)
                         .full_width(true)
                         .height(btn_h)
                         .on_click(move |w, cx| f(DialogResult::Primary, w, cx)),
@@ -473,7 +666,8 @@ impl RenderOnce for ContentDialog {
             command_area = command_area.child(
                 div().flex_1().child(
                     Button::new(ElementId::Name(format!("{id_str}-sec").into()), s_lbl)
-                        .style(style)
+                        .style(self.secondary_style.unwrap_or(style))
+                        .enabled(secondary_enabled)
                         .full_width(true)
                         .height(btn_h)
                         .on_click(move |w, cx| f(DialogResult::Secondary, w, cx)),
@@ -490,7 +684,8 @@ impl RenderOnce for ContentDialog {
             command_area = command_area.child(
                 div().flex_1().child(
                     Button::new(ElementId::Name(format!("{id_str}-cls").into()), c_lbl)
-                        .style(style)
+                        .style(self.close_style.unwrap_or(style))
+                        .enabled(close_enabled)
                         .full_width(true)
                         .height(btn_h)
                         .on_click(move |w, cx| f(DialogResult::None, w, cx)),
@@ -508,7 +703,9 @@ impl RenderOnce for ContentDialog {
             .flex_col()
             .gap(px(DLG_TITLE_GAP));
 
-        if !self.title.is_empty() {
+        if let Some(title) = self.title_element {
+            content_region = content_region.child(title);
+        } else if !self.title.is_empty() {
             content_region = content_region.child(
                 pose.place(
                     div()
@@ -567,7 +764,11 @@ impl RenderOnce for ContentDialog {
         let card = div()
             .relative()
             .w(px(w))
-            .min_h(px(DLG_MIN_H))
+            .min_h(px(if self.full_size {
+                (f32::from(viewport.height) - 32.).clamp(1., DLG_MAX_H)
+            } else {
+                DLG_MIN_H
+            }))
             .max_h(px(DLG_MAX_H))
             .p(hairline)
             .pb(hairline + px(command_h))
@@ -582,6 +783,7 @@ impl RenderOnce for ContentDialog {
         let mut overlay = div()
             .id(self.id)
             .track_focus(&focus_handle)
+            .tab_group()
             .w(viewport.width)
             .h(viewport.height)
             .opacity(pose.opacity)
@@ -593,32 +795,48 @@ impl RenderOnce for ContentDialog {
             .occlude()
             .child(card);
         if self.open {
-            overlay = overlay.on_key_down(move |ev: &KeyDownEvent, w, cx| {
-                match ev.keystroke.key.as_str() {
-                    "escape" => {
-                        fire_key(DialogResult::None, w, cx);
+            overlay = overlay
+                .capture_key_down(move |ev: &KeyDownEvent, w, cx| {
+                    if ev.keystroke.key == "tab" && !ev.keystroke.modifiers.control {
+                        crate::KeyboardNavigationMode::Cycle.navigate(
+                            &focus_handle,
+                            ev.keystroke.modifiers.shift,
+                            w,
+                            cx,
+                        );
                         cx.stop_propagation();
                     }
-                    "enter" => {
-                        let target = match default_btn {
-                            DialogButton::Primary if has_primary => Some(DialogResult::Primary),
-                            DialogButton::Secondary if has_secondary => {
-                                Some(DialogResult::Secondary)
-                            }
-                            DialogButton::Close if has_close => Some(DialogResult::None),
-                            _ => None,
-                        };
-                        if let Some(res) = target {
-                            fire_key(res, w, cx);
+                })
+                .on_key_down(move |ev: &KeyDownEvent, w, cx| {
+                    match ev.keystroke.key.as_str() {
+                        "escape" => {
+                            fire_key(DialogResult::None, w, cx);
                             cx.stop_propagation();
                         }
+                        // Focused buttons receive their own synthesized click on key up.
+                        "enter" if !actions.contains_focused(w, cx) && !ev.is_held => {
+                            let target = match default_btn {
+                                DialogButton::Primary if has_primary => Some(DialogResult::Primary),
+                                DialogButton::Secondary if has_secondary => {
+                                    Some(DialogResult::Secondary)
+                                }
+                                DialogButton::Close if has_close => Some(DialogResult::None),
+                                _ => None,
+                            };
+                            if let Some(res) = target {
+                                fire_key(res, w, cx);
+                                cx.stop_propagation();
+                            }
+                        }
+                        _ => {}
                     }
-                    _ => {}
-                }
-            });
+                });
         } else {
             // The closing dialog must not fire a second result or click through.
-            overlay = overlay.child(div().absolute().inset_0().occlude());
+            overlay = overlay
+                .capture_key_down(|_, _, cx| cx.stop_propagation())
+                .capture_key_up(|_, _, cx| cx.stop_propagation())
+                .child(div().absolute().inset_0().occlude());
         }
 
         deferred(anchored().position(point(px(0.0), px(0.0))).child(overlay))

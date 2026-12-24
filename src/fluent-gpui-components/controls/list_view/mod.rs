@@ -11,7 +11,22 @@
 //! - `src/controls/draw/flux_adv_record.c` (`list_rec_list_cell`, `list_rec_pill`, `list_rec_checkbox`)
 //! - `src/controls/draw/flux_control_record.c` (`flux_list_record`, `flux_groupheader_record`)
 
-use std::collections::HashMap;
+pub(super) mod loading;
+pub(super) mod presenter;
+use crate::controls::callbacks::UiEvent;
+use loading::PageSource;
+pub use loading::{IncrementalLoading, LoadMoreRequest, LoadingState};
+pub use presenter::{
+    ContainerContentChanging, CurrentItem, IncrementalLoadingTrigger, ListViewContainer,
+    ListViewHandle, ListViewReorderMode, PreparedListAnimation,
+};
+
+use crate::{
+    ItemsSourceView, SelectionChanged, controls::items_repeater::ItemKeys,
+    controls::selection::SelectionHandler,
+};
+use std::{cell::RefCell, collections::HashMap, ops::Range};
+
 use std::rc::Rc;
 
 use gpui::{
@@ -175,7 +190,7 @@ pub enum ListSelectionMode {
 }
 
 impl ListSelectionMode {
-    fn is_multi(self) -> bool {
+    pub fn is_multi(self) -> bool {
         matches!(self, Self::Multiple | Self::Extended)
     }
 }
@@ -187,7 +202,171 @@ struct SelRanges {
     ranges: Vec<(usize, usize)>,
 }
 
+/// A compact index model. Public ranges use Rust's half-open convention.
+/// Selection remains bounded even if a data source shrinks or becomes empty.
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
+pub struct SelectionModel {
+    count: usize,
+    selected: SelRanges,
+    anchor: Option<usize>,
+}
+impl SelectionModel {
+    pub(crate) fn rebind(&mut self, mut value: Self) {
+        value.anchor = value.anchor.or(self.anchor);
+        *self = value;
+    }
+    pub fn anchor_index(&self) -> Option<usize> {
+        self.anchor
+    }
+    pub(crate) fn bind_items(
+        &mut self,
+        count: usize,
+        mode: ListSelectionMode,
+        bound: Option<Self>,
+    ) {
+        if let Some(bound) = bound {
+            self.rebind(bound);
+        }
+        self.set_item_count(count);
+        match mode {
+            ListSelectionMode::None => self.deselect_all(),
+            ListSelectionMode::Single => self.keep_first(),
+            _ => {}
+        }
+    }
+    pub(crate) fn relocate(&mut self, previous: &ItemKeys, next: &ItemKeys, count: usize) {
+        let anchor = self.anchor.and_then(|a| next.relocate(previous, a));
+        *self = Self::from_indices(
+            count,
+            self.selected
+                .indices()
+                .filter_map(|i| next.relocate(previous, i)),
+        );
+        self.anchor = anchor;
+    }
+    pub(crate) fn keep_first(&mut self) {
+        if let Some(index) = self.selected.first_selected() {
+            self.selected.clear();
+            self.selected.add(index, index)
+        }
+    }
+    pub fn new(count: usize) -> Self {
+        Self {
+            count,
+            ..Default::default()
+        }
+    }
+    pub fn from_indices(count: usize, indices: impl IntoIterator<Item = usize>) -> Self {
+        let mut model = Self::new(count);
+        let mut indices = indices
+            .into_iter()
+            .filter(|&i| i < count)
+            .collect::<Vec<_>>();
+        indices.sort_unstable();
+        for i in indices {
+            match model.selected.ranges.last_mut() {
+                Some((_, end)) if *end + 1 >= i => *end = i,
+                _ => model.selected.ranges.push((i, i)),
+            }
+        }
+        model
+    }
+    pub fn set_item_count(&mut self, count: usize) {
+        if count < self.count {
+            self.selected.cut(count, usize::MAX);
+        }
+        self.anchor = self.anchor.filter(|&a| a < count);
+        self.count = count;
+    }
+    pub fn item_count(&self) -> usize {
+        self.count
+    }
+    pub fn is_selected(&self, i: usize) -> bool {
+        self.selected.contains(i)
+    }
+    pub fn selected_ranges(&self) -> Vec<Range<usize>> {
+        self.selected
+            .ranges
+            .iter()
+            .map(|&(a, b)| a..b + 1)
+            .collect()
+    }
+    pub fn first_selected(&self) -> Option<usize> {
+        self.selected.first_selected()
+    }
+    pub fn selected_indices(&self) -> Vec<usize> {
+        self.selected.indices().collect()
+    }
+    pub fn select_range(&mut self, r: Range<usize>) {
+        if r.start < r.end.min(self.count) {
+            self.selected.add(r.start, r.end.min(self.count) - 1)
+        }
+    }
+    pub fn deselect_range(&mut self, r: Range<usize>) {
+        if r.start < r.end.min(self.count) {
+            self.selected.cut(r.start, r.end.min(self.count) - 1)
+        }
+    }
+    pub fn select_all(&mut self) {
+        self.select_range(0..self.count);
+    }
+    pub fn deselect_all(&mut self) {
+        self.selected.clear();
+        self.anchor = None;
+    }
+    pub fn select(&mut self, i: usize) {
+        if i < self.count {
+            self.selected.add(i, i);
+            self.anchor = Some(i);
+        }
+    }
+    pub fn deselect(&mut self, i: usize) {
+        self.selected.remove(i);
+    }
+    pub fn invert_selection(&mut self) {
+        if self.count != 0 {
+            self.selected.xor(0, self.count - 1);
+        }
+    }
+    pub fn activate(&mut self, mode: ListSelectionMode, index: usize, ctrl: bool, shift: bool) {
+        if index >= self.count || mode == ListSelectionMode::None {
+            return;
+        }
+        if mode.is_multi() && shift {
+            let a = self
+                .anchor
+                .or_else(|| self.selected.first_selected())
+                .unwrap_or(0);
+            self.anchor = Some(a);
+            let (lo, hi) = (a.min(index), a.max(index));
+            if mode == ListSelectionMode::Extended && !ctrl {
+                self.selected.clear()
+            }
+            if mode == ListSelectionMode::Multiple && !self.selected.contains(a) {
+                self.selected.cut(lo, hi)
+            } else {
+                self.selected.add(lo, hi)
+            }
+            return;
+        }
+        let toggle = mode == ListSelectionMode::Multiple || ctrl;
+        let remove = toggle && self.is_selected(index);
+        if !toggle || !mode.is_multi() {
+            self.selected.clear()
+        }
+        if remove {
+            self.deselect(index)
+        } else {
+            self.select(index)
+        }
+        self.anchor = Some(index);
+    }
+}
 impl SelRanges {
+    fn indices(&self) -> impl Iterator<Item = usize> + '_ {
+        self.ranges.iter().flat_map(|&(a, b)| a..=b)
+    }
+
     fn clear(&mut self) {
         self.ranges.clear();
     }
@@ -337,6 +516,8 @@ struct ListRuntime {
     keyboard_focus: bool,
     // Multi / Extended control-retained selection
     ranges: SelRanges,
+    count: usize,
+    keys: Option<Rc<ItemKeys>>,
     anchor: Option<usize>,
     // Marquee / rubber-band selection
     band: BandState,
@@ -350,6 +531,8 @@ struct ListRuntime {
     measured_width: f32,
     row_heights: HashMap<usize, f32>,
     measured_sum: f64,
+    scroll_request: Option<usize>,
+    loading_count: Option<usize>,
     // Type-ahead
     type_buf: String,
     type_time: f64,
@@ -398,6 +581,8 @@ impl ListViewStore {
                     focused_row: -1,
                     keyboard_focus: false,
                     ranges: SelRanges::default(),
+                    count: 0,
+                    keys: None,
                     anchor: None,
                     band: BandState::None,
                     band_mode: BandMode::Replace,
@@ -409,6 +594,8 @@ impl ListViewStore {
                     measured_width: 0.0,
                     row_heights: HashMap::new(),
                     measured_sum: 0.0,
+                    scroll_request: None,
+                    loading_count: None,
                     type_buf: String::new(),
                     type_time: 0.0,
                 },
@@ -977,11 +1164,7 @@ fn apply_selection(
     cx: &mut App,
 ) {
     match mode {
-        ListSelectionMode::None => {
-            if let Some(cb) = on_select {
-                cb(Some(index), window, cx);
-            }
-        }
+        ListSelectionMode::None => {}
         ListSelectionMode::Single => {
             let next = if ctrl && controlled_selected == Some(index) {
                 None
@@ -992,76 +1175,22 @@ fn apply_selection(
                 cb(next, window, cx);
             }
         }
-        ListSelectionMode::Multiple => {
-            let lead = {
-                let st = cx
-                    .global_mut::<ListViewStore>()
-                    .states
-                    .get_mut(&key)
-                    .unwrap();
-                if shift {
-                    let anchor = st
-                        .anchor
-                        .or_else(|| st.ranges.first_selected())
-                        .unwrap_or(0);
-                    st.anchor = Some(anchor);
-                    let lo = anchor.min(index);
-                    let hi = anchor.max(index);
-                    if !st.ranges.contains(anchor) {
-                        st.ranges.cut(lo, hi);
-                    } else {
-                        st.ranges.add(lo, hi);
-                    }
-                } else {
-                    if st.ranges.contains(index) {
-                        st.ranges.remove(index);
-                    } else {
-                        st.ranges.add(index, index);
-                    }
-                    st.anchor = Some(index);
-                }
-                let _ = count;
-                Some(index)
+        ListSelectionMode::Multiple | ListSelectionMode::Extended => {
+            let st = cx
+                .global_mut::<ListViewStore>()
+                .states
+                .get_mut(&key)
+                .unwrap();
+            let mut model = SelectionModel {
+                count,
+                selected: std::mem::take(&mut st.ranges),
+                anchor: st.anchor,
             };
+            model.activate(mode, index, ctrl, shift);
+            st.ranges = model.selected;
+            st.anchor = model.anchor;
             if let Some(cb) = on_select {
-                cb(lead, window, cx);
-            }
-        }
-        ListSelectionMode::Extended => {
-            let lead = {
-                let st = cx
-                    .global_mut::<ListViewStore>()
-                    .states
-                    .get_mut(&key)
-                    .unwrap();
-                if shift {
-                    let anchor = st
-                        .anchor
-                        .or_else(|| st.ranges.first_selected())
-                        .unwrap_or(0);
-                    st.anchor = Some(anchor);
-                    let lo = anchor.min(index);
-                    let hi = anchor.max(index);
-                    if !ctrl {
-                        st.ranges.clear();
-                    }
-                    st.ranges.add(lo, hi);
-                } else if ctrl {
-                    if st.ranges.contains(index) {
-                        st.ranges.remove(index);
-                    } else {
-                        st.ranges.add(index, index);
-                    }
-                    st.anchor = Some(index);
-                } else {
-                    st.ranges.clear();
-                    st.ranges.add(index, index);
-                    st.anchor = Some(index);
-                }
-                Some(index)
-            };
-            if let Some(cb) = on_select {
-                cb(lead, window, cx);
+                cb(Some(index), window, cx);
             }
         }
     }
@@ -1579,15 +1708,82 @@ impl ListSpec {
 /// Fluent micro-animations.
 #[derive(IntoElement)]
 pub struct ListView {
+    presenter: presenter::Presenter,
+    drag: crate::controls::item_drag::ItemDrag<usize>,
     id: ElementId,
     spec: ListSpec,
     selected: Option<usize>,
     on_select: Option<ListSelectCallback>,
     render_item: ListItemCallback,
     render_header: Option<ListHeaderCallback>,
+    selection: Option<SelectionModel>,
+    keys: Option<Rc<ItemKeys>>,
+    key_changed: Option<SelectionHandler<gpui::SharedString>>,
+    controlled: bool,
+    changed: Option<SelectionHandler>,
+    click: Option<UiEvent<usize>>,
+    enabled: bool,
+    show_checks: bool,
+    follows_focus: bool,
+    header: Option<AnyElement>,
+    footer: Option<AnyElement>,
+    scroll_request: Option<usize>,
+    page_source: Option<PageSource>,
+    incremental: Option<(usize, UiEvent<usize>)>,
 }
 
 impl ListView {
+    /// Keep user selection, keyboard focus and the Shift anchor on the same
+    /// objects after an insert, move or deletion. Bound indices take precedence.
+    pub fn from_source<T: 'static, E: IntoElement>(
+        id: impl Into<ElementId>,
+        source: Rc<ItemsSourceView<T>>,
+        template: impl Fn(&T) -> E + 'static,
+    ) -> Self {
+        let index = source.index.clone();
+        let mut list = Self::new(id, source.len(), move |i| template(source.get(i).unwrap()));
+        list.keys = Some(index);
+        list
+    }
+    pub fn on_selection_keys_changed(
+        mut self,
+        f: impl Fn(SelectionChanged<gpui::SharedString>, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.key_changed = Some(Rc::new(f));
+        self
+    }
+    pub fn can_drag_items(mut self, enabled: bool) -> Self {
+        self.drag.enabled = enabled;
+        self
+    }
+    pub fn can_reorder_items(mut self, enabled: bool) -> Self {
+        self.drag.reorder = enabled;
+        self
+    }
+    /// Reorder is a request: the host updates its data before the next render.
+    pub fn on_move(
+        mut self,
+        move_item: impl Fn(usize, usize, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.drag.moved = Some(Rc::new(move_item));
+        self.drag.reorder = true;
+        self
+    }
+    pub fn on_drag_items_starting(
+        mut self,
+        f: impl Fn(&usize, &mut Window, &mut App) -> bool + 'static,
+    ) -> Self {
+        self.drag.starting = Some(Rc::new(f));
+        self
+    }
+    pub fn on_drag_items_completed(
+        mut self,
+        f: impl Fn(crate::DragItemsCompleted<usize>, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.drag.completed = Some(Rc::new(f));
+        self
+    }
+
     pub fn new<E: IntoElement>(
         id: impl Into<ElementId>,
         count: usize,
@@ -1595,6 +1791,8 @@ impl ListView {
     ) -> Self {
         Self {
             id: id.into(),
+            drag: Default::default(),
+            presenter: Default::default(),
             spec: ListSpec {
                 count,
                 item_h: None,
@@ -1611,6 +1809,20 @@ impl ListView {
             on_select: None,
             render_item: Rc::new(move |i, _| item(i).into_any_element()),
             render_header: None,
+            selection: None,
+            keys: None,
+            key_changed: None,
+            controlled: false,
+            changed: None,
+            click: None,
+            enabled: true,
+            show_checks: true,
+            follows_focus: true,
+            header: None,
+            footer: None,
+            scroll_request: None,
+            page_source: None,
+            incremental: None,
         }
     }
 
@@ -1629,6 +1841,8 @@ impl ListView {
     ) -> Self {
         Self {
             id: id.into(),
+            drag: Default::default(),
+            presenter: Default::default(),
             spec: ListSpec {
                 count,
                 item_h: None,
@@ -1645,10 +1859,107 @@ impl ListView {
             on_select: None,
             render_item: Rc::new(move |i, state| item(i, state).into_any_element()),
             render_header: None,
+            selection: None,
+            keys: None,
+            key_changed: None,
+            controlled: false,
+            changed: None,
+            click: None,
+            enabled: true,
+            show_checks: true,
+            follows_focus: true,
+            header: None,
+            footer: None,
+            scroll_request: None,
+            page_source: None,
+            incremental: None,
         }
     }
 
+    pub fn enabled(mut self, enabled: bool) -> Self {
+        self.enabled = enabled;
+        self
+    }
+    pub fn header(mut self, el: impl IntoElement) -> Self {
+        self.header = Some(el.into_any_element());
+        self
+    }
+    pub fn footer(mut self, el: impl IntoElement) -> Self {
+        self.footer = Some(el.into_any_element());
+        self
+    }
+    pub fn multi_select_check_box_enabled(mut self, show: bool) -> Self {
+        self.show_checks = show;
+        self
+    }
+    pub fn single_selection_follows_focus(mut self, value: bool) -> Self {
+        self.follows_focus = value;
+        self
+    }
+    /// Select by the stable key of an ItemsSourceView rather than by its current position.
+    pub fn selected_key(self, key: &str) -> Self {
+        let index = self.keys.as_ref().and_then(|keys| keys.position(key));
+        self.selected(index)
+    }
+    pub fn selected_keys(self, values: impl IntoIterator<Item = impl AsRef<str>>) -> Self {
+        let indices = values
+            .into_iter()
+            .filter_map(|k| self.keys.as_ref()?.position(k.as_ref()))
+            .collect::<Vec<_>>();
+        self.selected_indices(indices)
+    }
+    pub fn selected_indices(mut self, indices: impl IntoIterator<Item = usize>) -> Self {
+        self.selection = Some(SelectionModel::from_indices(usize::MAX, indices));
+        self
+    }
+    pub fn selection_model(mut self, selection: SelectionModel) -> Self {
+        self.selection = Some(selection);
+        self
+    }
+    pub fn on_selection_changed(
+        mut self,
+        f: impl Fn(SelectionChanged, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.changed = Some(Rc::new(f));
+        self
+    }
+    pub fn on_item_click(mut self, f: impl Fn(usize, &mut Window, &mut App) + 'static) -> Self {
+        self.click = Some(Rc::new(f));
+        self
+    }
+    /// Keep the request until the item exists. Clear it before requesting the same index again.
+    pub fn scroll_into_view(mut self, index: usize) -> Self {
+        self.scroll_request = Some(index);
+        self
+    }
+    /// Fires once per item count when the remaining number of rows is below the threshold.
+    /// Omit this builder for a frame to rearm a failed or exhausted request.
+    pub fn on_load_more(
+        mut self,
+        threshold: usize,
+        f: impl Fn(usize, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.page_source = None;
+        self.incremental = Some((threshold, Rc::new(f)));
+        self
+    }
     /// Fixed viewport height in logical pixels.
+    /// Request a new page near the end of the viewport. A failed page is
+    /// retried explicitly through the handle, and stale responses are rejected.
+    pub fn incremental_loading(
+        mut self,
+        handle: IncrementalLoading,
+        threshold: usize,
+        f: impl Fn(LoadMoreRequest, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.page_source = Some(PageSource {
+            handle,
+            threshold,
+            callback: Rc::new(f),
+        });
+        self.incremental = None;
+        self
+    }
     pub fn height(mut self, height: f32) -> Self {
         self.spec.height_mode = ListHeight::Fixed(height.max(1.0));
         self
@@ -1714,6 +2025,7 @@ impl ListView {
 
     /// Controlled selected item index for `Single` selection mode.
     pub fn selected(mut self, selected: Option<usize>) -> Self {
+        self.controlled = true;
         self.selected = selected;
         self
     }
@@ -1759,8 +2071,22 @@ pub fn list_view_custom<E: IntoElement>(
 }
 
 impl RenderOnce for ListView {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let key = anim_key(&self.id);
+        let drag = self.drag.bind(key, window, cx);
+        let state = self.presenter.handle.take().unwrap_or_else(|| {
+            window
+                .use_keyed_state(("list-handle", key), cx, |_, _| ListViewHandle::default())
+                .read(cx)
+                .clone()
+        });
+        state.bind(key, window);
+
+        let cursor = self.presenter.cursor.take();
+        let trigger = self.presenter.trigger == IncrementalLoadingTrigger::Edge;
+        let drag_down = drag.clone();
+        let drag_move = drag.clone();
+        let drag_out = drag.clone();
         let id_str = self.id.to_string();
         let scroll_id = ElementId::Name(format!("{id_str}-scroll").into());
         let skey = anim_key(&scroll_id);
@@ -1788,13 +2114,211 @@ impl RenderOnce for ListView {
         let extent = geom.extent(key, cx);
         let stored_h = ListViewStore::stored_height(key, cx);
         let view_h = self.spec.resolve_view_h(&handle, stored_h, extent);
+        let count = geom.count;
+        let multi = self.spec.sel_mode.is_multi();
+        let st = cx
+            .global_mut::<ListViewStore>()
+            .states
+            .get_mut(&key)
+            .unwrap();
+        let mut model = SelectionModel {
+            count: st.count,
+            selected: std::mem::take(&mut st.ranges),
+            anchor: st.anchor,
+        };
+        let prior = model.clone();
+        let keys = self.keys;
+        let source_changed = match (&st.keys, &keys) {
+            (Some(old), Some(new)) if !old.same_order(new) => {
+                model.relocate(old, new, count);
+                st.focused_row = usize::try_from(st.focused_row)
+                    .ok()
+                    .and_then(|row| geom.item_of_row(row))
+                    .and_then(|i| new.relocate(old, i))
+                    .map_or(-1, |i| geom.row_of_item(i) as i32);
+                st.row_heights.clear();
+                st.measured_sum = 0.;
+                true
+            }
+            _ => false,
+        };
+        let cursor_index = cursor
+            .as_ref()
+            .and_then(|cur| cur.key())
+            .and_then(|k| keys.as_ref()?.position(&k));
+        let pending = state.pending();
+        let from_handle = pending.is_some();
+        let bound = pending
+            .or_else(|| self.selection.take())
+            .or_else(|| {
+                (cursor.is_some() && keys.is_some() && !multi)
+                    .then(|| SelectionModel::from_indices(count, cursor_index))
+            })
+            .or_else(|| {
+                (self.controlled && !multi)
+                    .then(|| SelectionModel::from_indices(count, self.selected))
+            });
+        model.bind_items(count, self.spec.sel_mode, bound);
+        let mut index_change = None;
+        let mut key_change = None;
+        if from_handle || source_changed || st.count > count || cursor.is_some() {
+            if prior.selected != model.selected
+                && let Some(cb) = self.changed.clone()
+            {
+                let event =
+                    SelectionChanged::between(prior.selected.indices(), model.selected.indices());
+                index_change = Some((cb, event));
+            }
+            if let (Some(old), Some(new), Some(cb)) = (&st.keys, &keys, self.key_changed.clone()) {
+                let delta = SelectionChanged::between(
+                    old.for_selection(prior.selected.indices()),
+                    new.for_selection(model.selected.indices()),
+                );
+                if delta.changed() {
+                    key_change = Some((cb, delta));
+                }
+            }
+        }
+        if from_handle && let (Some(c), Some(keys)) = (&cursor, &keys) {
+            c.move_to(
+                model.first_selected().and_then(|i| keys.get(i).cloned()),
+                window,
+            );
+        }
+        state.sync(&model, drag.active_source());
+        let item_keys = keys.clone();
+        st.keys = keys.clone();
+        st.count = count;
+        st.ranges = model.selected;
+        st.anchor = model.anchor;
+        self.selected = st.ranges.first_selected();
+        let explicit_scroll = state.pending_scroll().filter(|&i| i < count);
+        if explicit_scroll.is_some() {
+            state.take_scroll();
+        }
+        let request = explicit_scroll
+            .or(self.scroll_request)
+            .filter(|&i| i < count);
+        if explicit_scroll.is_some() || st.scroll_request != request {
+            st.scroll_request = request;
+            if let Some(i) = request {
+                // GPUI only knows the current max_offset after layout.
+                let handle = handle.clone();
+                let geom = geom.clone();
+                window.defer(cx, move |w, cx| {
+                    if cx
+                        .global::<ListViewStore>()
+                        .states
+                        .get(&key)
+                        .is_some_and(|st| st.scroll_request == Some(i))
+                    {
+                        let h = f32::from(handle.bounds().size.height);
+                        list_scroll_to_row(
+                            skey,
+                            &handle,
+                            &geom,
+                            geom.row_of_item(i),
+                            if h > 0. { h } else { view_h },
+                            key,
+                            w,
+                            cx,
+                        );
+                    }
+                });
+            }
+        }
+        if let Some((cb, event)) = index_change {
+            window.defer(cx, move |w, cx| cb(event, w, cx));
+        }
+        if let Some((cb, event)) = key_change {
+            window.defer(cx, move |w, cx| cb(event, w, cx));
+        }
         let scroll_y = list_read_scroll(&handle, extent, view_h);
+        let st = cx
+            .global_mut::<ListViewStore>()
+            .states
+            .get_mut(&key)
+            .unwrap();
+        if trigger
+            && let Some((threshold, cb)) = self.incremental
+            && self.enabled
+        {
+            let near_end =
+                extent - scroll_y - view_h <= threshold as f32 * (geom.fixed_item_h() + geom.gap);
+            if near_end && st.loading_count != Some(count) {
+                st.loading_count = Some(count);
+                window.defer(cx, move |w, cx| cb(count, w, cx));
+            }
+        } else {
+            st.loading_count = None;
+        }
+        if trigger
+            && let Some(source) = self.page_source
+            && self.enabled
+            && extent - scroll_y - view_h
+                <= source.threshold as f32 * (geom.fixed_item_h() + geom.gap)
+        {
+            let fetch = self.presenter.fetch.unwrap_or_else(|| {
+                (view_h / (geom.fixed_item_h() + geom.gap).max(1.)).ceil() as usize
+            });
+            source.request(count, fetch, window, cx);
+        }
+        let st = &cx.global::<ListViewStore>().states[&key];
+        {
+            let changed = self.changed;
+            let key_changed = self.key_changed;
+            let previous = RefCell::new(if multi {
+                st.ranges.clone()
+            } else {
+                SelectionModel::from_indices(count, self.selected).selected
+            });
+            let legacy = self.on_select.take();
+            let mode = self.spec.sel_mode;
+            self.on_select = Some(Rc::new(move |lead, w, cx| {
+                let next = if multi {
+                    cx.global::<ListViewStore>().states[&key].ranges.clone()
+                } else if mode == ListSelectionMode::Single {
+                    SelectionModel::from_indices(count, lead).selected
+                } else {
+                    SelRanges::default()
+                };
+                if !multi && let Some(st) = cx.global_mut::<ListViewStore>().states.get_mut(&key) {
+                    st.ranges = next.clone();
+                }
+                if let (Some(current), Some(keys)) = (&cursor, &keys) {
+                    current.move_to(lead.and_then(|i| keys.get(i).cloned()), w);
+                }
+                let old = previous.replace(next.clone());
+                if old != next {
+                    if let Some(cb) = &changed {
+                        cb(
+                            SelectionChanged::between(old.indices(), next.indices()),
+                            w,
+                            cx,
+                        );
+                    }
+                    if let (Some(keys), Some(cb)) = (&keys, &key_changed) {
+                        cb(
+                            SelectionChanged::between(
+                                keys.for_selection(old.indices()),
+                                keys.for_selection(next.indices()),
+                            ),
+                            w,
+                            cx,
+                        );
+                    }
+                }
+                if let Some(legacy) = &legacy {
+                    legacy(lead, w, cx)
+                }
+            }));
+        }
 
         let rt = ListViewStore::snapshot(key, scroll_y, view_h, cx);
         let colors = cx.fluent_theme().colors.clone();
         let focus = rt.focus.clone();
         let focused = focus.is_focused(window) && rt.keyboard_focus;
-        let multi = self.spec.sel_mode.is_multi();
+
         let view_w = if rt.width > 1.0 { rt.width } else { 600.0 };
         let min_row_h = self.spec.min_row_h();
         let var_min_h = match self.spec.item_style {
@@ -1810,7 +2334,16 @@ impl RenderOnce for ListView {
         };
         let mut canvas = div().relative().w_full().h(px(canvas_h)).overflow_hidden();
 
+        let view_handle = state;
         let mut var_rows_rendered: Vec<usize> = Vec::new();
+        let mut slot = 0;
+        let mut batch = presenter::ContainerBatch::new(
+            &self.presenter,
+            &view_handle,
+            &id_str,
+            item_keys.as_deref(),
+            self.enabled,
+        );
         if geom.total_rows > 0 {
             let (first, last) = geom.visible_range(scroll_y, view_h, key, cx);
             for row in first..=last {
@@ -1821,6 +2354,8 @@ impl RenderOnce for ListView {
                 }
                 let y = geom.row_y(row, key, cx);
                 let h = geom.row_h(row, key, cx);
+                let child_slot = slot;
+                slot += 1;
                 let clip_top = sticky.map(|s| (s.bottom_y - y).max(0.0)).unwrap_or(0.0);
 
                 if geom.is_header_row(row) {
@@ -1873,7 +2408,18 @@ impl RenderOnce for ListView {
                         pill_progress: pill.extent,
                         pill_opacity: pill.opacity,
                     };
-                    let content = (self.render_item)(item_idx, state);
+                    let content = batch.build(
+                        presenter::Placement {
+                            slot: child_slot,
+                            index: item_idx,
+                            group: geom.group_of_row(row),
+                            height: h,
+                            state,
+                        },
+                        || (self.render_item)(item_idx, state),
+                        window,
+                        cx,
+                    );
                     let fixed = !geom.is_variable();
                     let face = match self.spec.item_style {
                         ListItemStyle::Standard => render_list_item(
@@ -1882,7 +2428,7 @@ impl RenderOnce for ListView {
                             h,
                             fixed,
                             is_sel,
-                            multi,
+                            multi && self.show_checks,
                             self.spec.selection_pill != Some(false),
                             is_hov,
                             is_prs,
@@ -1907,6 +2453,54 @@ impl RenderOnce for ListView {
                                 content,
                             )
                         }
+                    };
+                    let face = if window.is_a11y_active() {
+                        let name = self
+                            .presenter
+                            .item_name
+                            .as_ref()
+                            .map(|f| f(item_idx))
+                            .or_else(|| self.spec.names.get(item_idx).map(|s| s.clone().into()))
+                            .or_else(|| item_keys.as_ref()?.get(item_idx).cloned());
+                        let mut option = super::accessibility::option(
+                            div().id(("list-choice", item_idx)).w_full(),
+                            name,
+                            item_idx,
+                            is_sel,
+                            is_foc,
+                            self.enabled,
+                        );
+                        if self.enabled {
+                            let select = self.on_select.clone();
+                            let invoke = self.click.clone();
+                            let mode = self.spec.sel_mode;
+                            let selected = self.selected;
+                            let handle = view_handle.clone();
+                            let fh = focus.clone();
+                            option = option
+                                .on_a11y_action(gpui::AccessibleAction::Click, move |_, w, cx| {
+                                    if let Some(cb) = &invoke {
+                                        cb(item_idx, w, cx)
+                                    }
+                                    apply_selection(
+                                        key, mode, count, selected, item_idx, false, false,
+                                        &select, w, cx,
+                                    );
+                                    w.refresh()
+                                })
+                                .on_a11y_action(
+                                    gpui::AccessibleAction::ScrollIntoView,
+                                    move |_, w, _| handle.scroll_into_view(item_idx, w),
+                                )
+                                .on_a11y_action(gpui::AccessibleAction::Focus, move |_, w, cx| {
+                                    ListViewStore::set_focused_row(key, row as i32, false, cx);
+                                    w.focus(&fh, cx);
+                                    w.refresh()
+                                });
+                        }
+                        option.child(face).into_any_element()
+                    } else {
+                        face
                     };
                     if geom.is_variable() {
                         var_rows_rendered.push(row);
@@ -1935,23 +2529,21 @@ impl RenderOnce for ListView {
         }
 
         // Capture realized variable row heights on prepaint
-        if geom.is_variable() && !var_rows_rendered.is_empty() {
-            let rows_for_measure = var_rows_rendered;
-            canvas = canvas.on_children_prepainted(move |bounds, window, cx| {
-                let mut pairs = Vec::with_capacity(rows_for_measure.len());
-                for (i, &row) in rows_for_measure.iter().enumerate() {
-                    if let Some(b) = bounds.get(i) {
-                        let h = f32::from(b.size.height);
-                        if h > 1.0 {
-                            pairs.push((row, h));
-                        }
-                    }
-                }
-                if ListViewStore::record_row_heights(key, &pairs, min_row_h, cx) {
-                    window.refresh();
-                }
-            });
-        }
+        let measured = batch.finish();
+        canvas = canvas.on_children_prepainted(move |bounds, window, cx| {
+            let pairs = var_rows_rendered
+                .iter()
+                .zip(&bounds)
+                .filter_map(|(&row, b)| {
+                    let h = f32::from(b.size.height);
+                    (h > 1.).then_some((row, h))
+                })
+                .collect::<Vec<_>>();
+            if !pairs.is_empty() && ListViewStore::record_row_heights(key, &pairs, min_row_h, cx) {
+                window.defer(cx, |w, _| w.refresh());
+            }
+            measured.publish(&bounds, window, cx);
+        });
 
         let mut viewport = div()
             .id(scroll_id)
@@ -1983,6 +2575,19 @@ impl RenderOnce for ListView {
             ListHeight::Max(mh) => viewport.max_h(px(mh)),
         };
 
+        if !self.enabled {
+            let host = div()
+                .id(self.id)
+                .w_full()
+                .h(px(view_h))
+                .opacity(0.5)
+                .child(viewport);
+            return crate::controls::interaction::disabled_scope(host, &focus, window, cx)
+                .into_any_element();
+        }
+        let click_up = self.click.clone();
+        let click_key = self.click;
+        let follow = self.follows_focus;
         // Event handler clones
         let spec_move = self.spec.clone();
         let spec_down = self.spec.clone();
@@ -2012,11 +2617,20 @@ impl RenderOnce for ListView {
                 }
             })
             .id(self.id)
+            .role(gpui::Role::ListBox)
+            .aria_label(self.presenter.name.unwrap_or_default())
+            .aria_size_of_set(count)
+            .a11y_synthetic_children(move |tree| {
+                if multi {
+                    tree.parent_node().set_multiselectable()
+                }
+            })
             .relative()
             .overflow_hidden()
             .tab_index(0)
-            .track_focus(&focus)
+            .track_focus(&focus.clone().tab_stop(true))
             .on_mouse_move(move |ev: &MouseMoveEvent, window, cx| {
+                drag_move.track(ev, window, cx);
                 let b = handle_move.bounds();
                 let bw = f32::from(b.size.width);
                 if bw < 1.0 {
@@ -2185,6 +2799,7 @@ impl RenderOnce for ListView {
                 }
             })
             .on_mouse_down(MouseButton::Left, move |ev: &MouseDownEvent, window, cx| {
+                drag_down.arm(None, ev.position);
                 window.focus(&focus_down, cx);
                 ListViewStore::clear_keyboard_focus(key, cx);
                 let b = handle_down.bounds();
@@ -2223,6 +2838,7 @@ impl RenderOnce for ListView {
 
                 if let Some(row) = geom.row_at_y(content_y, key, cx) {
                     ListViewStore::set_focused_row(key, row as i32, false, cx);
+                    drag_down.arm(geom.item_of_row(row), ev.position);
                     ListViewStore::set_pressed(key, geom.item_of_row(row), cx);
                     window.refresh();
                 } else if spec_down.rect_select && spec_down.sel_mode.is_multi() {
@@ -2303,8 +2919,17 @@ impl RenderOnce for ListView {
                 let cur_scroll = list_read_scroll(&handle_up, extent, cur_view_h);
                 let content_y = local_y + cur_scroll;
 
+                let target = geom
+                    .row_at_y(content_y, key, cx)
+                    .and_then(|row| geom.item_of_row(row));
+                if drag.finish(target, window, cx) {
+                    return;
+                }
                 if let Some(hit_row) = geom.row_at_y(content_y, key, cx) {
                     if geom.item_of_row(hit_row) == Some(item_idx) {
+                        if let Some(cb) = &click_up {
+                            cb(item_idx, window, cx);
+                        }
                         apply_selection(
                             key,
                             spec_up.sel_mode,
@@ -2322,6 +2947,7 @@ impl RenderOnce for ListView {
                 window.refresh();
             })
             .on_mouse_up_out(MouseButton::Left, move |_, window, cx| {
+                drag_out.finish(None, window, cx);
                 let mut changed = false;
                 if let Some(st) = cx.global_mut::<ListViewStore>().states.get_mut(&key) {
                     if st.band != BandState::None {
@@ -2380,6 +3006,9 @@ impl RenderOnce for ListView {
                     let frow = ListViewStore::focused_row(key, cx);
                     if frow >= 0 {
                         if let Some(item_idx) = geom.item_of_row(frow as usize) {
+                            if let Some(cb) = &click_key {
+                                cb(item_idx, window, cx);
+                            }
                             let use_ctrl = ctrl || k == "space";
                             apply_selection(
                                 key,
@@ -2426,21 +3055,22 @@ impl RenderOnce for ListView {
                 if let Some(nr) = next_row {
                     ListViewStore::set_focused_row(key, nr as i32, true, cx);
                     list_scroll_to_row(skey, &handle_key, &geom, nr, cur_view_h, key, window, cx);
-                    if !ctrl {
-                        if let Some(item_idx) = geom.item_of_row(nr) {
-                            apply_selection(
-                                key,
-                                spec_key.sel_mode,
-                                geom.count,
-                                controlled_sel_key,
-                                item_idx,
-                                false,
-                                shift,
-                                &on_select_key,
-                                window,
-                                cx,
-                            );
-                        }
+                    if !ctrl
+                        && (spec_key.sel_mode != ListSelectionMode::Single || follow)
+                        && let Some(item_idx) = geom.item_of_row(nr)
+                    {
+                        apply_selection(
+                            key,
+                            spec_key.sel_mode,
+                            geom.count,
+                            controlled_sel_key,
+                            item_idx,
+                            false,
+                            shift,
+                            &on_select_key,
+                            window,
+                            cx,
+                        );
                     }
                     cx.stop_propagation();
                     window.refresh();
@@ -2536,7 +3166,29 @@ impl RenderOnce for ListView {
             );
         }
 
-        root
+        if let Some(transition) = self.presenter.transitions[1]
+            && let Some(header) = self.header.take()
+        {
+            self.header = Some(transition.wrap(("header-enter", key), header, window, cx));
+        }
+        if let Some(transition) = self.presenter.transitions[2]
+            && let Some(footer) = self.footer.take()
+        {
+            self.footer = Some(transition.wrap(("footer-enter", key), footer, window, cx));
+        }
+        if self.header.is_some() || self.footer.is_some() {
+            div()
+                .flex()
+                .flex_col()
+                .w_full()
+                .min_h_0()
+                .children(self.header)
+                .child(root)
+                .children(self.footer)
+                .into_any_element()
+        } else {
+            root.into_any_element()
+        }
     }
 }
 

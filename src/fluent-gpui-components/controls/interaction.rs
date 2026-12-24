@@ -30,13 +30,43 @@ struct ClickFocus {
 /// A focusable click target. GPUI already synthesizes `on_click` for Space/Enter
 /// on the focused element, so nested actions do not need a second key handler.
 pub(crate) fn click_target(
-    mut el: Stateful<Div>,
+    el: Stateful<Div>,
     key: u64,
     window: &mut Window,
     cx: &mut App,
 ) -> Stateful<Div> {
+    click_target_with_focus(el, key, None, window, cx)
+}
+
+pub(crate) fn click_target_with_focus(
+    el: Stateful<Div>,
+    key: u64,
+    focus: Option<FocusHandle>,
+    window: &mut Window,
+    cx: &mut App,
+) -> Stateful<Div> {
+    focus_target(el, key, focus, window, cx)
+        .on_hover(move |h, w, cx| FluentAnimator::set_hovered(key, *h, w, cx))
+        .on_mouse_down(MouseButton::Left, move |_, w, cx| {
+            FluentAnimator::set_pressed(key, true, w, cx)
+        })
+        .on_mouse_up(MouseButton::Left, move |_, w, cx| {
+            FluentAnimator::set_pressed(key, false, w, cx)
+        })
+        .on_mouse_up_out(MouseButton::Left, move |_, w, cx| {
+            FluentAnimator::set_pressed(key, false, w, cx)
+        })
+}
+
+pub(crate) fn focus_target(
+    mut el: Stateful<Div>,
+    key: u64,
+    handle: Option<FocusHandle>,
+    window: &mut Window,
+    cx: &mut App,
+) -> Stateful<Div> {
     let state = window.use_keyed_state(key, cx, |_, cx| ClickFocus {
-        handle: cx.focus_handle().tab_stop(true),
+        handle: handle.unwrap_or_else(|| cx.focus_handle().tab_stop(true)),
         was_focused: Cell::new(false),
         keyboard_focus: Cell::new(false),
     });
@@ -70,22 +100,24 @@ pub(crate) fn click_target(
     let down = state.clone();
     let up = state.clone();
     el.track_focus(&focus.handle)
-        .on_hover(move |h, w, cx| FluentAnimator::set_hovered(key, *h, w, cx))
         .capture_any_mouse_down(move |_, _, cx| down.read(cx).keyboard_focus.set(false))
         .capture_any_mouse_up(move |_, _, cx| up.read(cx).keyboard_focus.set(false))
-        .on_mouse_down(MouseButton::Left, move |_, w, cx| {
-            FluentAnimator::set_pressed(key, true, w, cx)
-        })
-        .on_mouse_up(MouseButton::Left, move |_, w, cx| {
-            FluentAnimator::set_pressed(key, false, w, cx)
-        })
-        .on_mouse_up_out(MouseButton::Left, move |_, w, cx| {
-            FluentAnimator::set_pressed(key, false, w, cx)
-        })
         .on_key_down(move |ev, w, cx| {
             let focus = state.read(cx);
             if focus.handle.is_focused(w)
-                && matches!(ev.keystroke.key.as_str(), "space" | "enter")
+                && matches!(
+                    ev.keystroke.key.as_str(),
+                    "space"
+                        | "enter"
+                        | "left"
+                        | "right"
+                        | "up"
+                        | "down"
+                        | "home"
+                        | "end"
+                        | "pageup"
+                        | "pagedown"
+                )
                 && !focus.keyboard_focus.replace(true)
             {
                 w.refresh();
@@ -197,4 +229,39 @@ pub(crate) fn up_down_chevron_canvas(
             frame, color, 12.0,
         ))
         .into_any_element()
+}
+
+/// Disable the entire templated subtree, including nested button activations.
+/// A pointer shield alone still admits Enter/Space and child input handlers.
+pub(crate) fn disabled_scope(
+    el: Stateful<Div>,
+    focus: &FocusHandle,
+    window: &mut Window,
+    cx: &mut App,
+) -> Stateful<Div> {
+    if focus.contains_focused(window, cx) {
+        window.blur(cx);
+    }
+    el.relative()
+        .track_focus(&focus.clone().tab_stop(false))
+        .capture_key_down(|_, _, cx| cx.stop_propagation())
+        .capture_key_up(|_, _, cx| cx.stop_propagation())
+        .child(div().absolute().inset_0().occlude())
+}
+
+/// A smoke layer underneath an anchored popup. Keep it a separate deferred
+/// surface so no child of the popup inherits the smoke's transparency.
+pub(crate) fn light_dismiss_overlay(window: &Window, priority: usize) -> AnyElement {
+    let size = window.viewport_size();
+    gpui::deferred(
+        gpui::anchored().position(point(px(0.), px(0.))).child(
+            div()
+                .w(size.width)
+                .h(size.height)
+                .bg(crate::rgba_bytes(0, 0, 0, 60))
+                .occlude(),
+        ),
+    )
+    .with_priority(priority)
+    .into_any_element()
 }

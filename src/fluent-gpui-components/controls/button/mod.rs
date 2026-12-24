@@ -7,12 +7,21 @@ use gpui::{
 };
 
 use crate::controls::animated_icon::action_icon;
-use crate::controls::interaction::click_target;
+mod activation;
 use crate::controls::primitives::control_chrome_layer;
 use crate::motion::{ANIM_FAST_SECS, Easing, FluentAnimator, anim_key};
 use crate::theme::{ActiveFluentTheme, metrics};
+pub(crate) use activation::Activation;
 
 type ClickCallback = Rc<dyn Fn(&mut Window, &mut App)>;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ClickMode {
+    #[default]
+    Release,
+    Press,
+    Hover,
+}
 
 /// Button visual style matching `oxent::ButtonStyle` / `flux_button_record.c`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -29,6 +38,7 @@ pub struct Button {
     id: ElementId,
     label: SharedString,
     icon: Option<SharedString>,
+    source: Option<crate::IconSource>,
     animated_icon: Option<crate::AnimatedIconSource>,
     icon_checked: Option<bool>,
     style: ButtonStyle,
@@ -39,6 +49,13 @@ pub struct Button {
     /// Idle ink follows title-bar caption buttons while the window is inactive.
     dim_when_window_inactive: bool,
     on_click: Option<ClickCallback>,
+    command: Option<crate::FluentCommand>,
+    content: Option<gpui::AnyElement>,
+    click_mode: ClickMode,
+    checked: Option<crate::CheckState>,
+    accessible_name: Option<SharedString>,
+    flyout: Option<crate::Flyout>,
+    focus: Option<gpui::FocusHandle>,
 }
 
 impl Button {
@@ -47,6 +64,7 @@ impl Button {
             id: id.into(),
             label: label.into(),
             icon: None,
+            source: None,
             animated_icon: None,
             icon_checked: None,
             style: ButtonStyle::Default,
@@ -56,10 +74,61 @@ impl Button {
             full_width: false,
             dim_when_window_inactive: false,
             on_click: None,
+            command: None,
+            content: None,
+            click_mode: ClickMode::Release,
+            checked: None,
+            accessible_name: None,
+            flyout: None,
+            focus: None,
         }
     }
 
+    /// Supply a stable handle when a parent navigates between buttons.
+    pub fn focus_handle(mut self, handle: gpui::FocusHandle) -> Self {
+        self.focus = Some(handle);
+        self
+    }
+    pub fn flyout(mut self, flyout: crate::Flyout) -> Self {
+        self.flyout = Some(flyout);
+        self
+    }
+    pub fn command(mut self, command: crate::FluentCommand) -> Self {
+        if self.label.is_empty() {
+            self.label = command.label.clone();
+        }
+        if self.icon.is_none() && self.source.is_none() && self.animated_icon.is_none() {
+            self.icon = command.icon.clone();
+        }
+        self.command = Some(command);
+        self
+    }
+    pub fn content(mut self, element: impl IntoElement) -> Self {
+        self.content = Some(element.into_any_element());
+        self
+    }
+    pub fn accessible_name(mut self, name: impl Into<SharedString>) -> Self {
+        self.accessible_name = Some(name.into());
+        self
+    }
+    pub(crate) fn toggle_state(mut self, value: crate::CheckState) -> Self {
+        self.checked = Some(value);
+        self
+    }
+    pub fn click_mode(mut self, mode: ClickMode) -> Self {
+        self.click_mode = mode;
+        self
+    }
+
+    pub fn icon_source(mut self, source: impl Into<crate::IconSource>) -> Self {
+        self.source = Some(source.into());
+        self.icon = None;
+        self.animated_icon = None;
+        self
+    }
+
     pub fn icon(mut self, icon: impl Into<SharedString>) -> Self {
+        self.source = None;
         self.animated_icon = None;
         self.icon = Some(icon.into());
         self
@@ -68,6 +137,7 @@ impl Button {
     /// Animate the icon in response to interaction with the whole button.
     pub fn animated_icon(mut self, source: crate::AnimatedIconSource) -> Self {
         self.icon = None;
+        self.source = None;
         self.animated_icon = Some(source);
         self
     }
@@ -125,7 +195,12 @@ impl Button {
 }
 
 impl RenderOnce for Button {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        self.enabled &= self.command.as_ref().is_none_or(|c| c.can_execute(cx));
+        let name = self
+            .accessible_name
+            .or_else(|| (!self.label.is_empty()).then(|| self.label.clone()))
+            .or_else(|| self.icon.clone());
         let key = anim_key(&self.id);
         let theme = cx.fluent_theme();
         let is_dark = theme.is_dark();
@@ -296,30 +371,51 @@ impl RenderOnce for Button {
             }
             let (button, glyph) = icon.bind(el, window, cx);
             el = button.child(glyph);
+        } else if let Some(source) = self.source {
+            el = el.child(source.create_icon_element().size(16.).color(fg));
         } else if let Some(icon) = self.icon {
             let (button, glyph) = action_icon(
                 el,
                 icon,
                 16.0,
                 fg,
-                self.enabled && self.on_click.is_some(),
+                self.enabled
+                    && (self.on_click.is_some() || self.command.is_some() || self.flyout.is_some()),
                 window,
                 cx,
             );
             el = button.child(glyph);
         }
 
-        if self.enabled {
-            el = click_target(el, key, window, cx).role(Role::Button);
-            if let Some(cb) = self.on_click {
-                el = el.on_click(move |_, w, cx| cb(w, cx));
-            }
+        el = el.role(Role::Button);
+        if let Some(name) = name {
+            el = el.aria_label(name)
         }
-
-        if !self.label.is_empty() {
+        if let Some(state) = self.checked {
+            el = el.aria_toggled(state.toggled());
+        }
+        if let Some(content) = self.content {
+            el = el.child(content);
+        } else if !self.label.is_empty() {
             el = el.child(self.label);
         }
-        el
+        if !self.enabled {
+            return el
+                .a11y_synthetic_children(|s| s.parent_node().set_disabled())
+                .into_any_element();
+        }
+        let action = Activation {
+            key,
+            mode: self.click_mode,
+            focus: self.focus,
+            command: self.command,
+            callback: self.on_click,
+        };
+        if let Some(flyout) = self.flyout {
+            flyout.action_trigger(el, action).into_any_element()
+        } else {
+            action.bind(el, None, window, cx).into_any_element()
+        }
     }
 }
 

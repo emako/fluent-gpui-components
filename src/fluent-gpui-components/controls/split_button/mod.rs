@@ -1,9 +1,9 @@
+use crate::controls::callbacks::UiEvent;
 use std::rc::Rc;
 
 use gpui::{
-    App, ElementId, Hsla, InteractiveElement, IntoElement, MouseButton, MouseDownEvent,
-    MouseUpEvent, ParentElement, RenderOnce, SharedString, StatefulInteractiveElement, Styled,
-    Window, div, px,
+    App, ElementId, Hsla, InteractiveElement, IntoElement, ParentElement, RenderOnce, SharedString,
+    StatefulInteractiveElement, Styled, Window, div, px,
 };
 
 use crate::icon::font_icon;
@@ -20,7 +20,10 @@ pub struct SplitButton {
     icon: Option<SharedString>,
     swatch: Option<Hsla>,
     checked: bool,
+    flyout: Option<crate::Flyout>,
     enabled: bool,
+    command: Option<crate::FluentCommand>,
+    checked_changed: Option<UiEvent<bool>>,
     on_primary: Option<ClickCallback>,
     on_secondary: Option<ClickCallback>,
 }
@@ -33,7 +36,10 @@ impl SplitButton {
             icon: None,
             swatch: None,
             checked: false,
+            flyout: None,
             enabled: true,
+            command: None,
+            checked_changed: None,
             on_primary: None,
             on_secondary: None,
         }
@@ -49,6 +55,10 @@ impl SplitButton {
         self
     }
 
+    pub fn flyout(mut self, f: crate::Flyout) -> Self {
+        self.flyout = Some(f);
+        self
+    }
     pub fn checked(mut self, checked: bool) -> Self {
         self.checked = checked;
         self
@@ -59,6 +69,14 @@ impl SplitButton {
         self
     }
 
+    pub fn command(mut self, c: crate::FluentCommand) -> Self {
+        self.command = Some(c);
+        self
+    }
+    pub fn on_checked_changed(mut self, f: impl Fn(bool, &mut Window, &mut App) + 'static) -> Self {
+        self.checked_changed = Some(Rc::new(f));
+        self
+    }
     pub fn on_primary(mut self, f: impl Fn(&mut Window, &mut App) + 'static) -> Self {
         self.on_primary = Some(Rc::new(f));
         self
@@ -71,13 +89,35 @@ impl SplitButton {
 }
 
 impl RenderOnce for SplitButton {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        self.enabled &= self.command.as_ref().is_none_or(|c| c.can_execute(cx));
         let colors = cx.fluent_theme().colors.clone();
         let id_str = self.id.to_string();
         let key = anim_key(&self.id);
         let sec_id = ElementId::Name(format!("{id_str}-secondary").into());
         let sec_key = anim_key(&sec_id);
 
+        let flyout = self
+            .flyout
+            .as_mut()
+            .map(|f| f.keyboard_opener(key, window, cx));
+        let open = self.on_secondary.clone();
+        let can_open = self.command.clone();
+        let open_key = move |ev: &gpui::KeyDownEvent, w: &mut Window, cx: &mut App| {
+            if (ev.keystroke.key == "f4"
+                || (ev.keystroke.modifiers.alt && ev.keystroke.key == "down"))
+                && (flyout.is_some() || open.is_some())
+                && can_open.as_ref().is_none_or(|c| c.can_execute(cx))
+            {
+                if let Some(show) = &flyout {
+                    show(w, cx)
+                }
+                if let Some(cb) = &open {
+                    cb(w, cx)
+                }
+                cx.stop_propagation();
+            }
+        };
         let bounce_y = FluentAnimator::step_down_chevron(sec_key, self.enabled, window, cx);
         let target_bg = if !self.enabled {
             colors.ctrl_fill_disabled
@@ -128,9 +168,20 @@ impl RenderOnce for SplitButton {
             primary = primary
                 .hover(move |s| s.bg(bg_hover))
                 .active(move |s| s.bg(bg_active));
-            if let Some(cb) = self.on_primary {
-                primary = primary.on_click(move |_, w, cx| cb(w, cx));
-            }
+            primary = crate::controls::interaction::click_target(primary, key, window, cx)
+                .role(gpui::Role::Button)
+                .on_key_down(open_key.clone())
+                .on_click(move |_, w, cx| {
+                    if self.command.as_ref().is_some_and(|cmd| !cmd.execute(w, cx)) {
+                        return;
+                    }
+                    if let Some(cb) = &self.checked_changed {
+                        cb(!self.checked, w, cx)
+                    }
+                    if let Some(cb) = &self.on_primary {
+                        cb(w, cx)
+                    }
+                });
         }
         if let Some(swatch) = self.swatch {
             primary = primary.child(
@@ -164,19 +215,11 @@ impl RenderOnce for SplitButton {
                     )),
             );
         if self.enabled {
-            secondary = secondary
+            secondary = crate::controls::interaction::click_target(secondary, sec_key, window, cx)
+                .on_key_down(open_key)
+                .role(gpui::Role::Button)
                 .hover(move |s| s.bg(bg_hover))
-                .active(move |s| s.bg(bg_active))
-                .on_hover(move |h, w, cx| FluentAnimator::set_hovered(sec_key, *h, w, cx))
-                .on_mouse_down(MouseButton::Left, move |_: &MouseDownEvent, w, cx| {
-                    FluentAnimator::set_pressed(sec_key, true, w, cx);
-                })
-                .on_mouse_up(MouseButton::Left, move |_: &MouseUpEvent, w, cx| {
-                    FluentAnimator::set_pressed(sec_key, false, w, cx);
-                })
-                .on_mouse_up_out(MouseButton::Left, move |_: &MouseUpEvent, w, cx| {
-                    FluentAnimator::set_pressed(sec_key, false, w, cx);
-                });
+                .active(move |s| s.bg(bg_active));
             if let Some(cb) = self.on_secondary {
                 secondary = secondary.on_click(move |_, w, cx| cb(w, cx));
             }
@@ -195,7 +238,15 @@ impl RenderOnce for SplitButton {
             .flex_shrink_0()
             .child(primary)
             .child(div().w(px(1.0)).h_full().bg(sep))
-            .child(secondary)
+            .child(
+                if self.enabled
+                    && let Some(f) = self.flyout
+                {
+                    f.button_trigger(secondary).into_any_element()
+                } else {
+                    secondary.into_any_element()
+                },
+            )
     }
 }
 

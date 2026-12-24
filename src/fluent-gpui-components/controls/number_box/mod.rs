@@ -1,19 +1,21 @@
+mod format;
+use crate::controls::callbacks::UiEvent;
+pub use format::{NumberBoxEdit, NumberFormatter};
+use format::{NumberFormat, coerce, same};
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
     App, AppContext, Bounds, ElementId, Entity, Focusable, Global, InteractiveElement, IntoElement,
-    KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels,
+    KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement,
     RenderOnce, ScrollDelta, ScrollEvent, SharedString, StatefulInteractiveElement, Styled, Window,
     canvas, div, px,
 };
 
 use crate::controls::primitives::textbox_chrome_layer;
-use crate::controls::text_box::{
-    TB_FONT_SIZE, TB_HEIGHT, hit_test_input_x, paint_input_viewport, shape_input_line,
-};
-use crate::controls::text_input::{TextInputState, scroll_x_into_view};
+use crate::controls::text_box::{TB_FONT_SIZE, TB_HEIGHT};
+use crate::controls::text_input::{TextInputState, layout::InputLayout};
 use crate::icon::font_icon;
 use crate::motion::{ANIM_FAST_SECS, Easing, FluentAnimator, anim_key};
 use crate::theme::{ActiveFluentTheme, metrics};
@@ -35,9 +37,9 @@ const NB_REPEAT_INTERVAL_MS: u64 = 33;
 /// Spin button placement matching `FluxNBSpinPlacement` (`flux_textbox_data.h:69-74`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum NumberBoxSpinPlacement {
+    #[default]
     Hidden = 0,
     Compact = 1,
-    #[default]
     Inline = 2,
 }
 
@@ -49,15 +51,17 @@ pub enum NumberBoxValidation {
     Disabled = 1,
 }
 
-type NumberCallback = Rc<dyn Fn(f64, &mut Window, &mut App)>;
+type NumberCallback = Rc<dyn Fn(f64, f64, &mut Window, &mut App)>;
 
 struct NumberBoxEntry {
     input: Entity<TextInputState>,
     synced_value: Option<f64>,
+    formatted: String,
     live_value: f64,
+    format: NumberFormat,
+    external_text: Option<String>,
     was_focused: bool,
     text_hovered: bool,
-    viewport: Option<Bounds<Pixels>>,
     spin_dir: i32,
     spin_inside: bool,
     spin_gen: u64,
@@ -88,16 +92,18 @@ impl NumberBoxStore {
             cx.set_global(Self::default());
         }
         if !cx.global::<Self>().entries.contains_key(&key) {
-            let input = cx.new(|cx| TextInputState::new(initial_text, cx));
+            let input = cx.new(|cx| TextInputState::new(initial_text.clone(), cx));
             cx.global_mut::<Self>().entries.insert(
                 key,
                 NumberBoxEntry {
                     input,
+                    formatted: initial_text,
                     synced_value: Some(value),
                     live_value: value,
+                    format: NumberFormat::default(),
+                    external_text: None,
                     was_focused: false,
                     text_hovered: false,
-                    viewport: None,
                     spin_dir: 0,
                     spin_inside: false,
                     spin_gen: 0,
@@ -154,6 +160,21 @@ pub(crate) fn nb_parse_value(s: &str) -> Option<f64> {
     if trimmed.is_empty() {
         return None;
     }
+    if trimmed.contains(',') {
+        let unsigned = trimmed.trim_start_matches(['+', '-']);
+        let integer = unsigned.split(['.', 'e', 'E']).next()?;
+        if unsigned[integer.len()..].contains(',') {
+            return None;
+        }
+        for (i, part) in integer.split(',').enumerate() {
+            if !part.bytes().all(|b| b.is_ascii_digit())
+                || (i == 0 && !(1..=3).contains(&part.len()))
+                || (i > 0 && part.len() != 3)
+            {
+                return None;
+            }
+        }
+    }
     let cleaned: String = trimmed.chars().filter(|&c| c != ',').collect();
     let v = cleaned.parse::<f64>().ok()?;
     if v.is_finite() { Some(v) } else { None }
@@ -181,7 +202,7 @@ pub(crate) fn nb_coerce_step(
             v = max;
         }
     } else if validation == NumberBoxValidation::Overwrite {
-        v = v.clamp(min, max);
+        v = coerce(v, min, max, validation);
     }
     v
 }
@@ -197,41 +218,27 @@ fn apply_validated_text(
     window: &mut Window,
     cx: &mut App,
 ) -> f64 {
-    let (input, cur_val) = {
+    let (input, cur_val, format) = {
         let store = NumberBoxStore::ensure(cx);
         let Some(entry) = store.entries.get(&key) else {
             return 0.0;
         };
-        (entry.input.clone(), entry.live_value)
+        (entry.input.clone(), entry.live_value, entry.format.clone())
     };
     let text = input.read(cx).text().to_string();
-    let next_val = match nb_parse_value(&text) {
-        Some(parsed) => {
-            let coerced = if validation == NumberBoxValidation::Overwrite {
-                parsed.clamp(min, max)
-            } else {
-                parsed
-            };
-            coerced
-        }
-        None => {
-            if validation == NumberBoxValidation::Overwrite {
-                cur_val
-            } else {
-                f64::NAN
-            }
-        }
-    };
-    let formatted = nb_format_value(next_val, precision);
-    input.update(cx, |s, cx| s.set_text_silent(formatted, cx));
-    let changed = (next_val - cur_val).abs() > 1e-12 && !(next_val.is_nan() && cur_val.is_nan());
+    let edit = format.validate(&text, cur_val, min, max, precision, validation);
+    let next_val = edit.value;
+    let changed = edit.changed;
+    if text != edit.text {
+        input.update(cx, |s, cx| s.set_text_silent(edit.text, cx));
+    }
     if let Some(entry) = NumberBoxStore::ensure(cx).entries.get_mut(&key) {
         entry.live_value = next_val;
         entry.synced_value = Some(next_val);
     }
     if changed {
         if let Some(cb) = on_change {
-            cb(next_val, window, cx);
+            cb(cur_val, next_val, window, cx);
         }
     }
     next_val
@@ -256,13 +263,28 @@ fn step_number_box(
         return false;
     }
     let next = nb_coerce_step(base, delta, min, max, wrap_enabled, validation);
-    let formatted = nb_format_value(next, precision);
+    store_number(key, next, precision, on_change, window, cx)
+}
+
+fn store_number(
+    key: u64,
+    next: f64,
+    precision: Option<usize>,
+    on_change: Option<&NumberCallback>,
+    window: &mut Window,
+    cx: &mut App,
+) -> bool {
+    let Some(entry) = NumberBoxStore::ensure(cx).entries.get(&key) else {
+        return false;
+    };
+    let base = entry.live_value;
+    let formatted = entry.format.print(next, precision);
     let (input, changed) = {
         let store = NumberBoxStore::ensure(cx);
         let Some(entry) = store.entries.get_mut(&key) else {
             return false;
         };
-        let changed = (next - entry.live_value).abs() > 1e-12;
+        let changed = !same(next, entry.live_value);
         entry.live_value = next;
         entry.synced_value = Some(next);
         (entry.input.clone(), changed)
@@ -270,7 +292,7 @@ fn step_number_box(
     input.update(cx, |s, cx| s.set_text_silent(formatted, cx));
     if changed {
         if let Some(cb) = on_change {
-            cb(next, window, cx);
+            cb(base, next, window, cx);
         }
     }
     changed
@@ -365,8 +387,11 @@ fn spawn_spin_repeat(
 ///   per-direction disabled state at `min`/`max`, independent hover chrome, and `500ms`/`33ms` hold-to-repeat.
 #[derive(IntoElement)]
 pub struct NumberBox {
+    accessible_name: Option<SharedString>,
     id: ElementId,
     header: Option<SharedString>,
+    header_element: Option<gpui::AnyElement>,
+    draft: Option<UiEvent<String>>,
     placeholder: SharedString,
     value: f64,
     min: f64,
@@ -380,13 +405,26 @@ pub struct NumberBox {
     enabled: bool,
     width: Option<f32>,
     on_change: Option<NumberCallback>,
+    value_changed: Option<NumberCallback>,
+    format: NumberFormat,
+    external_text: Option<String>,
+    description: Option<gpui::AnyElement>,
+    selection_color: Option<gpui::Hsla>,
+    align: gpui::TextAlign,
+    order: crate::TextReadingOrder,
+    scope: crate::InputScope,
+    prevent_keyboard: bool,
+    selection_menu: Option<crate::TextCommandBarFlyout>,
 }
 
 impl NumberBox {
     pub fn new(id: impl Into<ElementId>, value: f64) -> Self {
         Self {
             id: id.into(),
+            accessible_name: None,
             header: None,
+            header_element: None,
+            draft: None,
             placeholder: SharedString::default(),
             value,
             min: f64::NEG_INFINITY,
@@ -395,14 +433,43 @@ impl NumberBox {
             large_change: None,
             precision: None,
             wrap_enabled: false,
-            spin_placement: NumberBoxSpinPlacement::Inline,
+            spin_placement: NumberBoxSpinPlacement::Hidden,
             validation: NumberBoxValidation::Overwrite,
             enabled: true,
             width: None,
             on_change: None,
+            value_changed: None,
+            format: NumberFormat::default(),
+            external_text: None,
+            description: None,
+            selection_color: None,
+            align: gpui::TextAlign::Left,
+            order: Default::default(),
+            scope: crate::InputScope::Number,
+            prevent_keyboard: false,
+            selection_menu: None,
         }
     }
 
+    /// Access the live editor (uncommitted text and UTF-16 selection) after mounting.
+    pub fn input_state(id: impl Into<ElementId>, cx: &App) -> Option<Entity<TextInputState>> {
+        cx.try_global::<NumberBoxStore>()?
+            .entries
+            .get(&anim_key(&id.into()))
+            .map(|e| e.input.clone())
+    }
+    pub fn on_text_changed(mut self, f: impl Fn(String, &mut Window, &mut App) + 'static) -> Self {
+        self.draft = Some(Rc::new(f));
+        self
+    }
+    pub fn accessible_name(mut self, label: impl Into<SharedString>) -> Self {
+        self.accessible_name = Some(label.into());
+        self
+    }
+    pub fn header_element(mut self, el: impl IntoElement) -> Self {
+        self.header_element = Some(el.into_any_element());
+        self
+    }
     pub fn header(mut self, header: impl Into<SharedString>) -> Self {
         self.header = Some(header.into());
         self
@@ -413,22 +480,79 @@ impl NumberBox {
         self
     }
 
-    pub fn range(mut self, min: f64, max: f64) -> Self {
-        self.min = min;
-        self.max = max;
-        self
+    pub fn range(self, min: f64, max: f64) -> Self {
+        self.min(min).max(max)
     }
-
     pub fn min(mut self, min: f64) -> Self {
-        self.min = min;
+        self.min = if min.is_nan() { f64::NEG_INFINITY } else { min };
+        self.max = self.max.max(self.min);
         self
     }
-
     pub fn max(mut self, max: f64) -> Self {
-        self.max = max;
+        self.max = if max.is_nan() { f64::INFINITY } else { max };
+        self.min = self.min.min(self.max);
         self
     }
-
+    pub fn accepts_expression(mut self, enable: bool) -> Self {
+        self.format.expression = enable;
+        self
+    }
+    pub fn number_formatter(mut self, formatter: impl NumberFormatter) -> Self {
+        self.format.formatter = Some(Rc::new(formatter));
+        self
+    }
+    pub fn validate_text(&self, text: &str) -> NumberBoxEdit {
+        self.format.validate(
+            text,
+            self.value,
+            self.min,
+            self.max,
+            self.precision,
+            self.validation,
+        )
+    }
+    /// Supply an initial draft or replace it when the supplied string changes.
+    /// Rebuilding with the same draft preserves committed edits and spin steps.
+    pub fn text(mut self, text: impl Into<String>) -> Self {
+        self.external_text = Some(text.into());
+        self
+    }
+    pub fn description(mut self, element: impl IntoElement) -> Self {
+        self.description = Some(element.into_any_element());
+        self
+    }
+    pub fn selection_flyout(mut self, flyout: crate::TextCommandBarFlyout) -> Self {
+        self.selection_menu = Some(flyout);
+        self
+    }
+    pub fn text_reading_order(mut self, value: crate::TextReadingOrder) -> Self {
+        self.order = value;
+        self
+    }
+    pub fn text_alignment(mut self, value: gpui::TextAlign) -> Self {
+        self.align = value;
+        self
+    }
+    pub fn prevent_keyboard_display_on_programmatic_focus(mut self, prevent: bool) -> Self {
+        self.prevent_keyboard = prevent;
+        self
+    }
+    pub fn input_scope(mut self, value: impl Into<crate::InputScope>) -> Self {
+        self.scope = value.into();
+        self
+    }
+    pub fn selection_highlight_color(mut self, c: gpui::Hsla) -> Self {
+        self.selection_color = Some(c);
+        self
+    }
+    /// Observe all value changes, including externally supplied and coerced values.
+    pub fn on_value_changed(
+        mut self,
+        f: impl Fn(f64, f64, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.value_changed = Some(Rc::new(f));
+        self
+    }
     pub fn step(mut self, step: f64) -> Self {
         self.step = step;
         self
@@ -440,7 +564,7 @@ impl NumberBox {
     }
 
     pub fn precision(mut self, precision: usize) -> Self {
-        self.precision = Some(precision);
+        self.precision = Some(precision.min(100));
         self
     }
 
@@ -469,14 +593,15 @@ impl NumberBox {
         self
     }
 
+    /// Request a new value in response to user input only.
     pub fn on_change(mut self, f: impl Fn(f64, &mut Window, &mut App) + 'static) -> Self {
-        self.on_change = Some(Rc::new(f));
+        self.on_change = Some(Rc::new(move |_, next, w, cx| f(next, w, cx)));
         self
     }
 }
 
 impl RenderOnce for NumberBox {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let colors = cx.fluent_theme().colors.clone();
         let id_str = self.id.to_string();
         let key = anim_key(&self.id);
@@ -487,34 +612,71 @@ impl RenderOnce for NumberBox {
         let dn_id = ElementId::Name(format!("{id_str}-dn").into());
         let dn_key = anim_key(&dn_id);
 
-        let initial_fmt = nb_format_value(self.value, self.precision);
-        let (input, prev_focused, text_hovered, spin_dir, vp_bounds) = {
+        if let Some(observer) = self.value_changed.clone() {
+            let request = self.on_change.take();
+            self.on_change = Some(Rc::new(move |old, new, w, cx| {
+                if let Some(request) = &request {
+                    request(old, new, w, cx);
+                }
+                observer(old, new, w, cx);
+            }));
+        }
+        self.value = coerce(self.value, self.min, self.max, self.validation);
+        window.use_keyed_state(("number-mount", key), cx, |_, cx| {
+            cx.on_release(move |_, cx| {
+                if cx.has_global::<NumberBoxStore>() {
+                    cx.global_mut::<NumberBoxStore>().entries.remove(&key);
+                }
+            })
+            .detach();
+        });
+        let initial_fmt = self.format.print(self.value, self.precision);
+        let (input, prev_focused, text_hovered, spin_dir) = {
             let entry = NumberBoxStore::ensure_entry(key, initial_fmt.clone(), self.value, cx);
             let input = entry.input.clone();
             let was_focused = entry.was_focused;
             let text_hovered = entry.text_hovered;
             let spin_dir = entry.spin_dir;
-            let vp = entry.viewport;
 
             // Sync external prop changes when not actively typing or when external value moved.
-            let external_changed = entry.synced_value.is_none_or(|sv| {
-                (sv - self.value).abs() > 1e-12 && !(sv.is_nan() && self.value.is_nan())
-            });
-            if external_changed {
-                entry.synced_value = Some(self.value);
-                entry.live_value = self.value;
+            entry.format = self.format.clone();
+            let external_changed = entry.synced_value.is_none_or(|sv| !same(sv, self.value));
+            let new_text = self.external_text != entry.external_text;
+            entry.external_text = self.external_text.clone();
+            let format_changed = entry.formatted != initial_fmt;
+            entry.formatted.clone_from(&initial_fmt);
+            if external_changed || new_text || format_changed {
+                let previous = entry.live_value;
+                let next = self.value;
+                let callback = self.value_changed.clone();
+                entry.synced_value = Some(next);
+                entry.live_value = next;
                 let inp = input.clone();
-                let fmt = initial_fmt;
-                window.defer(cx, move |_, cx| {
-                    inp.update(cx, |s, cx| s.set_text_silent(fmt, cx));
+                let fmt = self
+                    .external_text
+                    .filter(|_| new_text)
+                    .unwrap_or(initial_fmt);
+                window.defer(cx, move |w, cx| {
+                    if inp.read(cx).text() != fmt {
+                        inp.update(cx, |s, cx| s.set_text_silent(fmt, cx));
+                    }
+                    if !same(previous, next)
+                        && let Some(cb) = callback
+                    {
+                        cb(previous, next, w, cx);
+                    }
+                    w.refresh();
                 });
             }
-            (input, was_focused, text_hovered, spin_dir, vp)
+            (input, was_focused, text_hovered, spin_dir)
         };
 
         let focus_handle = input.read(cx).focus_handle(cx);
-        let is_focused =
-            self.enabled && focus_handle.is_focused(window) && window.is_window_active();
+        let menu = crate::controls::text_input::EditMenu::new(key, self.enabled, window, cx);
+        let menu_open = menu.is_open();
+        let is_focused = self.enabled
+            && (focus_handle.is_focused(window) || menu_open)
+            && window.is_window_active();
 
         // Handle focus / blur transitions (`tb_on_blur:774-788`).
         if is_focused != prev_focused {
@@ -562,29 +724,6 @@ impl RenderOnce for NumberBox {
             )
         };
 
-        // Keep horizontal scroll synced to caret.
-        let effective_scroll_x = if let Some(vp) = vp_bounds {
-            let vis_w = f32::from(vp.size.width);
-            if raw_text.is_empty() {
-                0.0
-            } else {
-                let shaped = shape_input_line(window, &raw_text, TB_FONT_SIZE, gpui::black());
-                let caret_x = f32::from(shaped.x_for_index(cursor.min(raw_text.len())));
-                let next_scroll =
-                    scroll_x_into_view(caret_x, f32::from(shaped.width()), vis_w, scroll_x);
-                if (next_scroll - scroll_x).abs() > 0.5 {
-                    let inp = input.clone();
-                    window.defer(cx, move |_, cx| {
-                        inp.update(cx, |s, _| s.set_scroll_offset_x(next_scroll));
-                    });
-                }
-                next_scroll
-            }
-        } else {
-            scroll_x
-        };
-
-        // Exact `flux_textbox_record.c:768`: only text-zone hover brightens NumberBox chrome!
         let target_bg = if !self.enabled {
             colors.ctrl_fill_disabled
         } else if is_focused {
@@ -607,10 +746,13 @@ impl RenderOnce for NumberBox {
         } else {
             colors.text_disabled
         };
-        let selection_color = colors.accent_default.opacity(0x66 as f32 / 255.0);
+        let selection_color = self
+            .selection_color
+            .unwrap_or_else(|| colors.accent_default.opacity(0x66 as f32 / 255.0));
         let caret_visible =
             FluentAnimator::step_caret_blink(key, is_focused && sel_s == sel_e, cursor, window, cx);
 
+        let compact = self.spin_placement == NumberBoxSpinPlacement::Compact && is_focused;
         let spin_visible = self.spin_placement == NumberBoxSpinPlacement::Inline;
         let show_clear = self.enabled && !raw_text.is_empty() && is_focused;
         let cur_val = NumberBoxStore::ensure(cx)
@@ -640,14 +782,24 @@ impl RenderOnce for NumberBox {
         // Text viewport zone (`NB_ZONE_TEXT`, IBeam cursor)
         let text_paint = raw_text.clone();
         let placeholder_paint = self.placeholder.to_string();
-        let text_down = raw_text.clone();
-        let text_move = raw_text;
+        let text_alignment = self.order.align(&raw_text, self.align);
+        let scroll_input = input.clone();
+        let mark = input.read(cx).composition_range();
         let inp_down = input.clone();
         let inp_move = input.clone();
         let inp_up = input.clone();
         let inp_up_out = input.clone();
         let fh_vp = focus_handle.clone();
 
+        let mut native = crate::TextInputHandler::new(input.clone(), Bounds::default());
+        native.options.scope = self.scope;
+        native.options.prevent_keyboard = self.prevent_keyboard;
+        native.options.changed = self.draft.clone();
+        let down = native.clone();
+        let drag = native.clone();
+        let native_key = native.clone();
+        let draft = self.draft;
+        let compact_key = anim_key(&ElementId::Name(format!("{id_str}-compact").into()));
         let mut viewport = div()
             .id(ElementId::Name(format!("{id_str}-vp").into()))
             .relative()
@@ -658,11 +810,7 @@ impl RenderOnce for NumberBox {
             .pr(px(metrics::TEXTBOX_PAD_R))
             .child(
                 canvas(
-                    move |bounds, _w, cx| {
-                        if let Some(entry) = NumberBoxStore::ensure(cx).entries.get_mut(&key) {
-                            entry.viewport = Some(bounds);
-                        }
-                    },
+                    |_, _, _| {},
                     move |bounds, _, window, cx| {
                         let inner = Bounds::from_corners(
                             gpui::point(
@@ -675,25 +823,68 @@ impl RenderOnce for NumberBox {
                                 bounds.origin.y + bounds.size.height,
                             ),
                         );
-                        paint_input_viewport(
-                            inner,
+                        let layout = InputLayout::new(
                             &text_paint,
-                            &placeholder_paint,
+                            &Default::default(),
+                            None,
+                            text_alignment,
+                            self.order,
+                            false,
+                            false,
                             cursor,
-                            sel_s,
-                            sel_e,
-                            effective_scroll_x,
-                            false,
-                            is_focused,
-                            false,
-                            caret_visible,
+                            scroll_x,
+                            &Default::default(),
+                            inner,
                             text_primary,
-                            placeholder_color,
-                            selection_color,
-                            colors.text_primary,
+                            window,
+                        );
+                        if (layout.scroll_x - scroll_x).abs() > 0.5 {
+                            let x = layout.scroll_x;
+                            window.defer(cx, move |_, cx| {
+                                scroll_input.update(cx, |s, _| s.set_scroll_offset_x(x))
+                            });
+                        }
+                        if text_paint.is_empty() && !placeholder_paint.is_empty() {
+                            InputLayout::new(
+                                &placeholder_paint,
+                                &Default::default(),
+                                None,
+                                text_alignment,
+                                self.order,
+                                false,
+                                false,
+                                0,
+                                0.,
+                                &Default::default(),
+                                inner,
+                                placeholder_color,
+                                window,
+                            )
+                            .paint(
+                                inner,
+                                0..0,
+                                0,
+                                None,
+                                None,
+                                None,
+                                window,
+                                cx,
+                            );
+                        }
+                        layout.paint(
+                            inner,
+                            sel_s.min(sel_e)..sel_s.max(sel_e),
+                            cursor,
+                            mark,
+                            is_focused.then_some(selection_color),
+                            caret_visible.then_some(text_primary),
                             window,
                             cx,
                         );
+                        native.layout.replace(Some(layout));
+                        if self.enabled {
+                            native.register(inner, window, cx);
+                        }
                     },
                 )
                 .size_full(),
@@ -712,49 +903,32 @@ impl RenderOnce for NumberBox {
                     }
                 })
                 .on_mouse_down(MouseButton::Left, move |ev: &MouseDownEvent, w, cx| {
+                    inp_down.read(cx).pointer_activate(w);
                     let was_foc = fh_vp.is_focused(w);
                     if !was_foc {
                         w.focus(&fh_vp, cx);
                         inp_down.update(cx, |s, cx| s.select_all(cx));
                         return;
                     }
-                    let vp_x = NumberBoxStore::ensure(cx)
-                        .entries
-                        .get(&key)
-                        .and_then(|e| e.viewport)
-                        .map(|b| f32::from(b.origin.x) + metrics::TEXTBOX_PAD_L)
-                        .unwrap_or(0.0);
-                    let pos = hit_test_input_x(
-                        w,
-                        vp_x,
-                        effective_scroll_x,
-                        f32::from(ev.position.x),
-                        &text_down,
-                        false,
-                    );
-                    inp_down.update(cx, |s, cx| {
-                        s.pointer_down(pos, ev.click_count, ev.modifiers.shift, cx);
+                    let pos = down
+                        .layout
+                        .borrow()
+                        .as_ref()
+                        .map_or(0, |l| l.hit(ev.position));
+                    down.select_with(w, cx, |s, cx| {
+                        s.pointer_down(pos, ev.click_count, ev.modifiers.shift, cx)
                     });
                 })
                 .on_mouse_move(move |ev: &MouseMoveEvent, w, cx| {
                     if !inp_move.read(cx).is_dragging() {
                         return;
                     }
-                    let vp_x = NumberBoxStore::ensure(cx)
-                        .entries
-                        .get(&key)
-                        .and_then(|e| e.viewport)
-                        .map(|b| f32::from(b.origin.x) + metrics::TEXTBOX_PAD_L)
-                        .unwrap_or(0.0);
-                    let pos = hit_test_input_x(
-                        w,
-                        vp_x,
-                        effective_scroll_x,
-                        f32::from(ev.position.x),
-                        &text_move,
-                        false,
-                    );
-                    inp_move.update(cx, |s, cx| s.pointer_drag(pos, cx));
+                    let pos = drag
+                        .layout
+                        .borrow()
+                        .as_ref()
+                        .map_or(0, |l| l.hit(ev.position));
+                    drag.select_with(w, cx, |s, cx| s.pointer_drag(pos, cx));
                 })
                 .on_mouse_up(MouseButton::Left, move |_: &MouseUpEvent, _w, cx| {
                     inp_up.update(cx, |s, cx| s.pointer_finish(cx));
@@ -765,7 +939,7 @@ impl RenderOnce for NumberBox {
         }
 
         let small_change = self.step;
-        let large_change = self.large_change.unwrap_or(self.step * 10.0);
+        let large_change = self.large_change.unwrap_or(10.0);
         let min = self.min;
         let max = self.max;
         let precision = self.precision;
@@ -773,10 +947,25 @@ impl RenderOnce for NumberBox {
         let validation = self.validation;
         let on_change = self.on_change;
 
-        let mut box_el = div()
-            .id(self.id)
+        let observer = on_change.clone();
+        let update: super::callbacks::UiEvent<f64> = Rc::new(move |next, w, cx| {
+            if store_number(key, next, precision, observer.as_ref(), w, cx) {
+                w.refresh()
+            }
+        });
+        let access = super::accessibility::NumericValue {
+            name: self.accessible_name.or_else(|| self.header.clone()),
+            enabled: self.enabled,
+            value: Some(self.value),
+            min,
+            max,
+            step: small_change,
+        };
+        let mut box_el = access
+            .bind(div().id(self.id), gpui::Role::SpinButton, Some(update))
             .relative()
             .min_w(px(if spin_visible { NB_MIN_WIDTH } else { 64.0 }))
+            .child(crate::anchor_bounds_tracker(key))
             .h(px(TB_HEIGHT))
             .rounded(px(metrics::CORNER_RADIUS))
             .flex()
@@ -845,8 +1034,11 @@ impl RenderOnce for NumberBox {
                             .on_mouse_up_out(MouseButton::Left, move |_: &MouseUpEvent, w, cx| {
                                 FluentAnimator::set_pressed(clear_key, false, w, cx);
                             })
-                            .on_click(move |_, _w, cx| {
+                            .on_click(move |_, w, cx| {
                                 inp_clr.update(cx, |s, cx| s.clear(cx));
+                                if let Some(cb) = &draft {
+                                    cb(String::new(), w, cx)
+                                }
                             })
                             .child(font_icon("Close").size(12.0).color(clr_fg)),
                     ),
@@ -854,7 +1046,7 @@ impl RenderOnce for NumberBox {
         }
 
         // Exact C inline spin buttons: Up FIRST (`40px` col), Down SECOND (`36px` col)!
-        if spin_visible {
+        if spin_visible || compact {
             let (up_hov_raw, up_prs_raw) = FluentAnimator::global(cx)
                 .controls
                 .get(&up_key)
@@ -1060,25 +1252,64 @@ impl RenderOnce for NumberBox {
                 });
             }
 
-            box_el = box_el
-                .child(
-                    div()
-                        .w(px(NB_COL_UP_W))
-                        .h_full()
-                        .p(px(NB_UP_MARGIN))
-                        .flex_shrink_0()
-                        .child(up_btn),
-                )
-                .child(
-                    div()
-                        .w(px(NB_COL_DN_W))
-                        .h_full()
-                        .pl(px(NB_DN_MARGIN_L))
-                        .pr(px(NB_DN_MARGIN_R))
-                        .py(px(NB_UP_MARGIN))
-                        .flex_shrink_0()
-                        .child(dn_btn),
-                );
+            if compact {
+                let popup = div()
+                    .relative()
+                    .child(crate::anchor_bounds_tracker(compact_key))
+                    .occlude()
+                    .w(px(40.))
+                    .h(px(72.))
+                    .rounded(px(6.))
+                    .shadow_md()
+                    .border_1()
+                    .border_color(colors.ctrl_stroke_default)
+                    .bg(colors.solid_background)
+                    .flex()
+                    .flex_col()
+                    .p(px(4.))
+                    .child(div().h(px(31.)).child(up_btn))
+                    .child(div().h(px(31.)).child(dn_btn));
+                if let Some(anchor) = FluentAnimator::anchor_bounds(key, cx) {
+                    let pos = crate::compute_popup_position(
+                        anchor,
+                        40.,
+                        72.,
+                        crate::PopupPlacement::Right,
+                        window.viewport_size(),
+                    );
+                    box_el = box_el.child(
+                        gpui::deferred(
+                            gpui::anchored()
+                                .position(gpui::point(px(pos.x), px(pos.y)))
+                                .snap_to_window()
+                                .child(popup),
+                        )
+                        .with_priority(10),
+                    );
+                } else {
+                    window.request_animation_frame();
+                }
+            } else {
+                box_el = box_el
+                    .child(
+                        div()
+                            .w(px(NB_COL_UP_W))
+                            .h_full()
+                            .p(px(NB_UP_MARGIN))
+                            .flex_shrink_0()
+                            .child(up_btn),
+                    )
+                    .child(
+                        div()
+                            .w(px(NB_COL_DN_W))
+                            .h_full()
+                            .pl(px(NB_DN_MARGIN_L))
+                            .pr(px(NB_DN_MARGIN_R))
+                            .py(px(NB_UP_MARGIN))
+                            .flex_shrink_0()
+                            .child(dn_btn),
+                    );
+            }
         }
 
         if self.enabled {
@@ -1088,10 +1319,24 @@ impl RenderOnce for NumberBox {
             let cb_key = on_change.clone();
             let cb_wheel = on_change;
 
-            box_el = box_el
-                .track_focus(&focus_handle)
-                .tab_stop(true)
-                .on_mouse_down_out(move |_: &MouseDownEvent, w, cx| {
+            box_el = menu
+                .attach(
+                    box_el,
+                    native_key.clone(),
+                    self.selection_menu.unwrap_or_default(),
+                    cx,
+                )
+                .track_focus(&focus_handle.clone().tab_stop(true))
+                .on_mouse_down_out(move |ev: &MouseDownEvent, w, cx| {
+                    if menu_open {
+                        return;
+                    }
+                    if compact
+                        && FluentAnimator::anchor_bounds(compact_key, cx)
+                            .is_some_and(|b| b.contains(&ev.position))
+                    {
+                        return;
+                    }
                     if fh_blur.is_focused(w) {
                         w.blur(cx);
                     }
@@ -1131,6 +1376,10 @@ impl RenderOnce for NumberBox {
                 })
                 .on_key_down(
                     move |ev: &KeyDownEvent, w, cx| match ev.keystroke.key.as_str() {
+                        _ if inp_key.read(cx).is_composing() => {
+                            native_key.clone().key_down(ev, w, cx);
+                            cx.stop_propagation();
+                        }
                         "up" => {
                             step_number_box(
                                 key,
@@ -1210,18 +1459,37 @@ impl RenderOnce for NumberBox {
                                 .get(&key)
                                 .map(|e| e.live_value)
                                 .unwrap_or(0.0);
-                            let fmt = nb_format_value(cur, precision);
+                            let fmt = self.format.print(cur, precision);
                             inp_key.update(cx, |s, cx| s.set_text_silent(fmt, cx));
                             cx.stop_propagation();
                         }
                         _ => {
-                            inp_key.update(cx, |s, cx| s.handle_key_down(ev, w, cx));
+                            native_key.clone().key_down(ev, w, cx);
                         }
                     },
                 );
         }
 
-        if let Some(header) = self.header {
+        let box_el = if let Some(desc) = self.description {
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(4.))
+                .child(box_el)
+                .child(
+                    div()
+                        .text_size(px(12.))
+                        .text_color(colors.text_secondary)
+                        .child(desc),
+                )
+                .into_any_element()
+        } else {
+            box_el.into_any_element()
+        };
+        if let Some(header) = self
+            .header_element
+            .or_else(|| self.header.map(|h| h.into_any_element()))
+        {
             div()
                 .flex()
                 .flex_col()

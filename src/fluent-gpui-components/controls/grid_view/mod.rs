@@ -1,3 +1,14 @@
+mod base;
+use super::list_view::{
+    loading::PageSource,
+    presenter::{ContainerBatch, Placement, Presenter},
+};
+use crate::controls::callbacks::UiEvent;
+use crate::{
+    ListSelectionMode, SelectionChanged, SelectionModel,
+    controls::selection::{ChoiceBinding, ChoiceConfig, SelectionHandler},
+};
+pub use base::GridViewHandle;
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -436,6 +447,7 @@ struct GridRuntime {
     hover: Option<usize>,
     pressed: Option<usize>,
     focused_row: i32,
+    keyboard_focus: bool,
 }
 
 struct GridRuntimeView {
@@ -445,6 +457,7 @@ struct GridRuntimeView {
     hover: Option<usize>,
     pressed: Option<usize>,
     focused_row: i32,
+    keyboard_focus: bool,
 }
 
 #[derive(Default)]
@@ -476,6 +489,7 @@ impl GridStore {
                     hover: None,
                     pressed: None,
                     focused_row: -1,
+                    keyboard_focus: false,
                 },
             );
             return GridRuntimeView {
@@ -485,6 +499,7 @@ impl GridStore {
                 hover: None,
                 pressed: None,
                 focused_row: -1,
+                keyboard_focus: false,
             };
         }
         let st = &cx.global::<Self>().states[&key];
@@ -495,6 +510,7 @@ impl GridStore {
             hover: st.hover,
             pressed: st.pressed,
             focused_row: st.focused_row,
+            keyboard_focus: st.keyboard_focus,
         }
     }
 
@@ -534,9 +550,10 @@ impl GridStore {
             .and_then(|st| st.pressed.take())
     }
 
-    fn set_focused_row(key: u64, row: i32, cx: &mut App) {
+    fn set_focused_row(key: u64, row: i32, keyboard: bool, cx: &mut App) {
         if let Some(st) = cx.global_mut::<Self>().states.get_mut(&key) {
             st.focused_row = row;
+            st.keyboard_focus = keyboard;
         }
     }
 }
@@ -623,6 +640,23 @@ fn grid_stroke_overlay(thickness: f32, color: Hsla, radius: f32) -> AnyElement {
 /// 10,000-cell host plus the grouped sticky-header sample.
 #[derive(IntoElement)]
 pub struct GridView {
+    presenter: Presenter,
+    page_source: Option<PageSource>,
+    incremental: Option<(usize, UiEvent<usize>)>,
+    check_boxes: bool,
+    key_changed: Option<SelectionHandler<gpui::SharedString>>,
+    header: Option<AnyElement>,
+    footer: Option<AnyElement>,
+    scroll_request: Option<usize>,
+    controlled: bool,
+    keys: Option<Rc<crate::controls::items_repeater::ItemKeys>>,
+    drag: crate::controls::item_drag::ItemDrag<usize>,
+    mode: ListSelectionMode,
+    enabled: bool,
+    follows_focus: bool,
+    model: Option<SelectionModel>,
+    changed: Option<SelectionHandler>,
+    on_click: Option<UiEvent<usize>>,
     id: ElementId,
     spec: GridSpec,
     selected: Option<usize>,
@@ -632,6 +666,56 @@ pub struct GridView {
 }
 
 impl GridView {
+    pub fn from_source<T: 'static, E: IntoElement>(
+        id: impl Into<ElementId>,
+        source: Rc<crate::ItemsSourceView<T>>,
+        template: impl Fn(&T) -> E + 'static,
+    ) -> Self {
+        let index = source.index.clone();
+        let mut grid = Self::new(id, source.len(), move |i| template(source.get(i).unwrap()));
+        grid.keys = Some(index);
+        grid
+    }
+    pub fn header(mut self, el: impl IntoElement) -> Self {
+        self.header = Some(el.into_any_element());
+        self
+    }
+    pub fn footer(mut self, el: impl IntoElement) -> Self {
+        self.footer = Some(el.into_any_element());
+        self
+    }
+    pub fn can_drag_items(mut self, enabled: bool) -> Self {
+        self.drag.enabled = enabled;
+        self
+    }
+    pub fn can_reorder_items(mut self, enabled: bool) -> Self {
+        self.drag.reorder = enabled;
+        self
+    }
+    /// Reorder is a request: the host updates its data before the next render.
+    pub fn on_move(
+        mut self,
+        move_item: impl Fn(usize, usize, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.drag.moved = Some(Rc::new(move_item));
+        self.drag.reorder = true;
+        self
+    }
+    pub fn on_drag_items_starting(
+        mut self,
+        f: impl Fn(&usize, &mut Window, &mut App) -> bool + 'static,
+    ) -> Self {
+        self.drag.starting = Some(Rc::new(f));
+        self
+    }
+    pub fn on_drag_items_completed(
+        mut self,
+        f: impl Fn(crate::DragItemsCompleted<usize>, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.drag.completed = Some(Rc::new(f));
+        self
+    }
+
     pub fn new<E: IntoElement>(
         id: impl Into<ElementId>,
         count: usize,
@@ -639,6 +723,14 @@ impl GridView {
     ) -> Self {
         Self {
             id: id.into(),
+            presenter: Default::default(),
+            page_source: None,
+            incremental: None,
+            check_boxes: true,
+            key_changed: None,
+            header: None,
+            footer: None,
+            drag: Default::default(),
             spec: GridSpec {
                 count,
                 item_w: GRID_DEFAULT_ITEM_W,
@@ -648,7 +740,16 @@ impl GridView {
                 groups: Vec::new(),
             },
             selected: None,
+            scroll_request: None,
+            controlled: false,
+            keys: None,
             on_select: None,
+            mode: ListSelectionMode::Single,
+            enabled: true,
+            follows_focus: true,
+            model: None,
+            changed: None,
+            on_click: None,
             render_item: Rc::new(move |i| item(i).into_any_element()),
             render_header: None,
         }
@@ -674,7 +775,62 @@ impl GridView {
         self
     }
 
+    pub fn enabled(mut self, enabled: bool) -> Self {
+        self.enabled = enabled;
+        self
+    }
+    pub fn selection_mode(mut self, mode: ListSelectionMode) -> Self {
+        self.mode = mode;
+        self
+    }
+    pub fn scroll_into_view(mut self, index: usize) -> Self {
+        self.scroll_request = Some(index);
+        self
+    }
+    /// Select by the stable key of an ItemsSourceView rather than by its current position.
+    pub fn selected_key(self, key: &str) -> Self {
+        let index = self.keys.as_ref().and_then(|keys| keys.position(key));
+        self.selected(index)
+    }
+    pub fn selected_keys(self, values: impl IntoIterator<Item = impl AsRef<str>>) -> Self {
+        let indices = values
+            .into_iter()
+            .filter_map(|k| self.keys.as_ref()?.position(k.as_ref()))
+            .collect::<Vec<_>>();
+        self.selected_indices(indices)
+    }
+    pub fn selected_indices(mut self, indices: impl IntoIterator<Item = usize>) -> Self {
+        self.model = Some(SelectionModel::from_indices(usize::MAX, indices));
+        self
+    }
+    pub fn selection_model(mut self, model: SelectionModel) -> Self {
+        self.model = Some(model);
+        self
+    }
+    pub fn single_selection_follows_focus(mut self, enabled: bool) -> Self {
+        self.follows_focus = enabled;
+        self
+    }
+    pub fn on_selection_keys_changed(
+        mut self,
+        f: impl Fn(SelectionChanged<gpui::SharedString>, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.key_changed = Some(Rc::new(f));
+        self
+    }
+    pub fn on_selection_changed(
+        mut self,
+        f: impl Fn(SelectionChanged, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.changed = Some(Rc::new(f));
+        self
+    }
+    pub fn on_item_click(mut self, f: impl Fn(usize, &mut Window, &mut App) + 'static) -> Self {
+        self.on_click = Some(Rc::new(f));
+        self
+    }
     pub fn selected(mut self, selected: Option<usize>) -> Self {
+        self.controlled = true;
         self.selected = selected;
         self
     }
@@ -706,8 +862,24 @@ pub fn grid_view<E: IntoElement>(
 }
 
 impl RenderOnce for GridView {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let key = anim_key(&self.id);
+        let state = self.presenter.handle.take().unwrap_or_else(|| {
+            window
+                .use_keyed_state(("grid-containers", key), cx, |_, _| {
+                    GridViewHandle::default()
+                })
+                .read(cx)
+                .clone()
+        });
+        state.bind(key, window);
+        if self.mode == ListSelectionMode::None {
+            self.on_select = None
+        }
+        let drag = self.drag.bind(key, window, cx);
+        let drag_down = drag.clone();
+        let drag_move = drag.clone();
+        let drag_out = drag.clone();
         let id_str = self.id.to_string();
         let scroll_id = ElementId::Name(format!("{id_str}-scroll").into());
         let skey = anim_key(&scroll_id);
@@ -724,28 +896,134 @@ impl RenderOnce for GridView {
         let spec = self.spec.clone();
         // Width is only known after the first layout. Until then keep the canvas
         // at the viewport so a 1-column fallback doesn't flash a million-pixel scroll range.
-        let ready = rt.width > 1.0;
+        let ready = rt.width > 1.0 || spec.columns.is_some();
         let geom = spec.geom(rt.width);
         let extent = if ready { geom.extent() } else { spec.height };
-        let scroll_y = if ready {
+        let mut scroll_y = if ready {
             grid_read_scroll(&rt.scroll, extent, spec.height)
         } else {
             0.0
         };
-        let focused = rt.focus.is_focused(window);
+        let focused = self.enabled && rt.keyboard_focus && rt.focus.is_focused(window);
         let selected = self.selected;
+        let count = geom.count.max(0) as usize;
+        let last =
+            window.use_keyed_state(("grid-scroll", key), cx, |_, _| std::cell::Cell::new(None));
+        let requested = self.scroll_request.filter(|&i| i < count);
+        let explicit = state.pending_scroll().filter(|&i| i < count);
+        if ready
+            && (last.read(cx).replace(requested) != requested || explicit.is_some())
+            && let Some(index) = explicit.or(requested)
+        {
+            if explicit.is_some() {
+                state.take_scroll();
+            }
+            let line = geom.line_of_row(geom.row_of_item(index as i32));
+            let y = geom.line_y(line);
+            let cover = if geom.grouped() { geom.header_h } else { 0. };
+            let min_scroll = (y + geom.line_h(line) - spec.height).max(0.).min(y);
+            let max_scroll = (y - cover).max(min_scroll);
+            scroll_y = scroll_y.clamp(min_scroll, max_scroll);
+            grid_scroll_to(skey, &rt.scroll, scroll_y, cx);
+        }
+        if let Some(transition) = self.presenter.transitions[1]
+            && let Some(header) = self.header.take()
+        {
+            self.header = Some(transition.wrap(("grid-header-enter", key), header, window, cx));
+        }
+        if let Some(transition) = self.presenter.transitions[2]
+            && let Some(footer) = self.footer.take()
+        {
+            self.footer = Some(transition.wrap(("grid-footer-enter", key), footer, window, cx));
+        }
+        let trigger = ready
+            && self.enabled
+            && self.presenter.trigger == crate::IncrementalLoadingTrigger::Edge;
+        let near_end =
+            |threshold: usize| extent - scroll_y - spec.height <= threshold as f32 * spec.item_h;
+        let requested =
+            window.use_keyed_state(("grid-loading", key), cx, |_, _| std::cell::Cell::new(None));
+        if trigger && let Some((threshold, cb)) = self.incremental {
+            if near_end(threshold) && requested.read(cx).replace(Some(count)) != Some(count) {
+                window.defer(cx, move |w, cx| cb(count, w, cx));
+            }
+        } else {
+            requested.read(cx).set(None)
+        }
+        if trigger
+            && let Some(page) = self.page_source
+            && near_end(page.threshold)
+        {
+            let fetch = self.presenter.fetch.unwrap_or_else(|| {
+                (spec.height / spec.item_h).ceil() as usize * geom.cols as usize
+            });
+            page.request(count, fetch, window, cx);
+        }
+        let surround = |el: AnyElement| {
+            if self.header.is_none() && self.footer.is_none() {
+                el
+            } else {
+                div()
+                    .w_full()
+                    .flex()
+                    .flex_col()
+                    .children(self.header)
+                    .child(el)
+                    .children(self.footer)
+                    .into_any_element()
+            }
+        };
+        let pending = state.pending();
+        let keys = self.keys.clone();
+        let current = self.presenter.cursor.take();
+        let bound = pending.or(self.model).or_else(|| {
+            (current.is_none() && self.controlled && self.mode == ListSelectionMode::Single)
+                .then(|| SelectionModel::from_indices(count, selected))
+        });
+        let choices = ChoiceBinding::bind(
+            key,
+            ChoiceConfig {
+                count,
+                mode: self.mode,
+                selected: bound,
+                source: self.keys,
+                changed: self.changed,
+            }
+            .synchronized(current),
+            window,
+            cx,
+        );
+        let snapshot = choices.snapshot(cx);
+        state.sync(&snapshot, drag.active_source());
+        if self.key_changed.is_some() {
+            super::selection::observe_keys(
+                key,
+                snapshot.selected_indices(),
+                keys.as_deref(),
+                self.key_changed,
+                window,
+                cx,
+            );
+        }
+        let selected = choices.first_selected(cx);
+        let follows = self.follows_focus || self.mode != ListSelectionMode::Single;
+        let invoke = self.on_click;
         let hover = rt.hover;
         let pressed = rt.pressed;
         let focused_row = rt.focused_row;
         let handle = rt.scroll.clone();
         let focus = rt.focus.clone();
 
-        let mut canvas = div()
-            .id(ElementId::Name(format!("{id_str}-canvas").into()))
-            .relative()
-            .w_full()
-            .h(px(extent.max(1.0)));
+        let mut canvas = div().relative().w_full().h(px(extent.max(1.0)));
 
+        let mut batch = ContainerBatch::new(
+            &self.presenter,
+            &state,
+            &id_str,
+            keys.as_deref(),
+            self.enabled,
+        );
+        let mut slot = 0;
         if ready && geom.line_count() > 0 {
             let sticky = geom.sticky(scroll_y);
             let first = (geom.line_at(scroll_y) - GRID_OVERSCAN_LINES).max(0);
@@ -762,6 +1040,7 @@ impl RenderOnce for GridView {
                 }
                 let y = geom.line_y(line);
                 if geom.is_header_line(line) {
+                    slot += 1;
                     let g = geom.group_of_line(line);
                     let row = geom.line_first(line);
                     let header_focus = focused && focused_row == row;
@@ -791,16 +1070,83 @@ impl RenderOnce for GridView {
                             .as_ref()
                             .map(|s| (s.content_bottom - y).max(0.0))
                             .unwrap_or(0.0);
-                        let face = grid_cell_face(
-                            &colors,
-                            selected == Some(index),
-                            hover == Some(index),
-                            pressed == Some(index),
-                            focused && focused_row == row && selected != Some(index),
-                            render_item(index),
-                        );
                         let visual_w = (spec.item_w - GRID_CELL_GAP).max(1.0);
                         let visual_h = (spec.item_h - GRID_CELL_GAP).max(1.0);
+                        let appearance = crate::ListItemState {
+                            selected: choices.contains(index, cx),
+                            hovered: hover == Some(index),
+                            pressed: pressed == Some(index),
+                            focused: focused && focused_row == row,
+                            ..Default::default()
+                        };
+                        let content = batch.build(
+                            Placement {
+                                slot,
+                                index,
+                                group: geom.grouped().then(|| geom.group_of_row(row)),
+                                height: visual_h,
+                                state: appearance,
+                            },
+                            || render_item(index),
+                            window,
+                            cx,
+                        );
+                        let mut face = grid_cell_face(
+                            &colors,
+                            index,
+                            appearance,
+                            self.check_boxes && self.mode.is_multi(),
+                            content,
+                        );
+                        if window.is_a11y_active() {
+                            let name = self
+                                .presenter
+                                .item_name
+                                .as_ref()
+                                .map(|f| f(index))
+                                .or_else(|| keys.as_ref()?.get(index).cloned());
+                            face = super::accessibility::option(
+                                face,
+                                name,
+                                index,
+                                appearance.selected,
+                                appearance.focused,
+                                self.enabled,
+                            );
+                            if self.enabled {
+                                let item = choices.clone();
+                                let request = self.on_select.clone();
+                                let invoke = invoke.clone();
+                                let handle = state.clone();
+                                let fh = focus.clone();
+                                face = face
+                                    .on_a11y_action(
+                                        gpui::AccessibleAction::Click,
+                                        move |_, w, cx| {
+                                            item.activate(index, gpui::Modifiers::default(), w, cx);
+                                            if let Some(cb) = &request {
+                                                cb(Some(index), w, cx)
+                                            }
+                                            if let Some(cb) = &invoke {
+                                                cb(index, w, cx)
+                                            }
+                                        },
+                                    )
+                                    .on_a11y_action(
+                                        gpui::AccessibleAction::Focus,
+                                        move |_, w, cx| {
+                                            GridStore::set_focused_row(key, row, false, cx);
+                                            w.focus(&fh, cx);
+                                            w.refresh()
+                                        },
+                                    )
+                                    .on_a11y_action(
+                                        gpui::AccessibleAction::ScrollIntoView,
+                                        move |_, w, _| handle.scroll_into_view(index, w),
+                                    );
+                            }
+                        }
+                        slot += 1;
                         canvas = canvas.child(grid_place(
                             col as f32 * spec.item_w,
                             y,
@@ -832,6 +1178,32 @@ impl RenderOnce for GridView {
             }
         }
 
+        let measured = batch.finish();
+        let canvas = canvas
+            .on_children_prepainted(move |b, w, cx| measured.publish(&b, w, cx))
+            .id(ElementId::Name(format!("{id_str}-canvas").into()));
+        if !self.enabled {
+            let host = div()
+                .on_children_prepainted(move |bounds, window, cx| {
+                    if let Some(b) = bounds.first()
+                        && GridStore::note_width(key, f32::from(b.size.width), cx)
+                    {
+                        window.defer(cx, |w, _| w.refresh());
+                    }
+                })
+                .id(self.id)
+                .w_full()
+                .h(px(spec.height))
+                .opacity(0.5)
+                .overflow_hidden()
+                .child(canvas);
+            return surround(
+                crate::controls::interaction::disabled_scope(host, &focus, window, cx)
+                    .into_any_element(),
+            );
+        }
+        let select_up = choices.clone();
+        let click_up = invoke.clone();
         let view_h = spec.height;
         let spec_key = spec.clone();
         let spec_move = spec.clone();
@@ -845,84 +1217,104 @@ impl RenderOnce for GridView {
         let handle_up = handle.clone();
         let focus_down = focus.clone();
 
-        div()
-            .on_children_prepainted(move |bounds, window, cx| {
-                let Some(b) = bounds.first() else {
-                    return;
-                };
-                let w = f32::from(b.size.width);
-                if GridStore::note_width(key, w, cx) {
+        surround(
+            div()
+                .on_children_prepainted(move |bounds, window, cx| {
+                    let Some(b) = bounds.first() else {
+                        return;
+                    };
+                    let w = f32::from(b.size.width);
+                    if GridStore::note_width(key, w, cx) {
+                        window.defer(cx, |w, _| w.refresh());
+                    }
+                })
+                .id(self.id)
+                .relative()
+                .w_full()
+                .h(px(view_h))
+                .overflow_hidden()
+                .text_color(colors.text_primary)
+                .role(gpui::Role::ListBox)
+                .aria_label(self.presenter.name.unwrap_or_default())
+                .aria_size_of_set(count)
+                .a11y_synthetic_children(move |s| {
+                    if self.mode.is_multi() {
+                        s.parent_node().set_multiselectable()
+                    }
+                })
+                .tab_index(0)
+                .track_focus(&focus.clone().tab_stop(true))
+                .on_mouse_move(move |ev: &MouseMoveEvent, window, cx| {
+                    drag_move.track(ev, window, cx);
+                    let b = handle_move.bounds();
+                    if f32::from(b.size.width) < 1.0 {
+                        return;
+                    }
+                    let width = f32::from(b.size.width);
+                    let local_x = f32::from(ev.position.x - b.origin.x);
+                    let local_y = f32::from(ev.position.y - b.origin.y);
+                    let geom = spec_move.geom(width);
+                    let scroll_y = grid_read_scroll(&handle_move, geom.extent(), spec_move.height);
+                    let hit = grid_hit_pointer(&geom, scroll_y, local_x, local_y, spec_move.item_w);
+                    let hover = hit.and_then(|(_, item)| (item >= 0).then_some(item as usize));
+                    if GridStore::set_hover(key, hover, cx) {
+                        window.refresh();
+                    }
+                })
+                .on_hover(move |hovered, window, cx| {
+                    if !hovered && GridStore::set_hover(key, None, cx) {
+                        window.refresh();
+                    }
+                })
+                .on_mouse_down(MouseButton::Left, move |ev: &MouseDownEvent, window, cx| {
+                    drag_down.arm(None, ev.position);
+                    window.focus(&focus_down, cx);
+                    GridStore::set_focused_row(key, -1, false, cx);
+                    let b = handle_down.bounds();
+                    if f32::from(b.size.width) < 1.0 {
+                        return;
+                    }
+                    let width = f32::from(b.size.width);
+                    let local_x = f32::from(ev.position.x - b.origin.x);
+                    let local_y = f32::from(ev.position.y - b.origin.y);
+                    let geom = spec_key.geom(width);
+                    let scroll_y = grid_read_scroll(&handle_down, geom.extent(), spec_key.height);
+                    if let Some((row, item)) =
+                        grid_hit_pointer(&geom, scroll_y, local_x, local_y, spec_key.item_w)
+                    {
+                        GridStore::set_focused_row(key, row, false, cx);
+                        drag_down.arm((item >= 0).then_some(item as usize), ev.position);
+                        GridStore::set_pressed(key, (item >= 0).then_some(item as usize), cx);
+                    }
                     window.refresh();
-                }
-            })
-            .id(self.id)
-            .relative()
-            .w_full()
-            .h(px(view_h))
-            .overflow_hidden()
-            .text_color(colors.text_primary)
-            .tab_index(0)
-            .track_focus(&focus)
-            .on_mouse_move(move |ev: &MouseMoveEvent, window, cx| {
-                let b = handle_move.bounds();
-                if f32::from(b.size.width) < 1.0 {
-                    return;
-                }
-                let width = f32::from(b.size.width);
-                let local_x = f32::from(ev.position.x - b.origin.x);
-                let local_y = f32::from(ev.position.y - b.origin.y);
-                let geom = spec_move.geom(width);
-                let scroll_y = grid_read_scroll(&handle_move, geom.extent(), spec_move.height);
-                let hit = grid_hit_pointer(&geom, scroll_y, local_x, local_y, spec_move.item_w);
-                let hover = hit.and_then(|(_, item)| (item >= 0).then_some(item as usize));
-                if GridStore::set_hover(key, hover, cx) {
-                    window.refresh();
-                }
-            })
-            .on_hover(move |hovered, window, cx| {
-                if !hovered && GridStore::set_hover(key, None, cx) {
-                    window.refresh();
-                }
-            })
-            .on_mouse_down(MouseButton::Left, move |ev: &MouseDownEvent, window, cx| {
-                window.focus(&focus_down, cx);
-                let b = handle_down.bounds();
-                if f32::from(b.size.width) < 1.0 {
-                    return;
-                }
-                let width = f32::from(b.size.width);
-                let local_x = f32::from(ev.position.x - b.origin.x);
-                let local_y = f32::from(ev.position.y - b.origin.y);
-                let geom = spec_key.geom(width);
-                let scroll_y = grid_read_scroll(&handle_down, geom.extent(), spec_key.height);
-                if let Some((row, item)) =
-                    grid_hit_pointer(&geom, scroll_y, local_x, local_y, spec_key.item_w)
-                {
-                    GridStore::set_focused_row(key, row, cx);
-                    GridStore::set_pressed(key, (item >= 0).then_some(item as usize), cx);
-                }
-                window.refresh();
-            })
-            .on_mouse_up(MouseButton::Left, move |ev: &MouseUpEvent, window, cx| {
-                let pressed_item = GridStore::take_pressed(key, cx);
-                let Some(item) = pressed_item else {
-                    return;
-                };
-                let b = handle_up.bounds();
-                if f32::from(b.size.width) < 1.0 {
-                    window.refresh();
-                    return;
-                }
-                let width = f32::from(b.size.width);
-                let local_x = f32::from(ev.position.x - b.origin.x);
-                let local_y = f32::from(ev.position.y - b.origin.y);
-                let geom = spec_up.geom(width);
-                let scroll_y = grid_read_scroll(&handle_up, geom.extent(), spec_up.height);
-                if let Some((row, hit_item)) =
-                    grid_hit_pointer(&geom, scroll_y, local_x, local_y, spec_up.item_w)
-                {
-                    if hit_item == item as i32 {
-                        GridStore::set_focused_row(key, row, cx);
+                })
+                .on_mouse_up(MouseButton::Left, move |ev: &MouseUpEvent, window, cx| {
+                    let pressed_item = GridStore::take_pressed(key, cx);
+                    let Some(item) = pressed_item else {
+                        return;
+                    };
+                    let b = handle_up.bounds();
+                    if f32::from(b.size.width) < 1.0 {
+                        window.refresh();
+                        return;
+                    }
+                    let width = f32::from(b.size.width);
+                    let local_x = f32::from(ev.position.x - b.origin.x);
+                    let local_y = f32::from(ev.position.y - b.origin.y);
+                    let geom = spec_up.geom(width);
+                    let scroll_y = grid_read_scroll(&handle_up, geom.extent(), spec_up.height);
+                    let hit = grid_hit_pointer(&geom, scroll_y, local_x, local_y, spec_up.item_w);
+                    if drag.finish(hit.and_then(|(_, i)| usize::try_from(i).ok()), window, cx) {
+                        return;
+                    }
+                    if let Some((row, hit_item)) = hit
+                        && hit_item == item as i32
+                    {
+                        GridStore::set_focused_row(key, row, false, cx);
+                        select_up.activate(item, ev.modifiers, window, cx);
+                        if let Some(cb) = &click_up {
+                            cb(item, window, cx)
+                        }
                         if let Some(cb) = on_select_up.clone() {
                             let next = if ev.modifiers.control && selected_up == Some(item) {
                                 None
@@ -932,113 +1324,135 @@ impl RenderOnce for GridView {
                             cb(next, window, cx);
                         }
                     }
-                }
-                window.refresh();
-            })
-            .on_mouse_up_out(MouseButton::Left, move |_: &MouseUpEvent, window, cx| {
-                GridStore::take_pressed(key, cx);
-                window.refresh();
-            })
-            .on_key_down(move |ev: &KeyDownEvent, window, cx| {
-                if ev.keystroke.modifiers.alt || ev.keystroke.modifiers.platform {
-                    return;
-                }
-                let nav = match ev.keystroke.key.as_str() {
-                    "left" => Some((GridNav::Cell, -1)),
-                    "right" => Some((GridNav::Cell, 1)),
-                    "up" => Some((GridNav::Line, -1)),
-                    "down" => Some((GridNav::Line, 1)),
-                    "pageup" => Some((GridNav::Page, -1)),
-                    "pagedown" => Some((GridNav::Page, 1)),
-                    "home" => Some((GridNav::Edge, -1)),
-                    "end" => Some((GridNav::Edge, 1)),
-                    "space" | "enter" => None,
-                    _ => return,
-                };
-                let rt = GridStore::runtime(key, cx);
-                let width = f32::from(rt.scroll.bounds().size.width).max(rt.width);
-                if width < 1.0 {
-                    return;
-                }
-                let geom = spec.geom(width);
-                if geom.count <= 0 {
-                    return;
-                }
-                let ctrl = ev.keystroke.modifiers.control;
-                let page_rows = ((spec.height / spec.item_h.max(1.0)) as i32).max(1);
-                let from = rt.focused_row;
-                let target = if let Some((unit, dir)) = nav {
-                    if from < 0 && !matches!(unit, GridNav::Edge) {
+                    window.refresh();
+                })
+                .on_mouse_up_out(MouseButton::Left, move |_: &MouseUpEvent, window, cx| {
+                    drag_out.finish(None, window, cx);
+                    GridStore::take_pressed(key, cx);
+                    window.refresh();
+                })
+                .on_key_down(move |ev: &KeyDownEvent, window, cx| {
+                    if ev.keystroke.modifiers.alt || ev.keystroke.modifiers.platform {
+                        return;
+                    }
+                    if ev.keystroke.key == "a"
+                        && ev.keystroke.modifiers.control
+                        && choices.select_all(window, cx)
+                    {
+                        cx.stop_propagation();
+                        return;
+                    }
+                    let nav = match ev.keystroke.key.as_str() {
+                        "left" => Some((GridNav::Cell, -1)),
+                        "right" => Some((GridNav::Cell, 1)),
+                        "up" => Some((GridNav::Line, -1)),
+                        "down" => Some((GridNav::Line, 1)),
+                        "pageup" => Some((GridNav::Page, -1)),
+                        "pagedown" => Some((GridNav::Page, 1)),
+                        "home" => Some((GridNav::Edge, -1)),
+                        "end" => Some((GridNav::Edge, 1)),
+                        "space" | "enter" => None,
+                        _ => return,
+                    };
+                    let rt = GridStore::runtime(key, cx);
+                    let width = f32::from(rt.scroll.bounds().size.width).max(rt.width);
+                    if width < 1.0 {
+                        return;
+                    }
+                    let geom = spec.geom(width);
+                    if geom.count <= 0 {
+                        return;
+                    }
+                    let ctrl = ev.keystroke.modifiers.control;
+                    let page_rows = ((spec.height / spec.item_h.max(1.0)) as i32).max(1);
+                    let from = rt.focused_row;
+                    let target = if let Some((unit, dir)) = nav {
+                        if from < 0 && !matches!(unit, GridNav::Edge) {
+                            geom.row_of_item(selected_key.unwrap_or(0) as i32)
+                        } else {
+                            let origin = if from < 0 { 0 } else { from };
+                            geom.nav_target(origin, unit, dir, page_rows)
+                        }
+                    } else if from < 0 {
                         geom.row_of_item(selected_key.unwrap_or(0) as i32)
                     } else {
-                        let origin = if from < 0 { 0 } else { from };
-                        geom.nav_target(origin, unit, dir, page_rows)
-                    }
-                } else if from < 0 {
-                    geom.row_of_item(selected_key.unwrap_or(0) as i32)
-                } else {
-                    from
-                };
-                let item = geom.item_of_row(target);
-                GridStore::set_focused_row(key, target, cx);
-                let key_name = ev.keystroke.key.as_str();
-                // Space+Ctrl toggles. Arrows follow focus unless Ctrl is held.
-                // Enter always selects. Matches `list_nav_select` / `list_item_activate`.
-                if item >= 0 {
-                    if key_name == "space" && ctrl {
-                        if let Some(cb) = on_select_key.clone() {
-                            let next = if selected_key == Some(item as usize) {
-                                None
-                            } else {
-                                Some(item as usize)
-                            };
-                            cb(next, window, cx);
+                        from
+                    };
+                    let item = geom.item_of_row(target);
+                    GridStore::set_focused_row(key, target, true, cx);
+                    let key_name = ev.keystroke.key.as_str();
+                    // Space+Ctrl toggles. Arrows follow focus unless Ctrl is held.
+                    // Enter always selects. Matches `list_nav_select` / `list_item_activate`.
+                    if item >= 0 && (follows || nav.is_none()) {
+                        if nav.is_none()
+                            && let Some(cb) = &invoke
+                        {
+                            cb(item as usize, window, cx)
                         }
-                    } else if (!ctrl && (nav.is_some() || key_name == "space"))
-                        || key_name == "enter"
-                    {
-                        if let Some(cb) = on_select_key.clone() {
+                        if !ctrl || nav.is_none() {
+                            choices.activate(item as usize, ev.keystroke.modifiers, window, cx);
+                        }
+                        if key_name == "space" && ctrl {
+                            if let Some(cb) = on_select_key.clone() {
+                                let next = if selected_key == Some(item as usize) {
+                                    None
+                                } else {
+                                    Some(item as usize)
+                                };
+                                cb(next, window, cx);
+                            }
+                        } else if ((!ctrl && (nav.is_some() || key_name == "space"))
+                            || key_name == "enter")
+                            && let Some(cb) = on_select_key.clone()
+                        {
                             cb(Some(item as usize), window, cx);
                         }
                     }
-                }
-                let line = geom.line_of_row(target);
-                let cover = if geom.grouped() && !geom.is_header_line(line) {
-                    geom.header_h
-                } else {
-                    0.0
-                };
-                let y = geom.line_y(line);
-                let h = geom.line_h(line);
-                let current = grid_read_scroll(&rt.scroll, geom.extent(), spec.height);
-                let max_scroll = (geom.extent() - spec.height).max(0.0);
-                let mut next_y = current;
-                if y < current + cover {
-                    next_y = y - cover;
-                } else if y + h > current + spec.height {
-                    next_y = y + h - spec.height;
-                }
-                grid_scroll_to(skey, &rt.scroll, next_y.clamp(0.0, max_scroll), cx);
-                window.refresh();
-                cx.stop_propagation();
-            })
-            .child(
-                scroll_viewer(scroll_id)
-                    .h(view_h)
-                    .scroll_handle(handle)
-                    .child(canvas),
-            )
+                    let line = geom.line_of_row(target);
+                    let cover = if geom.grouped() && !geom.is_header_line(line) {
+                        geom.header_h
+                    } else {
+                        0.0
+                    };
+                    let y = geom.line_y(line);
+                    let h = geom.line_h(line);
+                    let current = grid_read_scroll(&rt.scroll, geom.extent(), spec.height);
+                    let max_scroll = (geom.extent() - spec.height).max(0.0);
+                    let mut next_y = current;
+                    if y < current + cover {
+                        next_y = y - cover;
+                    } else if y + h > current + spec.height {
+                        next_y = y + h - spec.height;
+                    }
+                    grid_scroll_to(skey, &rt.scroll, next_y.clamp(0.0, max_scroll), cx);
+                    window.refresh();
+                    cx.stop_propagation();
+                })
+                .child(
+                    scroll_viewer(scroll_id)
+                        .h(view_h)
+                        .scroll_handle(handle)
+                        .child(canvas),
+                )
+                .into_any_element(),
+        )
     }
 }
 
 fn grid_cell_face(
     colors: &crate::theme::FluentThemeColors,
-    selected: bool,
-    hovered: bool,
-    pressed: bool,
-    focused: bool,
+    index: usize,
+    state: crate::ListItemState,
+    checkbox: bool,
     content: AnyElement,
-) -> impl IntoElement {
+) -> gpui::Stateful<gpui::Div> {
+    let crate::ListItemState {
+        selected,
+        hovered,
+        pressed,
+        focused,
+        ..
+    } = state;
     let fill = if selected {
         if pressed {
             colors.subtle_fill_secondary
@@ -1053,6 +1467,7 @@ fn grid_cell_face(
         gpui::transparent_black()
     };
     let mut face = div()
+        .id(("grid-cell", index))
         .size_full()
         .relative()
         .rounded(px(metrics::CORNER_RADIUS))
@@ -1084,29 +1499,46 @@ fn grid_cell_face(
                     .border_1()
                     .border_color(colors.ctrl_solid_fill_default),
             );
-    } else if focused {
-        face = face
-            .child(grid_stroke_overlay(
-                2.0,
-                colors.focus_stroke_outer,
-                metrics::CORNER_RADIUS,
-            ))
-            .child(
-                div()
-                    .absolute()
-                    .top(px(2.0))
-                    .left(px(2.0))
-                    .right(px(2.0))
-                    .bottom(px(2.0))
-                    .rounded(px(3.0))
-                    .border_1()
-                    .border_color(colors.focus_stroke_inner),
-            );
     } else if hovered {
         face = face.child(grid_stroke_overlay(
             1.0,
             rgba_bytes(0, 0, 0, 0x37),
             metrics::CORNER_RADIUS,
+        ));
+    }
+    if checkbox {
+        let mut mark = div()
+            .absolute()
+            .top(px(6.))
+            .right(px(6.))
+            .size(px(18.))
+            .rounded(px(4.))
+            .border_1()
+            .flex()
+            .items_center()
+            .justify_center();
+        if selected {
+            mark = mark
+                .bg(colors.accent_default)
+                .border_color(colors.accent_default)
+                .child(
+                    crate::font_icon("Accept")
+                        .size(13.)
+                        .color(colors.text_on_accent_primary),
+                );
+        } else {
+            mark = mark
+                .bg(colors.ctrl_solid_fill_default)
+                .border_color(colors.text_secondary);
+        }
+        face = face.child(mark)
+    }
+    if focused {
+        face = face.child(crate::controls::interaction::focus_ring_overlay(
+            metrics::CORNER_RADIUS,
+            0.0,
+            colors.focus_stroke_outer,
+            colors.focus_stroke_inner,
         ));
     }
     face

@@ -1,3 +1,4 @@
+use crate::controls::callbacks::ItemTemplate;
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -118,6 +119,9 @@ impl SelectorBarItem {
 ///   with keyboard-only focus ring (`2px` outset around item bounds)
 #[derive(IntoElement)]
 pub struct SelectorBar {
+    enabled: bool,
+    template: Option<ItemTemplate<SelectorBarItem>>,
+    changed: Option<crate::controls::selection::SelectionHandler>,
     id: ElementId,
     items: Vec<SelectorBarItem>,
     selected: Option<usize>,
@@ -129,11 +133,36 @@ impl SelectorBar {
         Self {
             id: id.into(),
             items,
+            enabled: true,
+            template: None,
+            changed: None,
             selected: Some(selected),
             on_select: None,
         }
     }
 
+    pub fn enabled(mut self, yes: bool) -> Self {
+        self.enabled = yes;
+        self
+    }
+    pub fn selected_item(mut self, label: &str) -> Self {
+        self.selected = self.items.iter().position(|i| i.label.as_ref() == label);
+        self
+    }
+    pub fn on_selection_changed(
+        mut self,
+        f: impl Fn(crate::SelectionChanged, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.changed = Some(Rc::new(f));
+        self
+    }
+    pub fn item_template<E: IntoElement>(
+        mut self,
+        f: impl Fn(usize, &SelectorBarItem) -> E + 'static,
+    ) -> Self {
+        self.template = Some(Rc::new(move |i, it| f(i, it).into_any_element()));
+        self
+    }
     pub fn selected_opt(mut self, selected: Option<usize>) -> Self {
         self.selected = selected;
         self
@@ -165,7 +194,24 @@ impl RenderOnce for SelectorBar {
         let now = FluentAnimator::global(cx).now();
         let animate = FluentAnimator::global(cx).animations_enabled();
         let selected = self.selected.filter(|&i| i < self.items.len());
-        let disabled_flags: Vec<bool> = self.items.iter().map(|it| it.disabled).collect();
+        let previous = window
+            .use_keyed_state(("selector-bar", key), cx, |_, _| {
+                std::cell::Cell::new(selected)
+            })
+            .read(cx)
+            .replace(selected);
+        if previous != selected
+            && let Some(cb) = self.changed
+        {
+            window.defer(cx, move |w, cx| {
+                cb(crate::SelectionChanged::between(previous, selected), w, cx)
+            });
+        }
+        let disabled_flags: Vec<bool> = self
+            .items
+            .iter()
+            .map(|it| !self.enabled || it.disabled)
+            .collect();
 
         // Exact `sb_select` + `sb_anim_step` (`flux_selector_bar.c:32-66`):
         // Initial selection snaps immediately to pill_t = 1.0; selection change animates new item
@@ -229,7 +275,7 @@ impl RenderOnce for SelectorBar {
 
         for (i, item) in self.items.into_iter().enumerate() {
             let is_sel = selected == Some(i);
-            let enabled = !item.disabled;
+            let enabled = self.enabled && !item.disabled;
             let item_id = ElementId::Name(format!("{id_str}-sel-{i}").into());
             let item_key = anim_key(&item_id);
             let (hovered, pressed) = control_hover_press(item_key, cx);
@@ -282,25 +328,29 @@ impl RenderOnce for SelectorBar {
                 .items_center()
                 .flex_shrink_0();
 
-            if let Some(icon) = item.icon {
-                inner = inner.child(
-                    div()
-                        .w(px(SB_ICON_ADVANCE))
-                        .flex()
-                        .items_center()
-                        .flex_shrink_0()
-                        .child(font_icon(icon).size(SB_ICON_SIZE).color(fg)),
-                );
-            }
-            if !item.label.is_empty() || !has_icon {
-                inner = inner.child(
-                    div()
-                        .text_size(px(SB_FONT))
-                        .font_weight(FontWeight::NORMAL)
-                        .text_color(fg)
-                        .whitespace_nowrap()
-                        .child(item.label),
-                );
+            if let Some(template) = &self.template {
+                inner = inner.child(template(i, &item));
+            } else {
+                if let Some(icon) = item.icon {
+                    inner = inner.child(
+                        div()
+                            .w(px(SB_ICON_ADVANCE))
+                            .flex()
+                            .items_center()
+                            .flex_shrink_0()
+                            .child(font_icon(icon).size(SB_ICON_SIZE).color(fg)),
+                    );
+                }
+                if !item.label.is_empty() || !has_icon {
+                    inner = inner.child(
+                        div()
+                            .text_size(px(SB_FONT))
+                            .font_weight(FontWeight::NORMAL)
+                            .text_color(fg)
+                            .whitespace_nowrap()
+                            .child(item.label),
+                    );
+                }
             }
             btn = btn.child(inner);
 
@@ -388,7 +438,7 @@ impl RenderOnce for SelectorBar {
             .py(px(SB_VIEWPORT_PAD_V))
             .flex()
             .items_center()
-            .track_focus(&focus_handle)
+            .track_focus(&focus_handle.clone().tab_stop(self.enabled))
             .on_key_down(move |ev: &KeyDownEvent, window, cx| {
                 if len == 0 {
                     return;

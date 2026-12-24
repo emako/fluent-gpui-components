@@ -2657,6 +2657,8 @@ pub fn anim_key(id: &ElementId) -> u64 {
 /// Global pure-Rust Fluent animation engine stored in GPUI `App`.
 pub struct FluentAnimator {
     epoch: Instant,
+    #[cfg(feature = "test-support")]
+    reference_time: Option<Instant>,
     scheduled_windows: HashSet<WindowId>,
     pub override_mode: ReducedMotionOverride,
     pub system_animations_enabled: bool,
@@ -2678,6 +2680,8 @@ impl Default for FluentAnimator {
     fn default() -> Self {
         Self {
             epoch: Instant::now(),
+            #[cfg(feature = "test-support")]
+            reference_time: None,
             scheduled_windows: HashSet::new(),
             override_mode: ReducedMotionOverride::System,
             system_animations_enabled: query_system_animations_enabled(),
@@ -2711,7 +2715,23 @@ impl FluentAnimator {
     }
 
     pub fn now(&self) -> f64 {
+        #[cfg(feature = "test-support")]
+        if let Some(frame) = self.reference_time {
+            return frame.duration_since(self.epoch).as_secs_f64();
+        }
         self.epoch.elapsed().as_secs_f64()
+    }
+    /// Hold a consistent timestamp for animations and decoded frame selection
+    /// while rendering static reference pages. Does not affect OS input timers.
+    #[cfg(feature = "test-support")]
+    pub fn hold_reference_frame(hold: bool, cx: &mut App) {
+        let animator = Self::global_mut(cx);
+        if hold {
+            animator.reference_time.get_or_insert_with(Instant::now);
+        } else if let Some(frame) = animator.reference_time.take() {
+            animator.epoch += frame.elapsed();
+        }
+        cx.refresh_windows()
     }
 
     pub fn animations_enabled(&self) -> bool {

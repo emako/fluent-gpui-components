@@ -3,9 +3,8 @@ use std::rc::Rc;
 
 use gpui::{
     AnyElement, App, Bounds, Div, ElementId, FocusHandle, FontWeight, Global, InteractiveElement,
-    IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, MouseUpEvent, ParentElement, Pixels,
-    RenderOnce, SharedString, StatefulInteractiveElement, Styled, Window, WindowControlArea,
-    canvas, div, px,
+    IntoElement, MouseButton, MouseDownEvent, MouseUpEvent, ParentElement, Pixels, RenderOnce,
+    SharedString, StatefulInteractiveElement, Styled, Window, WindowControlArea, canvas, div, px,
 };
 
 use crate::controls::animated_icon::AnimatedIconSource;
@@ -136,6 +135,7 @@ struct TitleBarState {
     pane_keyboard_focus: bool,
     #[cfg(target_os = "windows")]
     right_drag_down: bool,
+    refresh_requested: bool,
     bar_width: f32,
     left_slot_w: f32,
     center_slot_w: f32,
@@ -154,7 +154,8 @@ impl TitleBarState {
             pane_keyboard_focus: false,
             #[cfg(target_os = "windows")]
             right_drag_down: false,
-            bar_width: 0.0,
+            refresh_requested: true,
+            bar_width: 0.,
             left_slot_w: 0.0,
             center_slot_w: 0.0,
             right_slot_w: 0.0,
@@ -431,7 +432,10 @@ fn step_tb_colors(
     (bg, fg)
 }
 
-fn width_observer(key: u64, slot: u8) -> AnyElement {
+fn width_observer(key: u64, slot: u8, refresh: bool) -> AnyElement {
+    if !refresh {
+        return div().absolute().into_any_element();
+    }
     div()
         .absolute()
         .inset_0()
@@ -439,18 +443,19 @@ fn width_observer(key: u64, slot: u8) -> AnyElement {
             canvas(
                 move |bounds: Bounds<Pixels>, window, cx| {
                     let w = f32::from(bounds.size.width);
-                    TitleBarStore::with_state(key, cx, |st| match slot {
-                        0 => {
-                            if st.bar_width != w {
-                                st.bar_width = w;
-                                // Reconsider the subtitle even on the last frame of a resize.
-                                window.request_animation_frame();
-                            }
+                    TitleBarStore::with_state(key, cx, |st| {
+                        let current = match slot {
+                            0 => &mut st.bar_width,
+                            1 => &mut st.left_slot_w,
+                            2 => &mut st.center_slot_w,
+                            3 => &mut st.right_slot_w,
+                            _ => &mut st.trailing_slot_w,
+                        };
+                        // The subtitle may need to reflow without a window resize.
+                        if (*current - w).abs() > 0.01 {
+                            *current = w;
+                            window.request_animation_frame();
                         }
-                        1 => st.left_slot_w = w,
-                        2 => st.center_slot_w = w,
-                        3 => st.right_slot_w = w,
-                        _ => st.trailing_slot_w = w,
                     });
                 },
                 |_, _, _, _| {},
@@ -477,6 +482,7 @@ fn width_observer(key: u64, slot: u8) -> AnyElement {
 ///   trailing slot grays the same way when it calls `Button::dim_when_window_inactive`.
 #[derive(IntoElement)]
 pub struct TitleBar {
+    settings: Option<crate::TemplateSettingsHandle<TitleBarTemplateSettings>>,
     id: ElementId,
     title: SharedString,
     subtitle: Option<SharedString>,
@@ -486,6 +492,7 @@ pub struct TitleBar {
     back_disabled: bool,
     show_pane_toggle: bool,
     integrate_window: bool,
+    auto_refresh: bool,
     left_header_slot: Option<AnyElement>,
     center_slot: Option<AnyElement>,
     right_header_slot: Option<AnyElement>,
@@ -495,8 +502,18 @@ pub struct TitleBar {
 }
 
 impl TitleBar {
+    /// Publish the computed template values for the mounted control.
+    pub fn template_settings(
+        mut self,
+        handle: crate::TemplateSettingsHandle<TitleBarTemplateSettings>,
+    ) -> Self {
+        self.settings = Some(handle);
+        self
+    }
+
     pub fn new(id: impl Into<ElementId>, title: impl Into<SharedString>) -> Self {
         Self {
+            settings: None,
             id: id.into(),
             title: title.into(),
             subtitle: None,
@@ -506,6 +523,7 @@ impl TitleBar {
             back_disabled: false,
             show_pane_toggle: false,
             integrate_window: true,
+            auto_refresh: true,
             left_header_slot: None,
             center_slot: None,
             right_header_slot: None,
@@ -558,8 +576,23 @@ impl TitleBar {
         self
     }
 
-    /// Opt into window integration (caption drag region + Windows Min/Max/Close caption buttons).
-    /// Matches `integrate_window` in `FluxTitleBarDesc`.
+    /// Automatic slot measurements determine the leading and trailing drag spacers.
+    pub fn auto_refresh_drag_regions(mut self, enabled: bool) -> Self {
+        self.auto_refresh = enabled;
+        self
+    }
+    pub fn recompute_drag_regions(id: impl Into<ElementId>, w: &mut Window, cx: &mut App) {
+        TitleBarStore::with_state(anim_key(&id.into()), cx, |st| st.refresh_requested = true);
+        w.refresh();
+    }
+    pub fn drag_region(el: Div, drag: bool) -> Div {
+        if drag {
+            el.window_control_area(WindowControlArea::Drag)
+        } else {
+            el.occlude()
+        }
+    }
+    /// Opt into window integration (drag region and system caption buttons).
     pub fn integrate_window(mut self, integrate: bool) -> Self {
         self.integrate_window = integrate;
         self
@@ -636,6 +669,9 @@ impl RenderOnce for TitleBar {
         let id_str = self.id.to_string();
         let key = anim_key(&self.id);
 
+        let refresh =
+            TitleBarStore::with_state(key, cx, |st| std::mem::take(&mut st.refresh_requested))
+                || self.auto_refresh;
         // Read focus handles, keyboard-only focus flags, and previous frame slot widths
         let (
             back_fh,
@@ -650,7 +686,7 @@ impl RenderOnce for TitleBar {
         ) = TitleBarStore::with_state(key, cx, |st| {
             let back_focused = st.back_focus.is_focused(window);
             if back_focused && !st.back_was_focused {
-                st.back_keyboard_focus = true;
+                st.back_keyboard_focus = window.last_input_was_keyboard();
             } else if !back_focused {
                 st.back_keyboard_focus = false;
             }
@@ -658,7 +694,7 @@ impl RenderOnce for TitleBar {
 
             let pane_focused = st.pane_focus.is_focused(window);
             if pane_focused && !st.pane_was_focused {
-                st.pane_keyboard_focus = true;
+                st.pane_keyboard_focus = window.last_input_was_keyboard();
             } else if !pane_focused {
                 st.pane_keyboard_focus = false;
             }
@@ -729,6 +765,20 @@ impl RenderOnce for TitleBar {
             has_center,
         );
 
+        if let Some(settings) = self.settings {
+            settings.publish(
+                key,
+                TitleBarTemplateSettings {
+                    icon_element: self.icon.clone().filter(|s| !s.is_empty()),
+                    compact_text,
+                    subtitle_fits,
+                    bar_width,
+                    content_width: center_slot_w,
+                    caption_width: caption_w,
+                },
+                window,
+            );
+        }
         let transparent = rgba_bytes(0, 0, 0, 0);
 
         // Leading cluster: `[leading_inset] [Back] [Pane] [left_header] [gap] [icon] [title+subtitle]`
@@ -785,11 +835,9 @@ impl RenderOnce for TitleBar {
                 .items_center()
                 .justify_center();
             if enabled {
-                let on_back_kb = self.on_back.clone();
                 back_btn = AnimatedIconSource::Back
                     .button(back_btn, anim_fg, window, cx)
-                    .track_focus(&back_fh)
-                    .tab_stop(true)
+                    .track_focus(&back_fh.clone().tab_stop(enabled))
                     .on_hover(move |&h, w, cx| {
                         FluentAnimator::set_hovered(back_key, h, w, cx);
                     })
@@ -809,14 +857,8 @@ impl RenderOnce for TitleBar {
                     .on_mouse_up_out(MouseButton::Left, move |_: &MouseUpEvent, w, cx| {
                         FluentAnimator::set_pressed(back_key, false, w, cx);
                     })
-                    .on_key_down(move |ev: &KeyDownEvent, w, cx| {
-                        if matches!(ev.keystroke.key.as_str(), "enter" | "space") {
-                            cx.stop_propagation();
-                            if let Some(ref cb) = on_back_kb {
-                                cb(w, cx);
-                            }
-                        }
-                    });
+                    .role(gpui::Role::Button)
+                    .aria_label("Back");
                 if let Some(cb) = self.on_back {
                     back_btn = back_btn.on_click(move |_, w, cx| cb(w, cx));
                 }
@@ -858,7 +900,6 @@ impl RenderOnce for TitleBar {
             let (anim_bg, anim_fg) =
                 step_tb_colors(pane_key, fg_key, target_bg, target_fg, window, cx);
 
-            let on_pane_kb = self.on_pane_toggle.clone();
             let mut pane_btn = div()
                 .id(pane_id)
                 .relative()
@@ -871,8 +912,7 @@ impl RenderOnce for TitleBar {
                 .flex()
                 .items_center()
                 .justify_center()
-                .track_focus(&pane_fh)
-                .tab_stop(true)
+                .track_focus(&pane_fh.clone().tab_stop(true))
                 .on_hover(move |&h, w, cx| {
                     FluentAnimator::set_hovered(pane_key, h, w, cx);
                 })
@@ -892,14 +932,8 @@ impl RenderOnce for TitleBar {
                 .on_mouse_up_out(MouseButton::Left, move |_: &MouseUpEvent, w, cx| {
                     FluentAnimator::set_pressed(pane_key, false, w, cx);
                 })
-                .on_key_down(move |ev: &KeyDownEvent, w, cx| {
-                    if matches!(ev.keystroke.key.as_str(), "enter" | "space") {
-                        cx.stop_propagation();
-                        if let Some(ref cb) = on_pane_kb {
-                            cb(w, cx);
-                        }
-                    }
-                });
+                .role(gpui::Role::Button)
+                .aria_label("Navigation");
             pane_btn = AnimatedIconSource::Menu.button(pane_btn, anim_fg, window, cx);
 
             if let Some(cb) = self.on_pane_toggle {
@@ -928,7 +962,7 @@ impl RenderOnce for TitleBar {
                     .flex()
                     .items_center()
                     .overflow_hidden()
-                    .child(width_observer(key, 1))
+                    .child(width_observer(key, 1, refresh))
                     .child(left_hdr),
             );
         }
@@ -1018,7 +1052,7 @@ impl RenderOnce for TitleBar {
                     .flex()
                     .items_center()
                     .overflow_hidden()
-                    .child(width_observer(key, 2))
+                    .child(width_observer(key, 2, refresh))
                     .child(slot),
             );
             let mut trailing_spacer = make_drag_spacer(integrated);
@@ -1040,7 +1074,7 @@ impl RenderOnce for TitleBar {
                     .flex()
                     .items_center()
                     .overflow_hidden()
-                    .child(width_observer(key, 3))
+                    .child(width_observer(key, 3, refresh))
                     .child(right_hdr),
             );
             let reserve = apply_drag_area(
@@ -1058,7 +1092,7 @@ impl RenderOnce for TitleBar {
                     .flex()
                     .items_center()
                     .overflow_hidden()
-                    .child(width_observer(key, 4))
+                    .child(width_observer(key, 4, refresh))
                     .child(trailing),
             );
             let gap = apply_drag_area(
@@ -1089,7 +1123,7 @@ impl RenderOnce for TitleBar {
             .flex()
             .items_center()
             .flex_shrink_0()
-            .child(width_observer(key, 0))
+            .child(width_observer(key, 0, refresh))
             .child(content);
 
         if integrated {
@@ -1271,6 +1305,15 @@ impl RenderOnce for TitleBar {
     }
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct TitleBarTemplateSettings {
+    pub icon_element: Option<SharedString>,
+    pub compact_text: bool,
+    pub subtitle_fits: bool,
+    pub bar_width: f32,
+    pub content_width: f32,
+    pub caption_width: f32,
+}
 pub fn title_bar(id: impl Into<ElementId>, title: impl Into<SharedString>) -> TitleBar {
     TitleBar::new(id, title)
 }

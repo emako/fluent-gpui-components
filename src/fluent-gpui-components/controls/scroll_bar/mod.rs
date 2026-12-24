@@ -1,3 +1,4 @@
+use crate::controls::callbacks::{UiEvent, UiPair};
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::Duration;
@@ -101,6 +102,15 @@ pub(crate) fn compute_scroll_bar_parts(
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
+pub enum ScrollEventKind {
+    SmallDecrement,
+    SmallIncrement,
+    LargeDecrement,
+    LargeIncrement,
+    ThumbTrack,
+    EndScroll,
+}
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum RepeatAction {
     SmallDec,
     SmallInc,
@@ -126,7 +136,7 @@ struct StandaloneScrollState {
     small_change: f64,
     large_change: f64,
     enabled: bool,
-    on_change: Option<Rc<dyn Fn(f64, &mut Window, &mut App)>>,
+    on_change: Option<UiEvent<f64>>,
 }
 
 impl StandaloneScrollState {
@@ -145,10 +155,7 @@ impl StandaloneScrollState {
         changed
     }
 
-    fn step_value(
-        &mut self,
-        action: RepeatAction,
-    ) -> Option<(f64, Rc<dyn Fn(f64, &mut Window, &mut App)>)> {
+    fn step_value(&mut self, action: RepeatAction) -> Option<(f64, UiEvent<f64>)> {
         if !self.enabled {
             return None;
         }
@@ -246,6 +253,9 @@ fn spawn_sb_repeat_timer(
 ///   - Slim indicator on first show; opens to standard bar on edge-hover or drag
 #[derive(IntoElement)]
 pub struct ScrollBar {
+    always_visible: bool,
+    deferred: bool,
+    scroll_event: Option<UiPair<ScrollEventKind, f64>>,
     id: ElementId,
     horizontal: bool,
     overlay: bool,
@@ -263,7 +273,7 @@ pub struct ScrollBar {
     scroll_handle: Option<ScrollHandle>,
     content_len: f32,
     viewport_len: f32,
-    on_change: Option<Rc<dyn Fn(f64, &mut Window, &mut App)>>,
+    on_change: Option<UiEvent<f64>>,
 }
 
 impl ScrollBar {
@@ -287,6 +297,9 @@ impl ScrollBar {
             content_len: 0.0,
             viewport_len: 0.0,
             on_change: None,
+            always_visible: false,
+            deferred: false,
+            scroll_event: None,
         }
     }
 
@@ -295,6 +308,21 @@ impl ScrollBar {
         self
     }
 
+    pub fn always_visible(mut self, enabled: bool) -> Self {
+        self.always_visible = enabled;
+        self
+    }
+    pub fn deferred_scrolling(mut self, enabled: bool) -> Self {
+        self.deferred = enabled;
+        self
+    }
+    pub fn on_scroll(
+        mut self,
+        f: impl Fn(ScrollEventKind, f64, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.scroll_event = Some(Rc::new(f));
+        self
+    }
     pub fn overlay(mut self, overlay: bool) -> Self {
         self.overlay = overlay;
         self
@@ -410,7 +438,29 @@ impl RenderOnce for ScrollBar {
             if self.scroll_key.is_none() {
                 FluentAnimator::bind_scroll_handle(skey, scroll_handle.clone(), cx);
             }
-            let expanded = FluentAnimator::step_scroll(skey, window, cx);
+            let expanded = if self.always_visible {
+                1.
+            } else {
+                FluentAnimator::step_scroll(skey, window, cx)
+            };
+            let preview = window.use_keyed_state(("scroll-thumb", key), cx, |_, _| {
+                std::cell::Cell::new(None::<f32>)
+            });
+            let thumb_move = preview.clone();
+            let thumb_paint = preview.clone();
+            let release = move |w: &mut Window, cx: &mut App| {
+                if let Some(target) = preview.read(cx).take() {
+                    FluentAnimator::scroll_set_immediate(
+                        skey,
+                        horizontal.then_some(target),
+                        (!horizontal).then_some(target),
+                        w,
+                        cx,
+                    );
+                }
+                FluentAnimator::scroll_set_dragging(skey, false, 0., 0., w, cx);
+            };
+            let release_out = release.clone();
             let (is_dragging, _, _) =
                 FluentAnimator::scroll_drag_state(skey, cx).unwrap_or((false, 0.0, 0.0));
             let is_hovered = FluentAnimator::global(cx)
@@ -620,7 +670,8 @@ impl RenderOnce for ScrollBar {
                             )
                         };
                         let track_len = track_len.max(1.0);
-                        let thumb_len = (track_len * (vp / content)).clamp(MIN_THUMB, track_len);
+                        let thumb_len =
+                            (track_len * (vp / content)).clamp(MIN_THUMB.min(track_len), track_len);
                         let travel = (track_len - thumb_len).max(0.5);
                         let cur = if horizontal {
                             (-f32::from(sh_down.offset().x)).clamp(0.0, max_off)
@@ -667,11 +718,16 @@ impl RenderOnce for ScrollBar {
                                 )
                             };
                             let track_len = track_len.max(1.0);
-                            let thumb_len =
-                                (track_len * (vp / content)).clamp(MIN_THUMB, track_len);
+                            let thumb_len = (track_len * (vp / content))
+                                .clamp(MIN_THUMB.min(track_len), track_len);
                             let travel = (track_len - thumb_len).max(0.5);
                             let target = (start_scroll + ((local - origin) / travel) * max_off)
                                 .clamp(0.0, max_off);
+                            if self.deferred {
+                                thumb_move.read(cx).set(Some(target));
+                                w.refresh();
+                                return;
+                            }
                             if horizontal {
                                 FluentAnimator::scroll_set_immediate(
                                     skey,
@@ -693,17 +749,17 @@ impl RenderOnce for ScrollBar {
                     }
                 })
                 .on_mouse_up(MouseButton::Left, move |_: &MouseUpEvent, w, cx| {
-                    FluentAnimator::scroll_set_dragging(skey, false, 0.0, 0.0, w, cx);
+                    release(w, cx);
                 })
                 .on_mouse_up_out(MouseButton::Left, move |_: &MouseUpEvent, w, cx| {
-                    FluentAnimator::scroll_set_dragging(skey, false, 0.0, 0.0, w, cx);
+                    release_out(w, cx);
                 })
                 .child(
                     canvas(
                         move |bounds, _, cx| {
                             FluentAnimator::set_anchor_bounds(track_key, bounds, cx);
                         },
-                        move |bounds, _, window, _| {
+                        move |bounds, _, window, cx| {
                             let (max_off, vp, content) = resolve_metrics(&sh_paint);
                             if max_off <= 0.5 {
                                 return;
@@ -713,7 +769,8 @@ impl RenderOnce for ScrollBar {
                             } else {
                                 (-f32::from(sh_paint.offset().y)).clamp(0.0, max_off)
                             };
-                            let ratio = (cur / max_off).clamp(0.0, 1.0);
+                            let ratio =
+                                (thumb_paint.read(cx).get().unwrap_or(cur) / max_off).clamp(0., 1.);
                             let mut transparent_border = thumb_color;
                             transparent_border.a = 0.0;
 
@@ -724,7 +781,8 @@ impl RenderOnce for ScrollBar {
                                 if track_w <= 1.0 {
                                     return;
                                 }
-                                let base_len = (track_w * (vp / content)).clamp(MIN_THUMB, track_w);
+                                let base_len = (track_w * (vp / content))
+                                    .clamp(MIN_THUMB.min(track_w), track_w);
                                 let base_x =
                                     f32::from(bounds.origin.x) + ratio * (track_w - base_len);
                                 let x0 = base_x + mini_pad;
@@ -743,7 +801,8 @@ impl RenderOnce for ScrollBar {
                                 if track_h <= 1.0 {
                                     return;
                                 }
-                                let base_len = (track_h * (vp / content)).clamp(MIN_THUMB, track_h);
+                                let base_len = (track_h * (vp / content))
+                                    .clamp(MIN_THUMB.min(track_h), track_h);
                                 let base_y =
                                     f32::from(bounds.origin.y) + ratio * (track_h - base_len);
                                 let y0 = base_y + mini_pad;
@@ -824,7 +883,32 @@ impl RenderOnce for ScrollBar {
         let large_change = self.large_change;
         let indicator_mode = self.indicator_mode;
         let length = self.length;
-        let on_change = self.on_change;
+        let end_scroll = self.scroll_event.clone();
+        let on_change = if let Some(scroll) = self.scroll_event {
+            let change = self.on_change;
+            let callback: UiEvent<f64> = Rc::new(move |v, w, cx| {
+                let kind = ScrollBarStore::with_state(key, cx, |s| {
+                    if s.dec_pressed {
+                        ScrollEventKind::SmallDecrement
+                    } else if s.inc_pressed {
+                        ScrollEventKind::SmallIncrement
+                    } else if s.large_dec_pressed {
+                        ScrollEventKind::LargeDecrement
+                    } else if s.large_inc_pressed {
+                        ScrollEventKind::LargeIncrement
+                    } else {
+                        ScrollEventKind::ThumbTrack
+                    }
+                });
+                scroll(kind, v, w, cx);
+                if let Some(f) = &change {
+                    f(v, w, cx)
+                }
+            });
+            Some(callback)
+        } else {
+            self.on_change
+        };
 
         let (is_hovered, hover_along, is_active, dec_pressed, inc_pressed) =
             ScrollBarStore::with_state(key, cx, |st| {
@@ -1175,7 +1259,7 @@ impl RenderOnce for ScrollBar {
                                         if !ev.dragging() {
                                             st.release();
                                             refresh = true;
-                                        } else if free_travel > 0.0 && range > 0.0 {
+                                        } else if over && free_travel > 0.0 && range > 0.0 {
                                             let offset = ((local - st.drag_origin) as f64
                                                 / free_travel as f64)
                                                 * range;
@@ -1202,10 +1286,19 @@ impl RenderOnce for ScrollBar {
                         }
                     });
 
+                    let end_scroll = end_scroll.clone();
                     window.on_mouse_event(move |ev: &MouseUpEvent, phase, window, cx| {
-                        if phase == DispatchPhase::Bubble && ev.button == MouseButton::Left {
-                            let released = ScrollBarStore::with_state(key, cx, |st| st.release());
+                        let over = hitbox.is_hovered(window);
+                        if ev.button == MouseButton::Left
+                            && (phase == DispatchPhase::Bubble || !over)
+                        {
+                            let (released, value) = ScrollBarStore::with_state(key, cx, |st| {
+                                (st.release(), st.live_value)
+                            });
                             if released {
+                                if over && let Some(cb) = &end_scroll {
+                                    cb(ScrollEventKind::EndScroll, value, window, cx)
+                                }
                                 window.refresh();
                             }
                         }

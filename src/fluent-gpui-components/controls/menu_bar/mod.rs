@@ -1,3 +1,5 @@
+type OpenFlyout = (usize, u64, f32, f32, f32, Vec<MenuFlyoutEntry>, ElementId);
+use crate::controls::callbacks::{UiEvent, UiPair};
 use std::rc::Rc;
 
 use gpui::{
@@ -13,9 +15,7 @@ use crate::controls::primitives::{
 use crate::motion::{FluentAnimator, anim_key};
 use crate::theme::{ActiveFluentTheme, metrics};
 
-use crate::controls::menu_flyout::{
-    MenuBarStore, MenuFlyout, MenuFlyoutEntry, find_next_enabled, first_enabled, last_enabled,
-};
+use crate::controls::menu_flyout::{MenuCheckChanged, MenuCheckState, MenuFlyout, MenuFlyoutEntry};
 
 const MENU_BAR_HEIGHT: f32 = 40.0;
 const MENU_BAR_ITEM_PAD_H: f32 = 10.0;
@@ -41,8 +41,10 @@ pub struct MenuBar {
     id: ElementId,
     groups: Vec<MenuBarGroup>,
     open_group: Option<Option<usize>>,
-    on_toggle_group: Option<Rc<dyn Fn(Option<usize>, &mut Window, &mut App)>>,
-    on_select: Option<Rc<dyn Fn(usize, usize, &mut Window, &mut App)>>,
+    checks: Option<MenuCheckState>,
+    checked_changed: Option<UiEvent<MenuCheckChanged>>,
+    on_toggle_group: Option<UiEvent<Option<usize>>>,
+    on_select: Option<UiPair<usize, usize>>,
 }
 
 impl MenuBar {
@@ -51,11 +53,24 @@ impl MenuBar {
             id: id.into(),
             groups,
             open_group: None,
+            checks: None,
+            checked_changed: None,
             on_toggle_group: None,
             on_select: None,
         }
     }
 
+    pub fn check_state(mut self, state: MenuCheckState) -> Self {
+        self.checks = Some(state);
+        self
+    }
+    pub fn on_checked_changed(
+        mut self,
+        f: impl Fn(MenuCheckChanged, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.checked_changed = Some(Rc::new(f));
+        self
+    }
     pub fn open_group(mut self, open: Option<usize>) -> Self {
         self.open_group = Some(open);
         self
@@ -85,17 +100,46 @@ impl RenderOnce for MenuBar {
         let text_primary = colors.text_primary;
         let group_count = self.groups.len();
 
+        let checks = self.checks.unwrap_or_else(|| {
+            window
+                .use_keyed_state(("menu-checks", bar_key), cx, |_, _| {
+                    MenuCheckState::default()
+                })
+                .read(cx)
+                .clone()
+        });
+        checks.sync(
+            self.groups
+                .iter()
+                .enumerate()
+                .map(|(i, g)| (vec![i], g.items.as_slice())),
+        );
         let controlled = self.open_group.is_some();
-        let open_group = match self.open_group {
-            Some(v) => v,
-            None => MenuBarStore::open_group(bar_key, cx),
-        };
+        let active = window.use_keyed_state(("menu-open", bar_key), cx, |_, _| {
+            std::cell::Cell::new(None::<usize>)
+        });
+        let open_group = self
+            .open_group
+            .unwrap_or_else(|| active.read(cx).get())
+            .filter(|i| *i < group_count);
+        active.read(cx).set(open_group);
+        let previous = window.use_keyed_state(("menu-return", bar_key), cx, |_, _| {
+            std::cell::RefCell::new(None::<gpui::FocusHandle>)
+        });
+        if open_group.is_some() && previous.read(cx).borrow().is_none() {
+            previous.read(cx).replace(window.focused(cx));
+        }
         let on_toggle = self.on_toggle_group;
         let on_select = self.on_select;
 
         let set_open = move |next: Option<usize>, w: &mut Window, cx: &mut App| {
+            if next.is_none()
+                && let Some(fh) = previous.read(cx).take()
+            {
+                w.focus(&fh, cx);
+            }
             if !controlled {
-                MenuBarStore::set_open_group(bar_key, next, cx);
+                active.read(cx).set(next);
                 w.refresh();
             }
             if let Some(ref cb) = on_toggle {
@@ -111,8 +155,7 @@ impl RenderOnce for MenuBar {
             .items_center()
             .gap(px(2.0 * MENU_BAR_ITEM_MARGIN));
 
-        let mut open_flyout: Option<(usize, u64, f32, f32, f32, Vec<MenuFlyoutEntry>, ElementId)> =
-            None;
+        let mut open_flyout: Option<OpenFlyout> = None;
 
         for (gi, group) in self.groups.into_iter().enumerate() {
             let is_open = open_group == Some(gi);
@@ -129,6 +172,7 @@ impl RenderOnce for MenuBar {
             let popup_anim =
                 step_popup_open_progress(mf_key, is_open, PopupAnimStyle::Menu, window, cx);
 
+            let set_key = set_open.clone();
             let set_click = set_open.clone();
             let set_hover = set_open.clone();
             let any_open = open_group.is_some();
@@ -172,22 +216,22 @@ impl RenderOnce for MenuBar {
                 .on_mouse_up_out(MouseButton::Left, move |_: &MouseUpEvent, w, cx| {
                     FluentAnimator::set_pressed(btn_key, false, w, cx);
                 })
+                .on_key_down(move |ev, w, cx| {
+                    if matches!(ev.keystroke.key.as_str(), "down" | "up") {
+                        set_key(Some(gi), w, cx);
+                        cx.stop_propagation()
+                    }
+                })
                 .on_click(move |_, w, cx| {
-                    let store = MenuBarStore::ensure(cx);
-                    let st = store.flyouts.entry(bar_key).or_default();
-                    st.keyboard_index = None;
-                    st.keyboard_focus = false;
                     set_click(next_click, w, cx);
                 });
 
+            btn = crate::controls::interaction::focus_target(btn, btn_key, None, window, cx)
+                .role(gpui::Role::MenuItem);
             // Hover-switching between top-level menus when any menu is open (`flux_menu_bar.c:59-64`)
             if any_open && !is_open {
                 btn = btn.on_hover(move |hovered, w, cx| {
                     if *hovered {
-                        let store = MenuBarStore::ensure(cx);
-                        let st = store.flyouts.entry(bar_key).or_default();
-                        st.keyboard_index = None;
-                        st.keyboard_focus = false;
                         set_hover(Some(gi), w, cx);
                     }
                 });
@@ -195,7 +239,9 @@ impl RenderOnce for MenuBar {
 
             bar = bar.child(btn);
 
-            if let Some((eased, _)) = popup_anim {
+            if let Some((eased, _)) = popup_anim
+                && (is_open || open_group.is_none())
+            {
                 let est_w = MenuFlyout::measured_width(&group.items);
                 let est_h = MenuFlyout::estimated_height(&group.items);
                 open_flyout = Some((gi, btn_key, est_w, est_h, eased, group.items, mf_id));
@@ -234,39 +280,22 @@ impl RenderOnce for MenuBar {
                     pos.y
                 };
 
-                let (kb_idx, kb_focus, existing_fh) = {
-                    let store = MenuBarStore::ensure(cx);
-                    let st = store.flyouts.entry(bar_key).or_default();
-                    (
-                        st.keyboard_index,
-                        st.keyboard_focus,
-                        st.focus_handle.clone(),
-                    )
-                };
-                let focus_handle = match existing_fh {
-                    Some(fh) => fh,
-                    None => {
-                        let fh = cx.focus_handle();
-                        MenuBarStore::ensure(cx)
-                            .flyouts
-                            .entry(bar_key)
-                            .or_default()
-                            .focus_handle = Some(fh.clone());
-                        fh
-                    }
-                };
-                if !focus_handle.is_focused(window) {
-                    window.focus(&focus_handle, cx);
-                }
-
-                let entries_for_key = items.clone();
+                let focus_handle = window
+                    .use_keyed_state(("menu-bar-focus", bar_key), cx, |_, cx| cx.focus_handle())
+                    .read(cx)
+                    .clone();
                 let set_close_sel = set_open.clone();
                 let on_sel_click = on_select.clone();
                 let mut mf = MenuFlyout::new(mf_id, items)
                     .width(est_w)
                     .upward(upward)
                     .progress(eased)
-                    .keyboard_highlight(kb_idx, kb_focus, Some(bar_key));
+                    .in_menu_bar(
+                        gi,
+                        window.last_input_was_keyboard(),
+                        checks,
+                        self.checked_changed,
+                    );
                 mf = mf.on_select(move |ii, w, cx| {
                     set_close_sel(None, w, cx);
                     if let Some(ref cb) = on_sel_click {
@@ -276,85 +305,21 @@ impl RenderOnce for MenuBar {
 
                 let set_dismiss = set_open.clone();
                 let set_key = set_open.clone();
-                let on_sel_key = on_select;
+
                 let popup_wrap = div()
+                    .occlude()
                     .track_focus(&focus_handle)
                     .on_key_down(move |ev: &KeyDownEvent, w, cx| {
                         let key = ev.keystroke.key.as_str();
                         match key {
-                            "down" => {
-                                let next = {
-                                    let store = MenuBarStore::ensure(cx);
-                                    let st = store.flyouts.entry(bar_key).or_default();
-                                    st.keyboard_index =
-                                        find_next_enabled(&entries_for_key, st.keyboard_index, 1);
-                                    st.keyboard_focus = true;
-                                    st.keyboard_index
-                                };
-                                if next.is_some() {
-                                    w.refresh();
-                                }
-                                cx.stop_propagation();
-                            }
-                            "up" => {
-                                let next = {
-                                    let store = MenuBarStore::ensure(cx);
-                                    let st = store.flyouts.entry(bar_key).or_default();
-                                    st.keyboard_index =
-                                        find_next_enabled(&entries_for_key, st.keyboard_index, -1);
-                                    st.keyboard_focus = true;
-                                    st.keyboard_index
-                                };
-                                if next.is_some() {
-                                    w.refresh();
-                                }
-                                cx.stop_propagation();
-                            }
-                            "home" => {
-                                let store = MenuBarStore::ensure(cx);
-                                let st = store.flyouts.entry(bar_key).or_default();
-                                st.keyboard_index = first_enabled(&entries_for_key);
-                                st.keyboard_focus = true;
-                                w.refresh();
-                                cx.stop_propagation();
-                            }
-                            "end" => {
-                                let store = MenuBarStore::ensure(cx);
-                                let st = store.flyouts.entry(bar_key).or_default();
-                                st.keyboard_index = last_enabled(&entries_for_key);
-                                st.keyboard_focus = true;
-                                w.refresh();
-                                cx.stop_propagation();
-                            }
                             "left" if group_count > 1 => {
                                 let prev_gi = (gi + group_count - 1) % group_count;
-                                let store = MenuBarStore::ensure(cx);
-                                let st = store.flyouts.entry(bar_key).or_default();
-                                st.keyboard_index = None;
-                                st.keyboard_focus = true;
                                 set_key(Some(prev_gi), w, cx);
                                 cx.stop_propagation();
                             }
                             "right" if group_count > 1 => {
                                 let next_gi = (gi + 1) % group_count;
-                                let store = MenuBarStore::ensure(cx);
-                                let st = store.flyouts.entry(bar_key).or_default();
-                                st.keyboard_index = None;
-                                st.keyboard_focus = true;
                                 set_key(Some(next_gi), w, cx);
-                                cx.stop_propagation();
-                            }
-                            "enter" | "space" => {
-                                let cur = MenuBarStore::ensure(cx)
-                                    .flyouts
-                                    .get(&bar_key)
-                                    .and_then(|s| s.keyboard_index);
-                                if let Some(ii) = cur {
-                                    set_key(None, w, cx);
-                                    if let Some(ref cb) = on_sel_key {
-                                        cb(gi, ii, w, cx);
-                                    }
-                                }
                                 cx.stop_propagation();
                             }
                             "escape" => {

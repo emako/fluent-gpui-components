@@ -315,9 +315,10 @@ pub(crate) mod win32_dwm {
     }
 
     pub fn apply_dwm_backdrop(window: &Window, backdrop: Backdrop) {
-        let Some(hwnd) = hwnd_of(window) else {
-            return;
-        };
+        let _ = request_backdrop(window, backdrop);
+    }
+    pub(crate) fn request_backdrop(window: &Window, backdrop: Backdrop) -> Option<i32> {
+        let hwnd = hwnd_of(window)?;
         let eff = if is_high_contrast() || !os_supports_backdrop() {
             Backdrop::None
         } else {
@@ -337,12 +338,12 @@ pub(crate) mod win32_dwm {
                 &host_backdrop as *const i32 as *const c_void,
                 std::mem::size_of::<i32>() as u32,
             );
-            let _ = DwmSetWindowAttribute(
+            Some(DwmSetWindowAttribute(
                 hwnd,
                 DWMWA_SYSTEMBACKDROP_TYPE,
                 &bd as *const u32 as *const c_void,
                 std::mem::size_of::<u32>() as u32,
-            );
+            ))
         }
     }
 }

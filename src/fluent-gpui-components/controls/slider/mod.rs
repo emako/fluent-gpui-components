@@ -143,10 +143,12 @@ fn slider_value_from_thumb_drag(
 }
 
 fn clamp_range_thumb(index: u8, value: f32, other: f32, min: f32, max: f32) -> f32 {
+    let max = max.max(min);
+    let other = other.clamp(min, max);
     if index == 0 {
-        value.clamp(min, other.min(max))
+        value.clamp(min, other)
     } else {
-        value.clamp(other.max(min), max)
+        value.clamp(other, max)
     }
 }
 
@@ -167,6 +169,9 @@ fn slider_tick_offsets(span: f32, frequency: f32, travel: f32) -> Vec<f32> {
     if frequency <= f32::EPSILON || span <= f32::EPSILON || travel <= f32::EPSILON {
         return Vec::new();
     }
+    if !span.is_finite() || !travel.is_finite() || !frequency.is_finite() {
+        return vec![];
+    }
     let num_intervals = (span / frequency).max(1.0);
     let mut count = num_intervals.floor() as i32;
     let mut interval_px = (travel / num_intervals).max(1.0);
@@ -175,7 +180,11 @@ fn slider_tick_offsets(span: f32, frequency: f32, travel: f32) -> Vec<f32> {
         interval_px *= ratio as f32;
         count /= ratio.max(1);
     }
-    count += 1;
+    // Only iterate drawable ticks. The numeric interval count can exceed
+    // i32::MAX for a small step on a wide value range.
+    count = count
+        .min((travel / interval_px).ceil() as i32)
+        .saturating_add(1);
     let mut offsets = Vec::with_capacity(count.max(0) as usize);
     for j in 0..count.max(0) {
         let offset = j as f32 * interval_px;
@@ -618,7 +627,9 @@ impl SliderFocus {
 /// Tab reaches each thumb.
 #[derive(IntoElement)]
 pub struct Slider {
+    accessible_name: Option<SharedString>,
     id: ElementId,
+    header_placement: crate::ControlHeaderPlacement,
     header: Option<SharedString>,
     min: f32,
     max: f32,
@@ -637,14 +648,22 @@ pub struct Slider {
     large_change: f32,
     enabled: bool,
     show_value: bool,
+    reversed: bool,
+    thumb_tooltip: bool,
+    tooltip_format: Option<Rc<dyn Fn(f32) -> String>>,
+    intermediate: Option<FloatCallback>,
+    custom_header: Option<gpui::AnyElement>,
     on_change: Option<FloatCallback>,
     on_range: Option<RangeCallback>,
+    on_value_changed: Option<RangeCallback>,
 }
 
 impl Slider {
     pub fn new(id: impl Into<ElementId>) -> Self {
         Self {
             id: id.into(),
+            accessible_name: None,
+            header_placement: Default::default(),
             header: None,
             min: 0.0,
             max: 100.0,
@@ -663,9 +682,24 @@ impl Slider {
             large_change: 10.0,
             enabled: true,
             show_value: true,
+            reversed: false,
+            thumb_tooltip: true,
+            tooltip_format: None,
+            intermediate: None,
+            custom_header: None,
             on_change: None,
             on_range: None,
+            on_value_changed: None,
         }
+    }
+
+    pub fn accessible_name(mut self, label: impl Into<SharedString>) -> Self {
+        self.accessible_name = Some(label.into());
+        self
+    }
+    pub fn header_placement(mut self, placement: crate::ControlHeaderPlacement) -> Self {
+        self.header_placement = placement;
+        self
     }
 
     pub fn header(mut self, header: impl Into<SharedString>) -> Self {
@@ -679,6 +713,48 @@ impl Slider {
         self
     }
 
+    // Normalize after all builder calls so range(), value(), and range_values()
+    // are order independent. Pointer, keyboard, tooltip and paint use this copy.
+    fn normalize(&mut self) {
+        if !self.min.is_finite() {
+            self.min = 0.;
+        }
+        if !self.max.is_finite() {
+            self.max = 100.;
+        }
+        self.max = self.max.max(self.min);
+        let limit = |x: f32| {
+            if x.is_nan() {
+                self.min
+            } else {
+                x.clamp(self.min, self.max)
+            }
+        };
+        self.value = limit(self.value);
+        self.range_start = limit(self.range_start);
+        self.range_end = limit(self.range_end);
+        if self.range_start > self.range_end {
+            std::mem::swap(&mut self.range_start, &mut self.range_end);
+        }
+        if !self.step.is_finite() {
+            self.step = 1.;
+        }
+        if !self.tick.is_finite() {
+            self.tick = 0.;
+        }
+        if !self.small_change.is_finite() {
+            self.small_change = 1.;
+        }
+        if !self.large_change.is_finite() {
+            self.large_change = 10.;
+        }
+        if !self.width.is_finite() {
+            self.width = 240.;
+        }
+        if !self.height.is_finite() {
+            self.height = 180.;
+        }
+    }
     pub fn min(mut self, min: f32) -> Self {
         self.min = min;
         self
@@ -757,6 +833,29 @@ impl Slider {
         self
     }
 
+    pub fn direction_reversed(mut self, value: bool) -> Self {
+        self.reversed = value;
+        self
+    }
+    pub fn thumb_tool_tip_enabled(mut self, value: bool) -> Self {
+        self.thumb_tooltip = value;
+        self
+    }
+    pub fn thumb_tool_tip_value_converter(mut self, f: impl Fn(f32) -> String + 'static) -> Self {
+        self.tooltip_format = Some(Rc::new(f));
+        self
+    }
+    pub fn on_intermediate_value(
+        mut self,
+        f: impl Fn(f32, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.intermediate = Some(Rc::new(f));
+        self
+    }
+    pub fn header_element(mut self, h: impl IntoElement) -> Self {
+        self.custom_header = Some(h.into_any_element());
+        self
+    }
     pub fn show_value(mut self, show: bool) -> Self {
         self.show_value = show;
         self
@@ -767,6 +866,15 @@ impl Slider {
         self
     }
 
+    /// Observe the old and new effective values of a single-thumb slider,
+    /// including programmatic changes. on_change is the user's requested value.
+    pub fn on_value_changed(
+        mut self,
+        f: impl Fn(f32, f32, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_value_changed = Some(Rc::new(f));
+        self
+    }
     pub fn on_range(mut self, f: impl Fn(f32, f32, &mut Window, &mut App) + 'static) -> Self {
         self.is_range = true;
         self.on_range = Some(Rc::new(f));
@@ -775,9 +883,22 @@ impl Slider {
 }
 
 impl RenderOnce for Slider {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        self.normalize();
         let key = slider_thumb_key(&self.id, 0);
         let key_hi = slider_thumb_key(&self.id, 1);
+        if !self.is_range
+            && let Some(observer) = self.on_value_changed.take()
+        {
+            let now = self.value;
+            let old = window
+                .use_keyed_state(("slider-value", key), cx, |_, _| std::cell::Cell::new(now))
+                .read(cx)
+                .replace(now);
+            if old != now {
+                window.defer(cx, move |w, cx| observer(old, now, w, cx));
+            }
+        }
         let id_label = self.id.to_string();
         let (focus_lo, focus_hi) = SliderFocus::pair(key, cx);
         let colors = cx.fluent_theme().colors.clone();
@@ -840,8 +961,28 @@ impl RenderOnce for Slider {
         let travel = slider_travel(main, thumb);
         let inner0 = metrics::SLIDER_THUMB_INNER * scale0;
         let inner1 = metrics::SLIDER_THUMB_INNER * scale1;
-        let along0 = pct0 * travel;
-        let along1 = pct1 * travel;
+        let reversed = self.reversed;
+        let visual = |p: f32| if reversed { 1. - p } else { p };
+        let along0 = visual(pct0) * travel;
+        let along1 = visual(pct1) * travel;
+        let intermediate = self.intermediate;
+        let key_name = move |s: &str| match (reversed, s) {
+            (true, "up") => "down",
+            (true, "down") => "up",
+            (true, "left") => "right",
+            (true, "right") => "left",
+            (true, "pageup") => "pagedown",
+            (true, "pagedown") => "pageup",
+            (_, "home") => "home",
+            (_, "end") => "end",
+            (_, "up") => "up",
+            (_, "down") => "down",
+            (_, "left") => "left",
+            (_, "right") => "right",
+            (_, "pageup") => "pageup",
+            (_, "pagedown") => "pagedown",
+            _ => "",
+        };
 
         let min = self.min;
         let max = self.max;
@@ -865,6 +1006,12 @@ impl RenderOnce for Slider {
             canvas(
                 |bounds, window, _cx| window.insert_hitbox(bounds, HitboxBehavior::Normal),
                 move |bounds, hitbox, window, _cx| {
+                    let origin = f32::from(if vertical {
+                        bounds.top()
+                    } else {
+                        bounds.left()
+                    });
+                    let logical = move |p| if reversed { origin * 2. + main - p } else { p };
                     let min_center = if vertical {
                         f32::from(bounds.origin.y) + main - thumb * 0.5
                     } else {
@@ -897,6 +1044,7 @@ impl RenderOnce for Slider {
                             } else {
                                 f32::from(event.position.x)
                             };
+                            let pointer_main = logical(pointer_main);
                             let pointer_cross = if vertical {
                                 f32::from(event.position.x)
                             } else {
@@ -939,6 +1087,7 @@ impl RenderOnce for Slider {
                             } else {
                                 f32::from(event.position.x)
                             };
+                            let pointer_main = logical(pointer_main);
                             if !event.dragging() {
                                 if is_range && hitbox.is_hovered(window) {
                                     let idx = slider_pick_thumb(
@@ -955,6 +1104,23 @@ impl RenderOnce for Slider {
                                 SliderPointer::end_any(window, cx);
                                 return;
                             }
+                            if !hitbox.is_hovered(window) {
+                                return;
+                            }
+                            if SliderPointer::captured_thumb(key, cx).is_some()
+                                && let Some(cb) = &intermediate
+                            {
+                                cb(
+                                    min + slider_fraction(
+                                        pointer_main,
+                                        min_center,
+                                        travel,
+                                        vertical,
+                                    ) * (max - min),
+                                    window,
+                                    cx,
+                                )
+                            }
                             SliderPointer::drag_to(
                                 key,
                                 pointer_main,
@@ -966,7 +1132,11 @@ impl RenderOnce for Slider {
                         }
                     });
                     window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
-                        if phase == DispatchPhase::Bubble && event.button == MouseButton::Left {
+                        if event.button == MouseButton::Left
+                            && SliderPointer::captured_thumb(key, cx).is_some()
+                            && (phase == DispatchPhase::Bubble || !hitbox.is_hovered(window))
+                        {
+                            // Always release capture. Covered gestures never emit a value.
                             SliderPointer::end_any(window, cx);
                         }
                     });
@@ -979,6 +1149,8 @@ impl RenderOnce for Slider {
             .h(px(if vertical { main } else { cross }))
         };
 
+        let pct0 = visual(pct0);
+        let pct1 = visual(pct1);
         let track_cross = (cross - SLIDER_TRACK_THICK) * 0.5;
         let (rail, fill) = if vertical {
             let rail = div()
@@ -995,7 +1167,11 @@ impl RenderOnce for Slider {
                 (t0.min(t1), (t0 - t1).abs())
             } else {
                 let center = center_from_min_edge(pct0, main, thumb);
-                (main - center, center)
+                if reversed {
+                    (0., main - center)
+                } else {
+                    (main - center, center)
+                }
             };
             let fill = div()
                 .absolute()
@@ -1020,7 +1196,12 @@ impl RenderOnce for Slider {
                 let c1 = center_from_min_edge(pct1, main, thumb);
                 (c0.min(c1), (c0 - c1).abs())
             } else {
-                (0.0, center_from_min_edge(pct0, main, thumb))
+                let length = center_from_min_edge(pct0, main, thumb);
+                if reversed {
+                    (length, main - length)
+                } else {
+                    (0., length)
+                }
             };
             let fill = div()
                 .absolute()
@@ -1052,6 +1233,7 @@ impl RenderOnce for Slider {
             );
             let draw_inline = placement == TickPlacement::Inline;
             for offset in slider_tick_offsets(span, tick, travel) {
+                let offset = if reversed { travel - offset } else { offset };
                 let main_at = if vertical {
                     main - thumb * 0.5 - offset
                 } else {
@@ -1148,8 +1330,57 @@ impl RenderOnce for Slider {
             (along1, thumb_cross)
         };
 
-        let mut track = div()
-            .id(self.id)
+        let label = self.accessible_name.or_else(|| self.header.clone());
+        let access = |thumb: u8, node: gpui::Stateful<gpui::Div>| {
+            let upper = thumb == 1;
+            let value = if upper { v1 } else { v0 };
+            let low = if upper { v0 } else { min };
+            let high = if is_range && !upper { v1 } else { max };
+            let mut name = label.clone();
+            if is_range {
+                let part = if upper { "End" } else { "Start" };
+                name = Some(format!("{} {part}", name.as_deref().unwrap_or("Range")).into());
+            }
+            let info = super::accessibility::NumericValue {
+                name,
+                enabled,
+                value: Some(value.into()),
+                min: low.into(),
+                max: high.into(),
+                step: slider_key_delta(snap, tick, small, large, false).into(),
+            };
+            let range = on_range.clone();
+            let single = on_change.clone();
+            let writable = if is_range {
+                range.is_some()
+            } else {
+                single.is_some()
+            };
+            let update: super::callbacks::UiEvent<f64> = Rc::new(move |raw, w, cx| {
+                let result = snap_slider(raw as f32, min, max, snap_delta).clamp(low, high);
+                if (result - value).abs() <= 1e-4 {
+                    return;
+                }
+                if is_range {
+                    if let Some(change) = &range {
+                        if upper {
+                            change(v0, result, w, cx)
+                        } else {
+                            change(result, v1, w, cx)
+                        }
+                    }
+                } else if let Some(change) = &single {
+                    change(result, w, cx)
+                }
+            });
+            info.bind(node, gpui::Role::Slider, writable.then_some(update))
+                .aria_orientation(if vertical {
+                    gpui::Orientation::Vertical
+                } else {
+                    gpui::Orientation::Horizontal
+                })
+        };
+        let mut track = access(0, div().id(self.id))
             .relative()
             .flex_shrink_0()
             .w(px(if vertical { cross } else { main }))
@@ -1171,7 +1402,10 @@ impl RenderOnce for Slider {
 
         if is_range {
             let mut hi = style_thumb(
-                div().id(ElementId::Name(format!("{id_label}-hi").into())),
+                access(
+                    1,
+                    div().id(ElementId::Name(format!("{id_label}-hi").into())),
+                ),
                 left1,
                 top1,
                 thumb,
@@ -1183,10 +1417,12 @@ impl RenderOnce for Slider {
             if enabled {
                 let on_change_hi = on_change.clone();
                 let on_range_hi = on_range.clone();
-                hi = hi.track_focus(&focus_hi).tab_index(1).on_key_down(
-                    move |ev: &KeyDownEvent, window, cx| {
+                hi = hi
+                    .track_focus(&focus_hi.clone().tab_stop(enabled).tab_index(1))
+                    .tab_index(1)
+                    .on_key_down(move |ev: &KeyDownEvent, window, cx| {
                         if slider_on_key(
-                            ev.keystroke.key.as_str(),
+                            key_name(ev.keystroke.key.as_str()),
                             1,
                             true,
                             min,
@@ -1205,8 +1441,7 @@ impl RenderOnce for Slider {
                         ) {
                             cx.stop_propagation();
                         }
-                    },
-                );
+                    });
             }
             track = track.child(hi);
         }
@@ -1229,11 +1464,11 @@ impl RenderOnce for Slider {
             track = track
                 .tab_group()
                 .tab_index(0)
-                .track_focus(&focus_lo)
+                .track_focus(&focus_lo.clone().tab_stop(enabled))
                 .on_hover(move |hovered, w, cx| FluentAnimator::set_hovered(key, *hovered, w, cx))
                 .on_key_down(move |ev: &KeyDownEvent, window, cx| {
                     if slider_on_key(
-                        ev.keystroke.key.as_str(),
+                        key_name(ev.keystroke.key.as_str()),
                         0,
                         is_range,
                         min,
@@ -1255,8 +1490,57 @@ impl RenderOnce for Slider {
                 });
         }
 
+        if enabled
+            && self.thumb_tooltip
+            && let Some(which) = SliderPointer::captured_thumb(key, cx)
+        {
+            let (x, y, value) = if which == 0 {
+                (left0, top0, v0)
+            } else {
+                (left1, top1, v1)
+            };
+            let label = self
+                .tooltip_format
+                .map_or_else(|| value.to_string(), |f| f(value));
+            let tip = div()
+                .occlude()
+                .rounded(px(4.))
+                .shadow_md()
+                .py(px(4.))
+                .px(px(8.))
+                .bg(colors.flyout_background)
+                .border_1()
+                .border_color(colors.flyout_border)
+                .text_size(px(12.))
+                .text_color(colors.text_primary)
+                .child(label);
+            track = track.child(
+                gpui::deferred(
+                    div()
+                        .absolute()
+                        .left(px(if vertical { x + thumb + 8. } else { x - 6. }))
+                        .top(px(if vertical { y - 4. } else { -32. }))
+                        .child(tip),
+                )
+                .with_priority(10),
+            );
+        }
         let show_value = self.show_value;
-        let header = self.header;
+        let mut header = self.custom_header.or_else(|| {
+            self.header.map(|s| {
+                div()
+                    .text_color(colors.text_primary)
+                    .child(s)
+                    .into_any_element()
+            })
+        });
+        let side = if self.header_placement == crate::ControlHeaderPlacement::Left {
+            header
+                .take()
+                .map(|h| div().text_size(px(13.)).child(h).into_any_element())
+        } else {
+            None
+        };
         let value_text = self.value;
         let range_start = self.range_start;
         let range_end = self.range_end;
@@ -1270,11 +1554,7 @@ impl RenderOnce for Slider {
                 .items_center()
                 .justify_between()
                 .text_size(px(13.0));
-            if let Some(header) = header {
-                hdr = hdr.child(div().text_color(colors.text_primary).child(header));
-            } else {
-                hdr = hdr.child(div());
-            }
+            hdr = hdr.child(header.unwrap_or_else(|| div().into_any_element()));
             if show_value {
                 let fmt = |value: f32| {
                     if (step_display - step_display.round()).abs() < 1e-4 {
@@ -1292,7 +1572,7 @@ impl RenderOnce for Slider {
             }
             col = col.child(hdr);
         }
-        col.child(track)
+        self.header_placement.wrap(side, col.child(track), 4.)
     }
 }
 
@@ -1357,6 +1637,12 @@ mod slider_tests {
         assert!((clamp_range_thumb(1, 20.0, 30.0, 0.0, 100.0) - 30.0).abs() < 1e-4);
     }
 
+    #[test]
+    fn very_fine_ticks_do_not_allocate_per_logical_interval() {
+        let ticks = slider_tick_offsets(1.0e30, 0.001, 200.);
+        assert!(!ticks.is_empty() && ticks.len() <= 201);
+        assert!(ticks.iter().all(|x| x.is_finite() && *x <= 200.));
+    }
     #[test]
     fn tick_marks_include_both_ends() {
         let offsets = slider_tick_offsets(100.0, 20.0, 200.0);

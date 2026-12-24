@@ -1,5 +1,5 @@
+use crate::controls::callbacks::UiAction;
 use std::collections::HashMap;
-use std::rc::Rc;
 
 use gpui::{
     AnyElement, App, Bounds, ElementId, FocusHandle, FontWeight, Global, InteractiveElement,
@@ -55,6 +55,7 @@ impl ClockIdentifier {
 
 #[derive(Clone, Debug)]
 pub(crate) struct DatePickerState {
+    pub(crate) calendar: crate::CalendarIdentifier,
     pub(crate) initialized: bool,
     pub(crate) value: Option<CalendarDate>,
     pub(crate) last_prop_value: Option<Option<CalendarDate>>,
@@ -76,6 +77,7 @@ impl DatePickerState {
             value: None,
             last_prop_value: None,
             open: false,
+            calendar: Default::default(),
             draft_year: today.year,
             draft_month: today.month,
             draft_day: today.day,
@@ -190,6 +192,7 @@ pub(crate) fn paint_picker_trigger(
     texts: &[String],
     weights: &[f32],
     left_flags: &[bool],
+    vertical: bool,
     has_value: bool,
     enabled: bool,
     hovered: bool,
@@ -247,7 +250,39 @@ pub(crate) fn paint_picker_trigger(
 
     let n = texts.len();
     let total: f32 = weights.iter().sum();
-    if n > 0 && total > 0.0 {
+    if vertical && n > 0 {
+        let h = bh / n as f32;
+        for (i, text) in texts.iter().enumerate() {
+            let y = i as f32 * h;
+            if i != 0 {
+                let rule = FRect::new(
+                    PICKER_BORDER,
+                    y,
+                    (bw - 2. * PICKER_BORDER).max(0.),
+                    FLUX_PFLY_SPACER,
+                );
+                paint_fill_rounded(
+                    rule.to_bounds(ox, oy),
+                    0.,
+                    colors.ctrl_stroke_default,
+                    window,
+                );
+            }
+            paint_text_in_rect(
+                FRect::new(0., y, bw, h),
+                ox,
+                oy,
+                text,
+                metrics::FONT_SIZE_DEFAULT,
+                FontWeight::NORMAL,
+                TextAlign::Center,
+                text_color,
+                true,
+                window,
+                cx,
+            );
+        }
+    } else if n > 0 && total > 0.0 {
         let room = (bw - 2.0 * PICKER_BORDER - (n - 1) as f32 * FLUX_PFLY_SPACER).max(0.0);
         let mut x = PICKER_BORDER;
         for i in 0..n {
@@ -324,8 +359,8 @@ pub(crate) fn build_picker_flyout_shell(
     split_visible_h: f32,
     split_opacity: f32,
     colors: &FluentThemeColors,
-    on_accept: Rc<dyn Fn(&mut Window, &mut App)>,
-    on_dismiss: Rc<dyn Fn(&mut Window, &mut App)>,
+    on_accept: UiAction,
+    on_dismiss: UiAction,
 ) -> AnyElement {
     let inner_w = (full_w - 2.0 * FLUX_PFLY_BORDER).max(0.0);
     let body_h = (full_h - FLUX_PFLY_ROW_H - 2.0 * FLUX_PFLY_BORDER).max(40.0);

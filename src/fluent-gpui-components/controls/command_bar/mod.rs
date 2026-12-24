@@ -1,9 +1,15 @@
-use std::collections::HashMap;
+mod flyout;
+use crate::controls::callbacks::UiEvent;
+pub use flyout::{CommandBarFlyout, command_bar_flyout};
 use std::rc::Rc;
+use std::{
+    cell::{Cell, RefCell},
+    collections::HashMap,
+};
 
 use gpui::{
-    AnyElement, App, Bounds, Corners, Edges, ElementId, Global, InteractiveElement, IntoElement,
-    MouseButton, MouseDownEvent, MouseUpEvent, ParentElement, RenderOnce, SharedString,
+    AnyElement, App, Bounds, Corners, Edges, ElementId, FocusHandle, InteractiveElement,
+    IntoElement, ParentElement, Pixels, Refineable, RenderOnce, ScrollHandle, SharedString,
     StatefulInteractiveElement, Styled, Window, anchored, deferred, div, point, px, size,
 };
 
@@ -102,6 +108,13 @@ enum AppBarView {
     Collapsed,
 }
 
+/// An individual item can opt out of the bar's default label placement.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum AppBarButtonLabelPosition {
+    #[default]
+    Default,
+    Collapsed,
+}
 /// Entry in a `CommandBar` (primary or secondary command, toggle, or separator).
 #[derive(Clone, Debug)]
 pub enum CommandBarItem {
@@ -131,7 +144,34 @@ pub enum CommandBarItem {
     },
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct AcceleratorTemplateSettings {
+    pub keyboard_accelerator_text_min_width: f32,
+}
+impl AcceleratorTemplateSettings {
+    pub(crate) fn measure(shortcut: Option<&str>, font_size: f32, w: &Window) -> Self {
+        Self {
+            keyboard_accelerator_text_min_width: shortcut.map_or(0., |s| {
+                crate::controls::interaction::measure_text_w(
+                    w,
+                    s,
+                    font_size,
+                    gpui::FontWeight::NORMAL,
+                )
+                .ceil()
+            }),
+        }
+    }
+}
 impl CommandBarItem {
+    pub fn template_settings(&self, w: &Window) -> AcceleratorTemplateSettings {
+        let value = match self {
+            Self::Button { accel, .. } | Self::Toggle { accel, .. } => accel.as_deref(),
+            Self::Separator { .. } => None,
+        };
+        AcceleratorTemplateSettings::measure(value, OVF_ACCEL_SIZE, w)
+    }
+
     pub fn button(label: impl Into<SharedString>, icon: impl Into<SharedString>) -> Self {
         Self::Button {
             label: label.into(),
@@ -195,6 +235,20 @@ impl CommandBarItem {
         self
     }
 
+    pub fn label_position(mut self, position: AppBarButtonLabelPosition) -> Self {
+        match &mut self {
+            Self::Button {
+                label_collapsed, ..
+            }
+            | Self::Toggle {
+                label_collapsed, ..
+            } => {
+                *label_collapsed = position == AppBarButtonLabelPosition::Collapsed;
+            }
+            Self::Separator { .. } => {}
+        }
+        self
+    }
     pub fn dynamic_order(mut self, order: i32) -> Self {
         match &mut self {
             Self::Button {
@@ -292,7 +346,6 @@ impl CommandBarItem {
 
 #[derive(Default)]
 struct CmdBarState {
-    uncontrolled_open: bool,
     last_open: bool,
     reveal: f32,
     anim_from: f32,
@@ -301,43 +354,79 @@ struct CmdBarState {
     animating: bool,
 }
 
-#[derive(Default)]
-struct CommandBarStore {
-    bars: HashMap<u64, CmdBarState>,
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct AppBarTemplateSettings {
+    pub clip_rect: Option<Bounds<Pixels>>,
+    pub compact_vertical_delta: f32,
+    pub minimal_vertical_delta: f32,
+    pub hidden_vertical_delta: f32,
+}
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CommandBarTemplateSettings {
+    pub content_height: f32,
+    pub overflow_content_clip_rect: Option<Bounds<Pixels>>,
+    pub overflow_content_min_width: f32,
+    pub overflow_content_max_width: f32,
+    pub overflow_content_max_height: f32,
+    pub overflow_content_horizontal_offset: f32,
+    pub overflow_content_height: f32,
+    pub effective_overflow_button_visible: bool,
+    pub app_bar: AppBarTemplateSettings,
 }
 
-impl Global for CommandBarStore {}
-
-impl CommandBarStore {
-    fn ensure(cx: &mut App) -> &mut Self {
-        if !cx.has_global::<Self>() {
-            cx.set_global(Self::default());
-        }
-        cx.global_mut::<Self>()
+#[derive(Default, Clone)]
+pub struct CommandBarHandle {
+    settings: crate::TemplateSettingsHandle<CommandBarTemplateSettings>,
+    open: Rc<Cell<bool>>,
+    indices: Rc<RefCell<Vec<usize>>>,
+    bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+    scroll: ScrollHandle,
+}
+impl CommandBarHandle {
+    pub fn template_settings(&self) -> Option<CommandBarTemplateSettings> {
+        self.settings.get()
     }
-
-    fn uncontrolled_open(key: u64, cx: &App) -> bool {
-        cx.try_global::<Self>()
-            .and_then(|s| s.bars.get(&key).map(|b| b.uncontrolled_open))
-            .unwrap_or(false)
+    pub fn app_bar_template_settings(&self) -> Option<AppBarTemplateSettings> {
+        Some(self.settings.get()?.app_bar)
     }
-
-    fn set_uncontrolled_open(key: u64, open: bool, cx: &mut App) {
-        Self::ensure(cx)
-            .bars
-            .entry(key)
-            .or_default()
-            .uncontrolled_open = open;
+    pub fn is_open(&self) -> bool {
+        self.open.get()
     }
-
+    /// Original command indices, excluding separators.
+    pub fn overflow_indices(&self) -> Vec<usize> {
+        self.indices.borrow().clone()
+    }
+    pub fn overflow_bounds(&self) -> Option<Bounds<Pixels>> {
+        self.bounds.get()
+    }
+    pub fn overflow_scroll_offset(&self) -> Pixels {
+        -self.scroll.offset().y
+    }
+    pub fn show(&self, w: &mut Window) {
+        self.open.set(true);
+        w.refresh()
+    }
+    pub fn hide(&self, w: &mut Window) {
+        self.open.set(false);
+        w.refresh()
+    }
+}
+struct BarMount {
+    anchor: Cell<Option<Bounds<Pixels>>>,
+    local: CommandBarHandle,
+    state: RefCell<CmdBarState>,
+    more: FocusHandle,
+    panel: FocusHandle,
+    restore: RefCell<Option<FocusHandle>>,
+}
+impl CmdBarState {
     /// Step exact C `flux_cmdbar.c::anim_step` (`250ms` open, `167ms` close,
     /// `cubic_bezier(t, 0, 0, 0, 1)`). Returns `(reveal, animating)`.
-    fn step_reveal(key: u64, open: bool, window: &Window, cx: &mut App) -> (f32, bool) {
+    fn step_reveal(&mut self, open: bool, window: &Window, cx: &mut App) -> (f32, bool) {
         let now = FluentAnimator::global(cx).now();
         let animate = FluentAnimator::global(cx).animations_enabled();
         let (reveal, animating) = {
-            let store = Self::ensure(cx);
-            let st = store.bars.entry(key).or_default();
+            let st = self;
 
             if st.last_open != open {
                 st.last_open = open;
@@ -509,8 +598,15 @@ fn compute_dynamic_moved(
 /// `flux_cmdbar_overflow.c`, and `flux_cmdbar_record.c`.
 #[derive(IntoElement)]
 pub struct CommandBar {
+    lifecycle: crate::controls::pane::PaneEvents,
+    overflow_background: Option<gpui::Hsla>,
+    overflow_style: Option<Box<gpui::StyleRefinement>>,
+    handle: Option<CommandBarHandle>,
+    overlay: bool,
     id: ElementId,
     items: Vec<CommandBarItem>,
+    commands: HashMap<usize, crate::FluentCommand>,
+    overflow_changed: Option<crate::controls::selection::SelectionHandler>,
     animated_icons: HashMap<usize, crate::AnimatedIconSource>,
     open: Option<bool>,
     sticky: bool,
@@ -529,10 +625,17 @@ impl CommandBar {
         Self {
             id: id.into(),
             items,
+            commands: Default::default(),
+            overflow_changed: None,
             animated_icons: Default::default(),
             open: None,
             sticky: false,
             dynamic: false,
+            lifecycle: Default::default(),
+            overflow_background: None,
+            overflow_style: None,
+            handle: None,
+            overlay: false,
             enabled: true,
             mode: CommandBarClosedDisplayMode::Compact,
             labels: CommandBarLabelPosition::Bottom,
@@ -549,13 +652,57 @@ impl CommandBar {
         self
     }
 
-    /// Assign an animation by original item index. The item's regular icon
-    /// remains available for overflow menu rows.
+    pub fn handle(mut self, handle: CommandBarHandle) -> Self {
+        self.handle = Some(handle);
+        self
+    }
+    /// Apply GPUI styling to the overflow surface, including its viewport.
+    pub fn overflow_presenter_style(mut self, style: gpui::StyleRefinement) -> Self {
+        self.overflow_style = Some(Box::new(style));
+        self
+    }
+    /// Bind command eligibility, presentation and execution by original index.
+    pub fn command(mut self, index: usize, command: crate::FluentCommand) -> Self {
+        self.commands.insert(index, command);
+        self
+    }
+    pub fn on_dynamic_overflow_items_changing(
+        mut self,
+        f: impl Fn(crate::SelectionChanged, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.overflow_changed = Some(Rc::new(f));
+        self
+    }
+    /// Set the animated icon. Overflow rows keep the item's still icon.
     pub fn animated_icon(mut self, index: usize, source: crate::AnimatedIconSource) -> Self {
         self.animated_icons.insert(index, source);
         self
     }
 
+    pub fn on_opening(mut self, f: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.lifecycle.opening = Some(Rc::new(f));
+        self
+    }
+    pub fn on_opened(mut self, f: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.lifecycle.opened = Some(Rc::new(f));
+        self
+    }
+    pub fn on_closing(mut self, f: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.lifecycle.closing = Some(Rc::new(f));
+        self
+    }
+    pub fn on_closed(mut self, f: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.lifecycle.closed = Some(Rc::new(f));
+        self
+    }
+    pub fn overflow_presenter_background(mut self, c: gpui::Hsla) -> Self {
+        self.overflow_background = Some(c);
+        self
+    }
+    pub fn light_dismiss_overlay(mut self, yes: bool) -> Self {
+        self.overlay = yes;
+        self
+    }
     pub fn sticky(mut self, sticky: bool) -> Self {
         self.sticky = sticky;
         self
@@ -618,7 +765,7 @@ fn render_primary_item(
     enabled_bar: bool,
     is_dark: bool,
     colors: &FluentThemeColors,
-    on_activate: Rc<dyn Fn(usize, &mut Window, &mut App)>,
+    on_activate: UiEvent<usize>,
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
@@ -836,44 +983,81 @@ fn render_primary_item(
             }
 
             if is_enabled {
-                slot = slot
-                    .on_hover(move |h, w, cx| FluentAnimator::set_hovered(btn_key, *h, w, cx))
-                    .on_mouse_down(MouseButton::Left, move |_: &MouseDownEvent, w, cx| {
-                        FluentAnimator::set_pressed(btn_key, true, w, cx);
-                    })
-                    .on_mouse_up(MouseButton::Left, move |_: &MouseUpEvent, w, cx| {
-                        FluentAnimator::set_pressed(btn_key, false, w, cx);
-                    })
-                    .on_mouse_up_out(MouseButton::Left, move |_: &MouseUpEvent, w, cx| {
-                        FluentAnimator::set_pressed(btn_key, false, w, cx);
-                    })
+                slot = crate::controls::interaction::click_target(slot, btn_key, window, cx)
+                    .role(gpui::Role::Button)
                     .on_click(move |_, w, cx| on_activate(idx, w, cx));
             }
-            slot.into_any_element()
+            slot.child(anchor_bounds_tracker(btn_key))
+                .into_any_element()
         }
     }
 }
 
 impl RenderOnce for CommandBar {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        for (&index, cmd) in &self.commands {
+            if let Some(
+                CommandBarItem::Button { enabled, accel, .. }
+                | CommandBarItem::Toggle { enabled, accel, .. },
+            ) = self.items.get_mut(index)
+            {
+                *enabled &= cmd.can_execute(cx);
+                if accel.is_none() {
+                    *accel = cmd
+                        .accelerator
+                        .as_ref()
+                        .map(|k| k.display(gpui::OperatingSystem::Windows).to_string().into());
+                }
+            }
+        }
+        let commands = self.commands;
         let bar_key = anim_key(&self.id);
         let id_str = self.id.to_string();
         let theme = cx.fluent_theme();
         let is_dark = theme.is_dark();
         let colors = theme.colors.clone();
 
+        let mount = window
+            .use_keyed_state(("appbar", bar_key), cx, |_, cx| {
+                Rc::new(BarMount {
+                    anchor: Cell::new(None),
+                    local: CommandBarHandle::default(),
+                    state: RefCell::default(),
+                    more: cx.focus_handle().tab_stop(true),
+                    panel: cx.focus_handle(),
+                    restore: RefCell::default(),
+                })
+            })
+            .read(cx)
+            .clone();
         let controlled = self.open.is_some();
-        let is_open = match self.open {
-            Some(v) => v,
-            None => CommandBarStore::uncontrolled_open(bar_key, cx),
-        };
-        let (reveal, animating) = CommandBarStore::step_reveal(bar_key, is_open, window, cx);
+        let handle = self.handle.unwrap_or_else(|| mount.local.clone());
+        let is_open = self.open.unwrap_or_else(|| handle.is_open());
+        handle.open.set(is_open);
+        let was_open = mount.state.borrow().last_open;
+        let (reveal, animating) = mount.state.borrow_mut().step_reveal(is_open, window, cx);
+        if is_open && !was_open {
+            mount.restore.replace(window.focused(cx));
+            handle.scroll.set_offset(Default::default());
+        } else if !is_open
+            && was_open
+            && let Some(previous) = mount.restore.take()
+            && (mount.panel.contains_focused(window, cx) || window.focused(cx).is_none())
+        {
+            window.focus(&previous, cx);
+        }
+        if !is_open {
+            handle.bounds.set(None);
+        }
         let lifted = is_open || animating;
+        self.lifecycle
+            .observe(bar_key, is_open, animating, window, cx);
 
         let on_open_cb = self.on_open;
+        let visible = handle.open.clone();
         let set_open = Rc::new(move |next: bool, w: &mut Window, cx: &mut App| {
             if !controlled {
-                CommandBarStore::set_uncontrolled_open(bar_key, next, cx);
+                visible.set(next);
             }
             if let Some(ref cb) = on_open_cb {
                 cb(next, w, cx);
@@ -884,6 +1068,9 @@ impl RenderOnce for CommandBar {
         let on_invoke_cb = self.on_invoke;
         let set_open_after_exec = set_open.clone();
         let on_activate = Rc::new(move |idx: usize, w: &mut Window, cx: &mut App| {
+            if commands.get(&idx).is_some_and(|c| !c.execute(w, cx)) {
+                return;
+            }
             if let Some(ref cb) = on_invoke_cb {
                 cb(idx, w, cx);
             }
@@ -893,7 +1080,7 @@ impl RenderOnce for CommandBar {
         });
 
         // Measure actual available width from prior prepaint for dynamic overflow (`flux_cmdbar.c:297-320`).
-        let bar_bounds = FluentAnimator::anchor_bounds(bar_key, cx);
+        let bar_bounds = mount.anchor.get();
         if self.dynamic && bar_bounds.is_none() {
             FluentAnimator::schedule_frame(window, cx);
         }
@@ -907,10 +1094,29 @@ impl RenderOnce for CommandBar {
             Vec::new()
         };
 
+        if let Some(cb) = self.overflow_changed {
+            let prev = window.use_keyed_state(bar_key, cx, |_, _| {
+                std::cell::RefCell::new(Vec::<usize>::new())
+            });
+            let previous = prev.read(cx).replace(moved.clone());
+            if previous != moved {
+                let delta = crate::SelectionChanged::between(previous, moved.clone());
+                if delta.changed() {
+                    window.defer(cx, move |w, cx| cb(delta, w, cx));
+                }
+            }
+        }
         let in_overflow = |idx: usize, item: &CommandBarItem| -> bool {
             item.is_secondary() || moved.contains(&idx)
         };
 
+        handle.indices.replace(
+            self.items
+                .iter()
+                .enumerate()
+                .filter_map(|(i, item)| (in_overflow(i, item) && !item.is_separator()).then_some(i))
+                .collect(),
+        );
         let has_overflow_items = self
             .items
             .iter()
@@ -963,17 +1169,26 @@ impl RenderOnce for CommandBar {
             }
         };
 
-        // Check space below for `open_up` (`flux_cmdbar.c:480-489`)
         let viewport = window.viewport_size();
-        let open_up = bar_bounds
-            .map(|b| f32::from(b.origin.y) + content_h > f32::from(viewport.height) + 1.0)
-            .unwrap_or(false);
-        let shift_y = if open_up {
-            (closed_h - content_h) * reveal
-        } else {
-            0.0
+        let mut settings = CommandBarTemplateSettings {
+            content_height: content_h,
+            effective_overflow_button_visible: more_shown,
+            overflow_content_min_width: OVF_MIN_W,
+            overflow_content_max_width: OVF_MAX_W,
+            overflow_content_max_height: f32::from(viewport.height) * 0.5,
+            overflow_content_height: 0.,
+            overflow_content_horizontal_offset: 0.,
+            overflow_content_clip_rect: None,
+            app_bar: AppBarTemplateSettings {
+                clip_rect: bar_bounds
+                    .map(|b| Bounds::new(b.origin, size(b.size.width, px(visible_h)))),
+                compact_vertical_delta: content_h - compact_h,
+                minimal_vertical_delta: content_h - APPBAR_MINIMAL_H,
+                hidden_vertical_delta: content_h,
+            },
         };
-
+        let publish = handle.settings.bind(bar_key, window);
+        publish.set(settings);
         // Build primary items row (rendered either inline when closed, or inside lifted overlay when open/animating).
         let primary_opacity = if self.mode == CommandBarClosedDisplayMode::Minimal && !is_open {
             0.0
@@ -999,7 +1214,9 @@ impl RenderOnce for CommandBar {
                 self.animated_icons.get(&idx).copied(),
                 view,
                 content_h,
-                self.enabled,
+                self.enabled
+                    && (is_open || self.mode == CommandBarClosedDisplayMode::Compact)
+                    && (is_open || !animating),
                 is_dark,
                 &colors,
                 on_activate.clone(),
@@ -1083,18 +1300,16 @@ impl RenderOnce for CommandBar {
                         ),
                 );
             if self.enabled {
-                m = m
-                    .on_hover(move |h, w, cx| FluentAnimator::set_hovered(more_key, *h, w, cx))
-                    .on_mouse_down(MouseButton::Left, move |_: &MouseDownEvent, w, cx| {
-                        FluentAnimator::set_pressed(more_key, true, w, cx);
-                    })
-                    .on_mouse_up(MouseButton::Left, move |_: &MouseUpEvent, w, cx| {
-                        FluentAnimator::set_pressed(more_key, false, w, cx);
-                    })
-                    .on_mouse_up_out(MouseButton::Left, move |_: &MouseUpEvent, w, cx| {
-                        FluentAnimator::set_pressed(more_key, false, w, cx);
-                    })
-                    .on_click(move |_, w, cx| set_more_click(!is_open, w, cx));
+                m = crate::controls::interaction::click_target_with_focus(
+                    m,
+                    more_key,
+                    Some(mount.more.clone()),
+                    window,
+                    cx,
+                )
+                .aria_label("More commands")
+                .role(gpui::Role::Button)
+                .on_click(move |_, w, cx| set_more_click(!is_open, w, cx));
             }
             m.into_any_element()
         } else {
@@ -1125,12 +1340,25 @@ impl RenderOnce for CommandBar {
             .child(more_el);
 
         // Layout footprint is always `closed_h` (`flux_cmdbar.c:416`).
+        let measured = mount.clone();
         let mut root = div()
             .id(self.id)
             .relative()
             .w_full()
             .h(px(closed_h))
-            .child(anchor_bounds_tracker(bar_key));
+            .child(anchor_bounds_tracker(bar_key))
+            .child(
+                gpui::canvas(
+                    move |bounds, w, cx| {
+                        if measured.anchor.replace(Some(bounds)) != Some(bounds) {
+                            w.defer(cx, |w, _| w.refresh());
+                        }
+                    },
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .inset_0(),
+            );
 
         if !lifted {
             // Closed: transparent background, rendered inline (`flux_cmdbar_record.c:145`).
@@ -1165,7 +1393,10 @@ impl RenderOnce for CommandBar {
                 if let CommandBarItem::Button { accel: Some(a), .. }
                 | CommandBarItem::Toggle { accel: Some(a), .. } = it
                 {
-                    max_accel_w = max_accel_w.max(a.chars().count() as f32 * 6.8);
+                    max_accel_w = max_accel_w.max(
+                        AcceleratorTemplateSettings::measure(Some(a), OVF_ACCEL_SIZE, window)
+                            .keyboard_accelerator_text_min_width,
+                    );
                 }
             }
         }
@@ -1184,7 +1415,10 @@ impl RenderOnce for CommandBar {
                 if let CommandBarItem::Button { accel: Some(a), .. }
                 | CommandBarItem::Toggle { accel: Some(a), .. } = it
                 {
-                    max_accel_w = max_accel_w.max(a.chars().count() as f32 * 6.8);
+                    max_accel_w = max_accel_w.max(
+                        AcceleratorTemplateSettings::measure(Some(a), OVF_ACCEL_SIZE, window)
+                            .keyboard_accelerator_text_min_width,
+                    );
                 }
             }
         }
@@ -1219,7 +1453,19 @@ impl RenderOnce for CommandBar {
                 }
             }
         }
-        let ovf_w = (content_w + 2.0 * OVF_BORDER).clamp(OVF_MIN_W, OVF_MAX_W);
+        let mut style = self.overflow_style.unwrap_or_default();
+        let dim = |length: Option<gpui::Length>, base: Pixels| {
+            let Some(gpui::Length::Definite(v)) = length else {
+                return None;
+            };
+            let v = f32::from(v.to_pixels(base.into(), window.rem_size()));
+            (v.is_finite() && v > 0.).then_some(v)
+        };
+        let ovf_w = dim(style.size.width.take(), viewport.width)
+            .unwrap_or((content_w + 2.0 * OVF_BORDER).clamp(OVF_MIN_W, OVF_MAX_W))
+            .max(dim(style.min_size.width.take(), viewport.width).unwrap_or(0.))
+            .min(dim(style.max_size.width.take(), viewport.width).unwrap_or(f32::MAX))
+            .min(f32::from(viewport.width).max(1.));
         let item_row_h = OVF_PAD_TOP + OVF_LINE + OVF_PAD_BOT;
         let sep_row_h = ABB_SEP_W + 2.0 * OVF_SEP_PAD;
         let rows_h: f32 = ovf_rows
@@ -1236,7 +1482,28 @@ impl RenderOnce for CommandBar {
             rows_h + 2.0 * OVF_PAD_V + 2.0 * OVF_BORDER
         };
         let max_view_h = (f32::from(viewport.height) * 0.5).max(item_row_h + 10.0);
-        let ovf_view = ovf_h.min(max_view_h);
+        let ovf_view = dim(style.size.height.take(), viewport.height)
+            .unwrap_or(ovf_h)
+            .max(dim(style.min_size.height.take(), viewport.height).unwrap_or(0.))
+            .min(dim(style.max_size.height.take(), viewport.height).unwrap_or(f32::MAX))
+            .min(max_view_h);
+        // Include the menu, not just the bar, when deciding which side fits.
+        let above = (ay + closed_h - visible_h).max(0.);
+        let below = (f32::from(viewport.height) - ay - visible_h).max(0.);
+        let open_up = below < ovf_view && above > below;
+        let shift_y = if open_up {
+            (closed_h - content_h) * reveal
+        } else {
+            0.
+        };
+        let ovf_view = ovf_view.min(if open_up { above } else { below });
+        settings.overflow_content_height = ovf_h;
+        settings.overflow_content_max_height = max_view_h.min(if open_up { above } else { below });
+        settings.app_bar.clip_rect = Some(Bounds::new(
+            point(px(ax), px(ay + shift_y)),
+            size(px(aw), px(visible_h)),
+        ));
+        let mut choices: Vec<(usize, FocusHandle)> = vec![];
 
         let bar_shell = div()
             .occlude()
@@ -1253,10 +1520,29 @@ impl RenderOnce for CommandBar {
             ))
             .child(bar_inner);
 
-        let set_dismiss = set_open;
+        let set_dismiss = set_open.clone();
         let sticky = self.sticky;
 
-        let mut lifted_container = div().relative().w(px(aw)).child(bar_shell);
+        let mut lifted_container = div()
+            .relative()
+            .occlude()
+            .w(px(aw))
+            .track_focus(&mount.panel)
+            .child(bar_shell);
+        if self.overlay {
+            root = root.child(
+                deferred(
+                    anchored().position(point(px(0.), px(0.))).child(
+                        div()
+                            .occlude()
+                            .w(viewport.width)
+                            .h(viewport.height)
+                            .bg(crate::rgba_bytes(0, 0, 0, 68)),
+                    ),
+                )
+                .with_priority(19),
+            );
+        }
         let mut ovf_bounds = None;
 
         // Overflow menu popup sliding smoothly out from under/above the CommandBar (`flux_snap_cmdovf`).
@@ -1269,29 +1555,29 @@ impl RenderOnce for CommandBar {
             let text_disabled = colors.text_disabled;
 
             let mut ovf_body = div()
+                .id(ElementId::Name(format!("{id_str}-overflow").into()))
                 .relative()
                 .top(px(slide_y))
-                .w(px(ovf_w))
-                .h(px(ovf_view))
                 .rounded(px(OVF_CORNER))
                 .shadow_lg()
-                .overflow_hidden()
-                .py(px(OVF_PAD_V + OVF_BORDER))
-                .px(px(OVF_BORDER))
+                .py(px(OVF_PAD_V))
+                .border_1()
+                .border_color(colors.flyout_border)
+                .bg(self.overflow_background.unwrap_or(colors.flyout_background))
                 .flex()
-                .flex_col()
-                .child(inner_border_surface_layer(
-                    colors.flyout_background,
-                    colors.flyout_border,
-                    Corners::all(px(OVF_CORNER)),
-                    Edges::all(true),
-                ));
-
+                .flex_col();
+            ovf_body.style().refine(&style);
+            ovf_body = ovf_body
+                .w(px(ovf_w))
+                .h(px(ovf_view))
+                .overflow_x_hidden()
+                .overflow_y_scroll()
+                .track_scroll(&handle.scroll);
             for (ri, row) in ovf_rows.into_iter().enumerate() {
                 match row {
                     OvfRow::AutoSep => {
                         ovf_body = ovf_body.child(
-                            div().w_full().py(px(OVF_SEP_PAD)).child(
+                            div().w_full().flex_shrink_0().py(px(OVF_SEP_PAD)).child(
                                 div()
                                     .w_full()
                                     .h(px(ABB_SEP_W))
@@ -1302,7 +1588,7 @@ impl RenderOnce for CommandBar {
                     OvfRow::Item(idx) => match &self.items[idx] {
                         CommandBarItem::Separator { .. } => {
                             ovf_body = ovf_body.child(
-                                div().w_full().py(px(OVF_SEP_PAD)).child(
+                                div().w_full().flex_shrink_0().py(px(OVF_SEP_PAD)).child(
                                     div()
                                         .w_full()
                                         .h(px(ABB_SEP_W))
@@ -1329,8 +1615,8 @@ impl RenderOnce for CommandBar {
                                 self.items[idx],
                                 CommandBarItem::Toggle { checked: true, .. }
                             );
-                            let is_enabled = self.enabled && *enabled;
-                            let row_id = ElementId::Name(format!("{id_str}-ovf-{ri}").into());
+                            let is_enabled = self.enabled && is_open && *enabled;
+                            let row_id = ElementId::Name(format!("{id_str}-ovf-{idx}").into());
                             let row_key = anim_key(&row_id);
                             let pressed = is_enabled
                                 && FluentAnimator::global(cx)
@@ -1445,26 +1731,22 @@ impl RenderOnce for CommandBar {
                             }
 
                             if is_enabled {
-                                row_el = row_el
-                                    .on_mouse_down(
-                                        MouseButton::Left,
-                                        move |_: &MouseDownEvent, w, cx| {
-                                            FluentAnimator::set_pressed(row_key, true, w, cx);
-                                        },
-                                    )
-                                    .on_mouse_up(
-                                        MouseButton::Left,
-                                        move |_: &MouseUpEvent, w, cx| {
-                                            FluentAnimator::set_pressed(row_key, false, w, cx);
-                                        },
-                                    )
-                                    .on_mouse_up_out(
-                                        MouseButton::Left,
-                                        move |_: &MouseUpEvent, w, cx| {
-                                            FluentAnimator::set_pressed(row_key, false, w, cx);
-                                        },
-                                    )
-                                    .on_click(move |_, w, cx| act(idx, w, cx));
+                                let focus = window
+                                    .use_keyed_state(("command-focus", row_key), cx, |_, cx| {
+                                        cx.focus_handle().tab_stop(true)
+                                    })
+                                    .read(cx)
+                                    .clone();
+                                choices.push((ri, focus.clone()));
+                                row_el = crate::controls::interaction::click_target_with_focus(
+                                    row_el,
+                                    row_key,
+                                    Some(focus),
+                                    window,
+                                    cx,
+                                )
+                                .role(gpui::Role::Button)
+                                .on_click(move |_, w, cx| act(idx, w, cx));
                             }
                             ovf_body = ovf_body.child(row_el);
                         }
@@ -1492,9 +1774,45 @@ impl RenderOnce for CommandBar {
             );
         }
 
+        settings.overflow_content_clip_rect = ovf_bounds;
+        settings.overflow_content_horizontal_offset =
+            ovf_bounds.map_or(0., |b| f32::from(b.left()) - ax);
+        publish.set(settings);
+        handle.bounds.set(ovf_bounds.filter(|_| is_open));
+        if is_open && self.enabled {
+            if !was_open && let Some((_, first)) = choices.first() {
+                window.focus(first, cx);
+            }
+            let scroll = handle.scroll.clone();
+            lifted_container = lifted_container.on_key_down(move |ev, w, cx| {
+                let key = ev.keystroke.key.as_str();
+                if key == "escape" {
+                    set_open(false, w, cx);
+                    cx.stop_propagation();
+                    return;
+                }
+                if choices.is_empty() {
+                    return;
+                }
+                let current = choices.iter().position(|(_, fh)| fh.is_focused(w));
+                let count = choices.len();
+                let next = match key {
+                    "home" => 0,
+                    "end" => count - 1,
+                    "up" => current.map_or(count - 1, |i| (i + count - 1) % count),
+                    "down" => current.map_or(0, |i| (i + 1) % count),
+                    _ => return,
+                };
+                let (row, focus) = &choices[next];
+                w.focus(focus, cx);
+                scroll.scroll_to_item(*row);
+                cx.stop_propagation();
+                w.refresh();
+            });
+        }
         // The overflow menu hangs outside the container's layout box, so its presses
         // would otherwise count as outside clicks and close the bar before the item fires.
-        if !sticky {
+        if !sticky && is_open {
             lifted_container = lifted_container.on_mouse_down_out(move |ev, w, cx| {
                 if ovf_bounds.is_some_and(|b| b.contains(&ev.position)) {
                     return;

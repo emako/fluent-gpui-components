@@ -1,10 +1,14 @@
-use std::collections::HashMap;
+mod checks;
+pub use checks::{MenuCheckChanged, MenuCheckState};
+mod popup;
+use crate::controls::callbacks::{UiAction, UiEvent};
+pub use popup::{AnchoredMenuFlyout, MenuFlyoutHandle};
 use std::rc::Rc;
 
 use gpui::{
-    App, Corners, Edges, ElementId, FocusHandle, Global, InteractiveElement, IntoElement,
-    MouseButton, MouseDownEvent, MouseUpEvent, ParentElement, RenderOnce, SharedString,
-    StatefulInteractiveElement, Styled, Window, div, px,
+    App, Corners, Edges, ElementId, InteractiveElement, IntoElement, MouseButton, MouseDownEvent,
+    MouseUpEvent, ParentElement, RenderOnce, SharedString, StatefulInteractiveElement, Styled,
+    Window, div, px,
 };
 
 use crate::controls::primitives::{
@@ -54,12 +58,89 @@ pub enum MenuFlyoutEntry {
         shortcut: Option<SharedString>,
         checked: Option<bool>,
         radio: bool,
+        command: Option<Rc<crate::FluentCommand>>,
+        children: Vec<MenuFlyoutEntry>,
+        group: Option<SharedString>,
         disabled: bool,
     },
     Separator,
 }
 
 impl MenuFlyoutEntry {
+    pub fn template_settings(&self, w: &Window) -> crate::AcceleratorTemplateSettings {
+        let value = match self {
+            Self::Item { shortcut, .. } => shortcut.as_deref(),
+            Self::Separator => None,
+        };
+        crate::AcceleratorTemplateSettings::measure(value, MENU_ITEM_ACCEL_FONT_SIZE, w)
+    }
+    pub fn command(command: crate::FluentCommand) -> Self {
+        Self::Item {
+            label: command.label.clone(),
+            icon: command.icon.clone(),
+            shortcut: command
+                .accelerator
+                .as_ref()
+                .map(|k| SharedString::from(k.display(gpui::OperatingSystem::Windows).to_string())),
+            checked: None,
+            radio: false,
+            disabled: false,
+            command: Some(Rc::new(command)),
+            children: vec![],
+            group: None,
+        }
+    }
+    pub(crate) fn resolve_enabled(&mut self, cx: &App) {
+        if let Self::Item {
+            command: Some(c),
+            disabled,
+            ..
+        } = self
+        {
+            *disabled |= !c.can_execute(cx)
+        }
+    }
+    pub fn invoke(&self, w: &mut Window, cx: &mut App) -> bool {
+        match self {
+            Self::Item {
+                disabled: false,
+                command,
+                ..
+            } => command.as_ref().is_none_or(|c| c.execute(w, cx)),
+            _ => false,
+        }
+    }
+    pub fn submenu(label: impl Into<SharedString>, children: Vec<Self>) -> Self {
+        let mut item = Self::item(label);
+        if let Self::Item {
+            children: items, ..
+        } = &mut item
+        {
+            *items = children;
+        }
+        item
+    }
+    pub fn icon(mut self, symbol: impl Into<SharedString>) -> Self {
+        if let Self::Item { icon, .. } = &mut self {
+            *icon = Some(symbol.into());
+        }
+        self
+    }
+    pub fn group_name(mut self, name: impl Into<SharedString>) -> Self {
+        if let Self::Item {
+            group, radio: true, ..
+        } = &mut self
+        {
+            *group = Some(name.into());
+        }
+        self
+    }
+    pub fn items(&self) -> &[Self] {
+        match self {
+            Self::Item { children, .. } => children,
+            Self::Separator => &[],
+        }
+    }
     pub fn item(label: impl Into<SharedString>) -> Self {
         MenuFlyoutEntry::Item {
             label: label.into(),
@@ -68,6 +149,9 @@ impl MenuFlyoutEntry {
             checked: None,
             radio: false,
             disabled: false,
+            command: None,
+            children: vec![],
+            group: None,
         }
     }
 
@@ -79,6 +163,9 @@ impl MenuFlyoutEntry {
             checked: None,
             radio: false,
             disabled: false,
+            command: None,
+            children: vec![],
+            group: None,
         }
     }
 
@@ -94,6 +181,9 @@ impl MenuFlyoutEntry {
             checked: None,
             radio: false,
             disabled: false,
+            command: None,
+            children: vec![],
+            group: None,
         }
     }
 
@@ -105,6 +195,9 @@ impl MenuFlyoutEntry {
             checked: Some(checked),
             radio: false,
             disabled: false,
+            command: None,
+            children: vec![],
+            group: None,
         }
     }
 
@@ -116,6 +209,9 @@ impl MenuFlyoutEntry {
             checked: Some(checked),
             radio: true,
             disabled: false,
+            command: None,
+            children: vec![],
+            group: None,
         }
     }
 
@@ -138,39 +234,6 @@ impl MenuFlyoutEntry {
                 ..
             }
         )
-    }
-}
-
-#[derive(Default)]
-pub(crate) struct MenuFlyoutKeyState {
-    pub(crate) keyboard_index: Option<usize>,
-    pub(crate) keyboard_focus: bool,
-    pub(crate) focus_handle: Option<FocusHandle>,
-}
-
-#[derive(Default)]
-pub(crate) struct MenuBarStore {
-    open_groups: HashMap<u64, Option<usize>>,
-    pub(crate) flyouts: HashMap<u64, MenuFlyoutKeyState>,
-}
-
-impl Global for MenuBarStore {}
-
-impl MenuBarStore {
-    pub(crate) fn ensure(cx: &mut App) -> &mut Self {
-        if !cx.has_global::<Self>() {
-            cx.set_global(Self::default());
-        }
-        cx.global_mut::<Self>()
-    }
-
-    pub(crate) fn open_group(key: u64, cx: &App) -> Option<usize> {
-        cx.try_global::<Self>()
-            .and_then(|s| s.open_groups.get(&key).copied().flatten())
-    }
-
-    pub(crate) fn set_open_group(key: u64, open: Option<usize>, cx: &mut App) {
-        Self::ensure(cx).open_groups.insert(key, open);
     }
 }
 
@@ -225,8 +288,14 @@ pub struct MenuFlyout {
     progress_override: Option<f32>,
     keyboard_index: Option<usize>,
     keyboard_focus: bool,
-    parent_bar_key: Option<u64>,
+    parent: Option<usize>,
+    checks: Option<MenuCheckState>,
+    checked_changed: Option<UiEvent<MenuCheckChanged>>,
     on_select: Option<IndexCallback>,
+    select_path: Option<UiEvent<Vec<usize>>>,
+    dismiss: Option<UiAction>,
+    background: Option<gpui::Hsla>,
+    corner_radius: f32,
 }
 
 impl MenuFlyout {
@@ -239,8 +308,14 @@ impl MenuFlyout {
             progress_override: None,
             keyboard_index: None,
             keyboard_focus: false,
-            parent_bar_key: None,
+            parent: None,
+            checks: None,
+            checked_changed: None,
             on_select: None,
+            select_path: None,
+            dismiss: None,
+            background: None,
+            corner_radius: MENU_PRESENTER_CORNER,
         }
     }
 
@@ -337,27 +412,220 @@ impl MenuFlyout {
         self
     }
 
-    pub(crate) fn keyboard_highlight(
-        mut self,
-        index: Option<usize>,
-        show_focus: bool,
-        bar_key: Option<u64>,
-    ) -> Self {
-        self.keyboard_index = index;
-        self.keyboard_focus = show_focus;
-        self.parent_bar_key = bar_key;
+    pub fn check_state(mut self, state: MenuCheckState) -> Self {
+        self.checks = Some(state);
         self
     }
-
+    pub fn on_checked_changed(
+        mut self,
+        f: impl Fn(MenuCheckChanged, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.checked_changed = Some(Rc::new(f));
+        self
+    }
+    pub(crate) fn in_menu_bar(
+        mut self,
+        group: usize,
+        keyboard: bool,
+        state: MenuCheckState,
+        changed: Option<UiEvent<MenuCheckChanged>>,
+    ) -> Self {
+        self.parent = Some(group);
+        self.keyboard_focus = keyboard;
+        self.checks = Some(state);
+        self.checked_changed = changed;
+        self
+    }
+    pub fn on_select_path(
+        mut self,
+        f: impl Fn(Vec<usize>, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.select_path = Some(Rc::new(f));
+        self
+    }
+    pub fn on_dismiss(mut self, f: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.dismiss = Some(Rc::new(f));
+        self
+    }
+    pub fn background(mut self, color: gpui::Hsla) -> Self {
+        self.background = Some(color);
+        self
+    }
+    pub fn corner_radius(mut self, r: f32) -> Self {
+        self.corner_radius = r.max(0.);
+        self
+    }
     pub fn on_select(mut self, f: impl Fn(usize, &mut Window, &mut App) + 'static) -> Self {
         self.on_select = Some(Rc::new(f));
         self
     }
 }
 
+#[derive(Default)]
+struct MenuState {
+    mounted: bool,
+    keyboard: Option<bool>,
+    path: Vec<usize>,
+    highlight: Option<usize>,
+    checks: MenuCheckState,
+}
 impl RenderOnce for MenuFlyout {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let key = anim_key(&self.id);
+        let state = window.use_keyed_state(("menu-nav", key), cx, |_, _| MenuState::default());
+        let focus = window
+            .use_keyed_state(("menu-fh", key), cx, |_, cx| cx.focus_handle())
+            .read(cx)
+            .clone();
+        let checks = self.checks.unwrap_or_else(|| state.read(cx).checks.clone());
+        if self.parent.is_none() {
+            checks.sync([(vec![], self.entries.as_slice())]);
+        }
+        let mounted = state.read(cx).mounted;
+        if !mounted {
+            state.update(cx, |s, _| s.mounted = true);
+            window.focus(&focus, cx);
+        }
+        let path = state.read(cx).path.clone();
+        let mut shown = self.entries.as_slice();
+        for &idx in &path {
+            if let Some(item) = shown.get(idx).filter(|i| !i.items().is_empty()) {
+                shown = item.items();
+            } else {
+                state.update(cx, |s, _| *s = MenuState::default());
+                window.refresh();
+                return div().into_any_element();
+            }
+        }
+        let nested = !path.is_empty();
+        let mut entries = shown.to_vec();
+        for (i, entry) in entries.iter_mut().enumerate() {
+            entry.resolve_enabled(cx);
+            if let MenuFlyoutEntry::Item {
+                checked: Some(checked),
+                ..
+            } = entry
+            {
+                let at = self
+                    .parent
+                    .into_iter()
+                    .chain(path.iter().copied())
+                    .chain([i])
+                    .collect::<Vec<_>>();
+                if let Some(current) = checks.checked(&at) {
+                    *checked = current;
+                }
+            }
+        }
+        if !mounted && self.keyboard_focus {
+            state.update(cx, |s, _| s.highlight = first_enabled(&entries));
+        }
+        if nested {
+            entries.insert(0, MenuFlyoutEntry::with_icon("Back", "Back"));
+        }
+        self.entries = entries;
+        let keyboard = state.read(cx).highlight;
+        self.keyboard_index = keyboard.or(self.keyboard_index);
+        self.keyboard_focus =
+            state.read(cx).keyboard.unwrap_or(self.keyboard_focus) && focus.is_focused(window);
+        let menu = Rc::new(self.entries.clone());
+        let dispatch = menu.clone();
+        let target = state.clone();
+        let choose: IndexCallback = Rc::new(move |i, w, cx| {
+            if nested && i == 0 {
+                target.update(cx, |m, _| {
+                    m.highlight = m.path.pop().map(|i| i + usize::from(!m.path.is_empty()));
+                });
+                w.refresh();
+                return;
+            }
+            let Some(entry) = dispatch.get(i).filter(|e| e.is_enabled_item()) else {
+                return;
+            };
+            let mut selected = path.clone();
+            selected.push(i - usize::from(nested));
+            if !entry.items().is_empty() {
+                let mut children = entry.items().to_vec();
+                for child in &mut children {
+                    child.resolve_enabled(cx);
+                }
+                target.update(cx, |m, _| {
+                    m.path = selected;
+                    m.highlight = first_enabled(&children).map(|i| i + 1);
+                });
+                w.refresh();
+                return;
+            }
+            if !entry.invoke(w, cx) {
+                return;
+            }
+            if let Some(change) = checks.choose(
+                self.parent
+                    .into_iter()
+                    .chain(selected.iter().copied())
+                    .collect(),
+            ) {
+                if let Some(cb) = &self.checked_changed {
+                    cb(change, w, cx)
+                }
+                w.refresh();
+            }
+            if let Some(cb) = &self.select_path {
+                cb(selected.clone(), w, cx);
+            }
+            if let Some(cb) = &self.on_select {
+                cb(selected[0], w, cx)
+            }
+        });
+        let key_select = choose.clone();
+        let keys = state.clone();
+        let navigate = move |ev: &gpui::KeyDownEvent, w: &mut Window, cx: &mut App| {
+            let cur = keys.read(cx).highlight.or(self.keyboard_index);
+            if matches!(
+                ev.keystroke.key.as_str(),
+                "left" | "right" | "home" | "end" | "up" | "down" | "enter" | "space" | "escape"
+            ) {
+                keys.update(cx, |s, _| s.keyboard = Some(true));
+            }
+            let next = match ev.keystroke.key.as_str() {
+                "down" => find_next_enabled(&menu, cur, 1),
+                "up" => find_next_enabled(&menu, cur, -1),
+                "home" => first_enabled(&menu),
+                "end" => last_enabled(&menu),
+                "escape" | "left" if nested => {
+                    key_select(0, w, cx);
+                    cx.stop_propagation();
+                    return;
+                }
+                "escape" if self.dismiss.is_some() => {
+                    if let Some(cb) = &self.dismiss {
+                        cb(w, cx);
+                    }
+                    cx.stop_propagation();
+                    return;
+                }
+                "right"
+                    if cur
+                        .and_then(|i| menu.get(i))
+                        .is_some_and(|e| !e.items().is_empty()) =>
+                {
+                    key_select(cur.unwrap(), w, cx);
+                    cx.stop_propagation();
+                    return;
+                }
+                "space" | "enter" => {
+                    if let Some(i) = cur {
+                        key_select(i, w, cx);
+                    }
+                    cx.stop_propagation();
+                    return;
+                }
+                _ => return,
+            };
+            keys.update(cx, |s, _| s.highlight = next);
+            cx.stop_propagation();
+            w.refresh();
+        };
         let eased = match self.progress_override {
             Some(p) => p,
             None => step_popup_open_progress(key, true, PopupAnimStyle::Menu, window, cx)
@@ -380,7 +648,7 @@ impl RenderOnce for MenuFlyout {
         let text_disabled = colors.text_disabled;
         let focus_outer = colors.focus_stroke_outer;
         let focus_inner = colors.focus_stroke_inner;
-        let on_select = self.on_select;
+        let on_select = Some(choose);
 
         let has_icons = self
             .entries
@@ -432,6 +700,9 @@ impl RenderOnce for MenuFlyout {
                     shortcut,
                     checked,
                     radio,
+                    command: _,
+                    children,
+                    group: _,
                     disabled,
                 } => {
                     let row_id = ElementId::Name(format!("{id_str}-mi-{i}").into());
@@ -483,20 +754,19 @@ impl RenderOnce for MenuFlyout {
                         .justify_between();
 
                     if !disabled {
-                        let parent_bar_key = self.parent_bar_key;
+                        let pointer = state.clone();
                         row = row
                             .hover(move |s| s.bg(hover_bg))
                             .on_hover(move |hovered, w, cx| {
                                 if *hovered {
-                                    if let Some(bk) = parent_bar_key {
-                                        let store = MenuBarStore::ensure(cx);
-                                        if let Some(st) = store.flyouts.get_mut(&bk) {
-                                            if st.keyboard_focus || st.keyboard_index.is_some() {
-                                                st.keyboard_focus = false;
-                                                st.keyboard_index = None;
-                                                w.refresh();
-                                            }
-                                        }
+                                    if pointer.read(cx).highlight.is_some()
+                                        && !w.last_input_was_keyboard()
+                                    {
+                                        pointer.update(cx, |s, _| {
+                                            s.highlight = None;
+                                            s.keyboard = Some(false);
+                                        });
+                                        w.refresh();
                                     }
                                 }
                             })
@@ -509,28 +779,21 @@ impl RenderOnce for MenuFlyout {
                             .on_mouse_up_out(MouseButton::Left, move |_: &MouseUpEvent, w, cx| {
                                 FluentAnimator::set_pressed(row_key, false, w, cx);
                             });
-                        if let Some(cb) = cb {
-                            row = row.on_click(move |_, w, cx| cb(i, w, cx));
-                        }
+                        row = row.on_click(move |_, w, cx| {
+                            if let Some(cb) = &cb {
+                                cb(i, w, cx)
+                            }
+                        });
                     }
 
                     // Keyboard-only focus ring (`menu_rec_focus_ring` in `flux_menu_flyout_render.c`)
                     if show_kb_ring {
-                        row = row.child(
-                            div()
-                                .absolute()
-                                .inset_0()
-                                .rounded(px(MENU_ITEM_CORNER))
-                                .border_2()
-                                .border_color(focus_outer)
-                                .child(
-                                    div()
-                                        .size_full()
-                                        .rounded(px((MENU_ITEM_CORNER - 2.0).max(0.0)))
-                                        .border_1()
-                                        .border_color(focus_inner),
-                                ),
-                        );
+                        row = row.child(crate::controls::interaction::focus_ring_overlay(
+                            MENU_ITEM_CORNER,
+                            0.,
+                            focus_outer,
+                            focus_inner,
+                        ));
                     }
 
                     let mut left = div().flex().items_center();
@@ -601,7 +864,9 @@ impl RenderOnce for MenuFlyout {
                     );
                     row = row.child(left);
 
-                    if let Some(sc) = shortcut {
+                    if !children.is_empty() {
+                        row = row.child(font_icon("ChevronRight").size(12.).color(fg));
+                    } else if let Some(sc) = shortcut {
                         row = row.child(
                             div()
                                 .pl(px(MENU_ITEM_ACCEL_GAP))
@@ -616,9 +881,20 @@ impl RenderOnce for MenuFlyout {
             }
         }
 
-        let radius = px(MENU_PRESENTER_CORNER);
+        let radius = px(self.corner_radius);
+        let down = state.clone();
+        let clear = |state: &gpui::Entity<MenuState>, w: &mut Window, cx: &mut App| {
+            if state.read(cx).keyboard != Some(false) {
+                state.update(cx, |s, _| s.keyboard = Some(false));
+                w.refresh();
+            }
+        };
         let mut shell = div()
             .id(self.id)
+            .capture_any_mouse_down(move |_, w, cx| clear(&down, w, cx))
+            .capture_any_mouse_up(move |_, w, cx| clear(&state, w, cx))
+            .track_focus(&focus)
+            .on_key_down(navigate)
             .occlude()
             .relative()
             .opacity(reveal.opacity)
@@ -627,7 +903,7 @@ impl RenderOnce for MenuFlyout {
             .shadow_lg()
             .overflow_hidden()
             .child(inner_border_surface_layer(
-                colors.flyout_background,
+                self.background.unwrap_or(colors.flyout_background),
                 colors.flyout_border,
                 Corners::all(radius),
                 Edges::all(true),
@@ -636,7 +912,7 @@ impl RenderOnce for MenuFlyout {
         if eased < 0.999 {
             shell = shell.h(px(reveal.visible_h.max(1.0)));
         }
-        shell
+        shell.into_any_element()
     }
 }
 

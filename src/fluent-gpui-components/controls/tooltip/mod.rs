@@ -1,3 +1,4 @@
+type TooltipEvent = Box<dyn FnOnce(&mut Window, &mut App)>;
 use std::time::Duration;
 
 use gpui::{
@@ -312,6 +313,7 @@ fn build_tooltip_surface(
     colors: &FluentThemeColors,
 ) -> AnyElement {
     let mut el = div()
+        .occlude()
         .relative()
         .opacity(alpha)
         .max_w(px(TOOLTIP_MAX_WIDTH))
@@ -345,27 +347,48 @@ fn build_tooltip_surface(
 /// `4px` below the `20px` cursor box with automatic viewport flipping and clamping.
 #[derive(IntoElement)]
 pub struct ToolTipHost {
+    settings: Option<crate::TemplateSettingsHandle<ToolTipTemplateSettings>>,
     id: ElementId,
     child: AnyElement,
     text: SharedString,
     placement: PopupPlacement,
     anchor_to_element: bool,
+    placement_rect: Option<Bounds<Pixels>>,
+    open: Option<bool>,
+    offset: Point<Pixels>,
+    opened: Option<TooltipEvent>,
+    closed: Option<TooltipEvent>,
     delay_ms: u64,
     enabled: bool,
 }
 
 impl ToolTipHost {
+    /// Publish the computed template values for the mounted control.
+    pub fn template_settings(
+        mut self,
+        handle: crate::TemplateSettingsHandle<ToolTipTemplateSettings>,
+    ) -> Self {
+        self.settings = Some(handle);
+        self
+    }
+
     pub fn new(
         id: impl Into<ElementId>,
         child: impl IntoElement,
         text: impl Into<SharedString>,
     ) -> Self {
         Self {
+            settings: None,
             id: id.into(),
             child: child.into_any_element(),
             text: text.into(),
             placement: PopupPlacement::Bottom,
             anchor_to_element: false,
+            placement_rect: None,
+            open: None,
+            offset: Default::default(),
+            opened: None,
+            closed: None,
             delay_ms: TOOLTIP_DELAY_MS,
             enabled: true,
         }
@@ -381,6 +404,30 @@ impl ToolTipHost {
         self
     }
 
+    pub fn placement_rect(mut self, rect: Bounds<Pixels>) -> Self {
+        self.placement_rect = Some(rect);
+        self
+    }
+    pub fn open(mut self, yes: bool) -> Self {
+        self.open = Some(yes);
+        self
+    }
+    pub fn horizontal_offset(mut self, x: f32) -> Self {
+        self.offset.x = px(x);
+        self
+    }
+    pub fn vertical_offset(mut self, y: f32) -> Self {
+        self.offset.y = px(y);
+        self
+    }
+    pub fn on_opened(mut self, callback: impl FnOnce(&mut Window, &mut App) + 'static) -> Self {
+        self.opened = Some(Box::new(callback));
+        self
+    }
+    pub fn on_closed(mut self, callback: impl FnOnce(&mut Window, &mut App) + 'static) -> Self {
+        self.closed = Some(Box::new(callback));
+        self
+    }
     pub fn delay_ms(mut self, delay_ms: u64) -> Self {
         self.delay_ms = delay_ms;
         self
@@ -394,11 +441,47 @@ impl ToolTipHost {
 
 impl RenderOnce for ToolTipHost {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let anchor_key = anim_key(&self.id);
+        // Ownership is scoped to this mount, not the public ID. A pending
+        // timer cannot leak across windows or reopen a replacement target.
+        let state = window.use_keyed_state(("tooltip", anchor_key), cx, |_, cx| {
+            let owner = anim_key(&("tooltip-owner", cx.entity_id()).into());
+            cx.on_release(move |_, cx| {
+                if cx.has_global::<TooltipManager>() {
+                    let manager = cx.global_mut::<TooltipManager>();
+                    if manager.hovered_key == Some(owner) {
+                        manager.timer_gen = manager.timer_gen.wrapping_add(1);
+                        manager.hovered_key = None;
+                        manager.text = None;
+                        manager.is_visible = false;
+                    }
+                }
+            })
+            .detach();
+            (owner, std::cell::Cell::new(false))
+        });
+        let key = state.read(cx).0;
         if !self.enabled || self.text.is_empty() {
+            if state.read(cx).1.replace(false)
+                && let Some(cb) = self.closed
+            {
+                window.defer(cx, cb);
+            }
+            if cx
+                .try_global::<TooltipManager>()
+                .is_some_and(|m| m.hovered_key == Some(key))
+            {
+                window.defer(cx, move |w, cx| {
+                    if cx
+                        .try_global::<TooltipManager>()
+                        .is_some_and(|m| m.hovered_key == Some(key))
+                    {
+                        TooltipManager::hover_leave(key, w, cx);
+                    }
+                });
+            }
             return self.child;
         }
-
-        let key = anim_key(&self.id);
         let text = self.text;
         let delay_ms = self.delay_ms;
         let colors = cx.fluent_theme().colors.clone();
@@ -417,6 +500,21 @@ impl RenderOnce for ToolTipHost {
             }
         });
 
+        let visible_info = match self.open {
+            Some(true) => Some((
+                text.clone(),
+                window.mouse_position(),
+                now - TOOLTIP_FADE_SECS,
+            )),
+            Some(false) => None,
+            None => visible_info,
+        };
+        let visible = visible_info.is_some();
+        if state.read(cx).1.replace(visible) != visible
+            && let Some(cb) = if visible { self.opened } else { self.closed }
+        {
+            window.defer(cx, cb);
+        }
         let text_for_hover = text.clone();
         let mut host = div()
             .id(self.id)
@@ -457,7 +555,7 @@ impl RenderOnce for ToolTipHost {
                 div().absolute().inset_0().child(
                     canvas(
                         move |bounds, _, cx| {
-                            FluentAnimator::set_anchor_bounds(key, bounds, cx);
+                            FluentAnimator::set_anchor_bounds(anchor_key, bounds, cx);
                         },
                         |_, _, _, _| {},
                     )
@@ -481,7 +579,7 @@ impl RenderOnce for ToolTipHost {
 
             let (tip_w, tip_h, single_line) = measure_tooltip_box(window, tip_text.as_ref());
             let anchor = if self.anchor_to_element {
-                FluentAnimator::anchor_bounds(key, cx).unwrap_or(Bounds {
+                FluentAnimator::anchor_bounds(anchor_key, cx).unwrap_or(Bounds {
                     origin: cursor_pos,
                     size: size(px(0.0), px(TOOLTIP_CURSOR_ANCHOR_H)),
                 })
@@ -492,17 +590,31 @@ impl RenderOnce for ToolTipHost {
                 }
             };
             let pos = compute_popup_position(
-                anchor,
+                self.placement_rect.unwrap_or(anchor),
                 tip_w,
                 tip_h,
                 self.placement,
                 window.viewport_size(),
             );
+            let placement = self.settings.map(|h| h.bind(anchor_key, window));
             let surface = build_tooltip_surface(tip_text, alpha, single_line, &colors);
+            let offset = self.offset;
+            let surface = div()
+                .child(surface)
+                .on_children_prepainted(move |children, _, _| {
+                    if let (Some(writer), Some(bounds)) = (&placement, children.first()) {
+                        writer.set(ToolTipTemplateSettings {
+                            bounds: *bounds,
+                            from_horizontal_offset: offset.x.into(),
+                            from_vertical_offset: offset.y.into(),
+                        });
+                    }
+                });
             host = host.child(
                 deferred(
                     anchored()
-                        .position(point(px(pos.x), px(pos.y)))
+                        .position(point(px(pos.x), px(pos.y)) + self.offset)
+                        .snap_to_window()
                         .child(surface),
                 )
                 .with_priority(100),
@@ -511,6 +623,13 @@ impl RenderOnce for ToolTipHost {
 
         host.into_any_element()
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ToolTipTemplateSettings {
+    pub from_horizontal_offset: f32,
+    pub from_vertical_offset: f32,
+    pub bounds: Bounds<gpui::Pixels>,
 }
 
 /// Attach a hover-triggered WinUI 3 `ToolTip` to any GPUI element (matching `xtk_tooltip`).

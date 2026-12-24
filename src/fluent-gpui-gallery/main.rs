@@ -4,6 +4,8 @@ mod gallery_assets;
 mod gallery_pages;
 mod pages;
 mod state;
+#[cfg(all(test, windows))]
+mod visual_tests;
 
 use fluent_gpui_components::{
     ActiveFluentTheme, AnimatedIconSource, ButtonStyle, FluentAnimator, FluentTheme, NavItem,
@@ -49,10 +51,11 @@ impl Render for GalleryApp {
             .collect();
 
         // Live control search suggestions
-        let query = self.search_input.read(cx).text().to_string();
+        let search = auto_suggest_box("gallery-search", self.search_input.clone());
+        let query = search.query_text(cx);
         let suggestions = gallery_pages::search(&query);
         let view_pick = cx.entity().clone();
-        let search = auto_suggest_box("gallery-search", self.search_input.clone())
+        let search = search
             .placeholder("Search controls")
             .suggestions(suggestions)
             .on_pick(move |picked, _, cx| {
@@ -135,6 +138,7 @@ impl Render for GalleryApp {
 
         let shell = navigation_view(GALLERY_NAV_ID, nav_items, self.page as usize)
             .mode(self.nav_mode)
+            .show_settings(false)
             .pane_width(276.0)
             .window_title_bar(true)
             .search(search)
@@ -153,6 +157,8 @@ impl Render for GalleryApp {
                 }
             });
 
+        #[cfg(test)]
+        let shell = shell.handle(self.nav_probe.clone());
         div()
             .relative()
             .size_full()

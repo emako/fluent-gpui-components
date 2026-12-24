@@ -1,5 +1,7 @@
+mod visualizer;
 use std::collections::HashMap;
 use std::rc::Rc;
+pub use visualizer::{RefreshVisualizer, RefreshVisualizerOrientation, refresh_visualizer};
 
 use gpui::{
     AnyElement, App, Bounds, DispatchPhase, ElementId, Global, HitboxBehavior, Hsla,
@@ -35,7 +37,7 @@ const REFRESH_PIXEL: f32 = 0.5;
 const REFRESH_SCROLLBAR_ZONE: f32 = 16.0;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-enum RefreshState {
+pub enum RefreshState {
     #[default]
     Idle,
     Peeking,
@@ -534,6 +536,61 @@ fn paint_refresh_glyph(window: &mut Window, bounds: Bounds<Pixels>, glyph: Refre
     }
 }
 
+#[derive(Clone, Default)]
+pub struct RefreshHandle {
+    state: Rc<std::cell::Cell<RefreshState>>,
+    queued: Rc<std::cell::Cell<bool>>,
+    outstanding: Rc<std::cell::Cell<usize>>,
+}
+impl RefreshHandle {
+    pub fn state(&self) -> RefreshState {
+        self.state.get()
+    }
+    pub fn request_refresh(&self, w: &mut Window) -> bool {
+        if self.is_refreshing() {
+            return false;
+        }
+        self.queued.set(true);
+        w.refresh();
+        true
+    }
+    pub fn is_refreshing(&self) -> bool {
+        self.queued.get() || self.outstanding.get() > 0
+    }
+    fn dispatch(&self, handler: &Option<Requested>, w: &mut Window, cx: &mut App) {
+        if !self.queued.replace(false) {
+            return;
+        }
+        let request = RefreshRequest(self.clone());
+        let initial = request.get_deferral();
+        if let Some(cb) = handler {
+            cb(&request, w, cx)
+        }
+        initial.complete(w);
+    }
+}
+pub struct RefreshRequest(RefreshHandle);
+impl RefreshRequest {
+    pub fn get_deferral(&self) -> RefreshDeferral {
+        self.0.outstanding.set(self.0.outstanding.get() + 1);
+        RefreshDeferral(self.0.outstanding.clone())
+    }
+}
+#[must_use = "retain until the refresh operation has finished"]
+pub struct RefreshDeferral(Rc<std::cell::Cell<usize>>);
+impl Drop for RefreshDeferral {
+    fn drop(&mut self) {
+        self.0.set(self.0.get().saturating_sub(1));
+    }
+}
+impl RefreshDeferral {
+    pub fn complete(self, w: &mut Window) {
+        drop(self);
+        w.refresh()
+    }
+}
+type Requested = Rc<dyn Fn(&RefreshRequest, &mut Window, &mut App)>;
+
 /// WinUI 3 `RefreshContainer` / `PullToRefresh`.
 ///
 /// Ported from `vendor/fluxent`:
@@ -554,6 +611,10 @@ pub struct RefreshContainer {
     scroll_list: Option<ElementId>,
     content: Option<AnyElement>,
     on_refresh: Option<ClickCallback>,
+    handle: Option<RefreshHandle>,
+    requested: Option<Requested>,
+    feedback: Option<RefreshVisualizer>,
+    visualizer: Option<Box<dyn FnOnce(RefreshState, f32) -> AnyElement>>,
 }
 
 impl RefreshContainer {
@@ -568,9 +629,34 @@ impl RefreshContainer {
             scroll_list: None,
             content: None,
             on_refresh: None,
+            handle: None,
+            requested: None,
+            feedback: None,
+            visualizer: None,
         }
     }
 
+    pub fn handle(mut self, h: RefreshHandle) -> Self {
+        self.handle = Some(h);
+        self
+    }
+    pub fn on_refresh_requested(
+        mut self,
+        f: impl Fn(&RefreshRequest, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.requested = Some(Rc::new(f));
+        self
+    }
+    pub fn visualizer<E: IntoElement>(
+        mut self,
+        render: impl FnOnce(RefreshState, f32) -> E + 'static,
+    ) -> Self {
+        self.feedback = None;
+        self.visualizer = Some(Box::new(move |state, ratio| {
+            render(state, ratio).into_any_element()
+        }));
+        self
+    }
     pub fn refreshing(mut self, refreshing: bool) -> Self {
         self.refreshing = refreshing;
         self
@@ -622,7 +708,10 @@ impl RefreshContainer {
 }
 
 impl RenderOnce for RefreshContainer {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        if let Some(v) = self.feedback.take() {
+            self = self.attach(v);
+        }
         let key = anim_key(&self.id);
         let cfg = RefreshCfg {
             size: self.visualizer_size,
@@ -630,7 +719,28 @@ impl RenderOnce for RefreshContainer {
             dir: self.direction,
         };
         let scroll_key = self.scroll_list.as_ref().map(refresh_list_scroll_key);
-        let refreshing = self.refreshing;
+        let managed = self.handle.is_some() || self.requested.is_some();
+        let control = self.handle.unwrap_or_else(|| {
+            window
+                .use_keyed_state(("refresh", key), cx, |_, _| RefreshHandle::default())
+                .read(cx)
+                .clone()
+        });
+        let refreshing = self.refreshing || control.is_refreshing();
+        if control.queued.get() {
+            let h = control.clone();
+            let requested = self.requested.clone();
+            let on_refresh = self.on_refresh.clone();
+            window.defer(cx, move |w, cx| {
+                if !h.queued.get() {
+                    return;
+                }
+                if let Some(cb) = on_refresh {
+                    cb(w, cx);
+                }
+                h.dispatch(&requested, w, cx);
+            });
+        }
         let height = self.height;
         let on_refresh = self.on_refresh;
         let color = cx.fluent_theme().colors.text_primary;
@@ -642,6 +752,7 @@ impl RenderOnce for RefreshContainer {
             refresh_sync(rt, refreshing, now, cfg, animate);
             let schedule = refresh_step(rt, now, animate);
             let glyph = refresh_visual(rt, now, cfg, animate, color);
+            control.state.set(rt.state);
             let (ox, oy) = refresh_translation(cfg.dir, rt.content_offset);
             (ox, oy, glyph, schedule)
         };
@@ -664,15 +775,39 @@ impl RenderOnce for RefreshContainer {
             shifted = shifted.child(content);
         }
 
+        let custom = self.visualizer.map(|render| {
+            let rt = refresh_store(cx).entries.entry(key).or_default();
+            let (state, ratio) = (rt.state, rt.interaction_ratio);
+            let edge = div()
+                .absolute()
+                .flex()
+                .items_center()
+                .justify_center()
+                .overflow_hidden();
+            let band = px(glyph.revealed.max(0.));
+            let edge = match cfg.dir {
+                PullDirection::TopToBottom => edge.top_0().left_0().right_0().h(band),
+                PullDirection::BottomToTop => edge.bottom_0().left_0().right_0().h(band),
+                PullDirection::LeftToRight => edge.left_0().top_0().bottom_0().w(band),
+                PullDirection::RightToLeft => edge.right_0().top_0().bottom_0().w(band),
+            };
+            edge.opacity(if state == RefreshState::Idle { 0. } else { 1. })
+                .child(render(state, ratio))
+        });
+        let default_visual = custom.is_none();
         let overlay = canvas(
             |bounds, window, _cx| window.insert_hitbox(bounds, HitboxBehavior::Normal),
             move |bounds, hitbox, window, _cx| {
-                paint_refresh_glyph(window, bounds, glyph);
+                if default_visual {
+                    paint_refresh_glyph(window, bounds, glyph);
+                }
                 let bounds_down = bounds;
+                let down_hit = hitbox.clone();
+                let move_hit = hitbox.clone();
                 window.on_mouse_event(move |ev: &MouseDownEvent, phase, window, cx| {
                     if phase != DispatchPhase::Bubble
                         || ev.button != MouseButton::Left
-                        || !hitbox.is_hovered(window)
+                        || !down_hit.is_hovered(window)
                     {
                         return;
                     }
@@ -700,7 +835,10 @@ impl RenderOnce for RefreshContainer {
                 });
 
                 window.on_mouse_event(move |ev: &MouseMoveEvent, phase, window, cx| {
-                    if phase != DispatchPhase::Bubble || !ev.dragging() {
+                    if phase != DispatchPhase::Bubble
+                        || !ev.dragging()
+                        || !move_hit.is_hovered(window)
+                    {
                         return;
                     }
                     let px_x = f32::from(ev.position.x);
@@ -776,8 +914,10 @@ impl RenderOnce for RefreshContainer {
                 });
 
                 let on_refresh = on_refresh.clone();
+                let control = control.clone();
                 window.on_mouse_event(move |ev: &MouseUpEvent, phase, window, cx| {
-                    if phase != DispatchPhase::Bubble || ev.button != MouseButton::Left {
+                    let over = hitbox.is_hovered(window);
+                    if (phase != DispatchPhase::Bubble && over) || ev.button != MouseButton::Left {
                         return;
                     }
                     let now = FluentAnimator::global(cx).now();
@@ -785,11 +925,14 @@ impl RenderOnce for RefreshContainer {
                     let (report, active) = {
                         let rt = refresh_store(cx).entries.entry(key).or_default();
                         let active = rt.pointer.as_ref().is_some_and(|p| p.active);
-                        if !rt.pointer.is_some() {
+                        if rt.pointer.is_none() {
                             return;
                         }
                         rt.pointer = None;
-                        let report = if active {
+                        let report = if active && !over {
+                            refresh_complete(rt, now, animate);
+                            false
+                        } else if active {
                             refresh_on_lift(rt, now, cfg, animate)
                         } else {
                             false
@@ -800,7 +943,9 @@ impl RenderOnce for RefreshContainer {
                         return;
                     }
                     if report {
-                        if let Some(cb) = &on_refresh {
+                        if managed {
+                            control.request_refresh(window);
+                        } else if let Some(cb) = &on_refresh {
                             cb(window, cx);
                         }
                     }
@@ -820,6 +965,7 @@ impl RenderOnce for RefreshContainer {
             .w_full()
             .h(px(height))
             .overflow_hidden()
+            .children(custom)
             .child(shifted)
             .child(overlay)
     }

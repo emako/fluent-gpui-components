@@ -508,14 +508,7 @@ pub fn render_color_picker(
     cx: &mut Context<GalleryApp>,
 ) -> AnyElement {
     let v = cx.entity().clone();
-    let rgba: gpui::Rgba = app.picker_color.into();
-    let out = format!(
-        "#{:02X}{:02X}{:02X} ({:.0}%)",
-        (rgba.r * 255.0).round() as u8,
-        (rgba.g * 255.0).round() as u8,
-        (rgba.b * 255.0).round() as u8,
-        rgba.a * 100.0
-    );
+    let out = fluent_gpui_components::format_color_hex(app.picker_color, true);
 
     div()
         .w_full()
@@ -524,11 +517,11 @@ pub fn render_color_picker(
         .gap(px(20.0))
         .child(page_header(
             "ColorPicker",
-            "Interactive spectrum grid, hue strip, alpha opacity slider, and Fluent presets.",
+            "Adjust hue, saturation, brightness and opacity. Enter a hexadecimal ARGB color to apply it.",
         ))
         .child(example_section(
             "Pick a color from the spectrum, hue strip, or swatches.",
-            color_picker("cp-main", app.picker_color).on_change(move |c, _, cx| {
+            color_picker("cp-main", app.picker_color).alpha_enabled(true).horizontal(true).on_change(move |c, _, cx| {
                 v.update(cx, |a, cx| {
                     a.picker_color = c;
                     cx.notify();

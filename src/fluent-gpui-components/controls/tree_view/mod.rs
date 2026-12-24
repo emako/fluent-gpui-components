@@ -9,6 +9,12 @@
 //! - `src/controls/draw/flux_adv_record.c` (`flux_rec_treeitem`, `tree_rec_background`,
 //!   `tree_rec_row_content`, `tree_rec_content`, `tree_rec_checkbox`, `list_item_fill`)
 
+mod selection;
+use crate::{
+    SelectionChanged,
+    controls::selection::{SelectionHandler, announce},
+};
+pub use selection::TreeSelection;
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -81,6 +87,8 @@ enum TreeSelState {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct TreeNode {
     pub text: String,
+    pub key: Option<String>,
+    pub has_unrealized_children: bool,
     pub icon: Option<String>,
     pub expanded: bool,
     pub disabled: bool,
@@ -96,6 +104,39 @@ impl TreeNode {
         }
     }
 
+    /// Unique across the entire tree, including collapsed branches.
+    pub fn key(mut self, key: impl Into<String>) -> Self {
+        self.key = Some(key.into());
+        self
+    }
+    pub fn has_unrealized_children(mut self, value: bool) -> Self {
+        self.has_unrealized_children = value;
+        self
+    }
+    pub fn has_children(&self) -> bool {
+        self.has_unrealized_children || !self.children.is_empty()
+    }
+    pub fn at_path<'a>(nodes: &'a [Self], path: &[usize]) -> Option<&'a Self> {
+        let (&i, rest) = path.split_first()?;
+        let node = nodes.get(i)?;
+        if rest.is_empty() {
+            Some(node)
+        } else {
+            Self::at_path(&node.children, rest)
+        }
+    }
+    pub fn path_for_key(nodes: &[Self], key: &str) -> Option<Vec<usize>> {
+        for (i, node) in nodes.iter().enumerate() {
+            if node.key.as_deref() == Some(key) {
+                return Some(vec![i]);
+            }
+            if let Some(mut path) = Self::path_for_key(&node.children, key) {
+                path.insert(0, i);
+                return Some(path);
+            }
+        }
+        None
+    }
     pub fn icon(mut self, icon: impl Into<String>) -> Self {
         self.icon = Some(icon.into());
         self
@@ -159,6 +200,7 @@ struct FlatTreeRow {
     sel_state: TreeSelState,
 }
 
+#[cfg(test)]
 fn derive_multi_states(
     nodes: &[TreeNode],
     prefix: &mut Vec<usize>,
@@ -209,6 +251,9 @@ fn cascade_multi_state(
         val: TreeSelState,
         states: &mut HashMap<Vec<usize>, TreeSelState>,
     ) {
+        if node.disabled {
+            return;
+        }
         states.insert(prefix.clone(), val);
         for (i, child) in node.children.iter().enumerate() {
             prefix.push(i);
@@ -230,6 +275,9 @@ fn cascade_multi_state(
         let Some(node) = nodes.get(idx) else {
             return false;
         };
+        if node.disabled {
+            return false;
+        }
         prefix.push(idx);
         let found = if rest.is_empty() {
             set_subtree(node, prefix, val, states);
@@ -242,7 +290,10 @@ fn cascade_multi_state(
             let mut any_sel = false;
             let mut any_unsel = false;
             let mut child_path = prefix.clone();
-            for i in 0..node.children.len() {
+            for (i, child) in node.children.iter().enumerate() {
+                if child.disabled {
+                    continue;
+                }
                 child_path.push(i);
                 match states
                     .get(&child_path)
@@ -321,7 +372,7 @@ fn flatten_nodes(
             depth,
             text: node.text.clone(),
             icon: node.icon.clone(),
-            has_children: !node.children.is_empty(),
+            has_children: node.has_children(),
             expanded: node.expanded,
             disabled: node.disabled,
             sel_state,
@@ -391,8 +442,7 @@ struct TreeRuntime {
     anim_start: f64,
     prev_expanded: HashMap<Vec<usize>, bool>,
     has_rendered: bool,
-    multi_states: HashMap<Vec<usize>, TreeSelState>,
-    multi_initialized: bool,
+    selection: TreeSelection,
     last_sel_mode: TreeSelectionMode,
 }
 
@@ -444,8 +494,7 @@ impl TreeStore {
                     anim_start: 0.0,
                     prev_expanded: HashMap::new(),
                     has_rendered: false,
-                    multi_states: HashMap::new(),
-                    multi_initialized: false,
+                    selection: TreeSelection::default(),
                     last_sel_mode: sel_mode,
                 },
             );
@@ -463,8 +512,7 @@ impl TreeStore {
         let st = cx.global_mut::<Self>().states.get_mut(&key).unwrap();
         if st.last_sel_mode != sel_mode {
             st.last_sel_mode = sel_mode;
-            st.multi_states.clear();
-            st.multi_initialized = false;
+            st.selection = TreeSelection::default();
         }
         TreeRuntimeSnap {
             scroll: st.scroll.clone(),
@@ -760,12 +808,95 @@ fn render_tree_checkbox(
         .into_any_element()
 }
 
+#[derive(Clone, Default)]
+pub struct TreeItemStyle {
+    pub glyph_size: Option<f32>,
+    pub glyph_brush: Option<Hsla>,
+    pub glyph_opacity: Option<f32>,
+    pub expanded_glyph: Option<String>,
+    pub collapsed_glyph: Option<String>,
+    pub foreground: Option<Hsla>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TreeItemInfo {
+    pub has_children: bool,
+    pub drag_items_count: usize,
+    pub path: Vec<usize>,
+    pub index: usize,
+    pub depth: usize,
+    pub key: Option<String>,
+    pub selected: bool,
+    pub partial: bool,
+    pub expanded: bool,
+    pub disabled: bool,
+}
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TreeViewItemTemplateSettings {
+    pub indentation: f32,
+    pub expanded_glyph_visible: bool,
+    pub collapsed_glyph_visible: bool,
+    pub drag_items_count: usize,
+}
+impl TreeItemInfo {
+    pub fn template_settings(&self) -> TreeViewItemTemplateSettings {
+        TreeViewItemTemplateSettings {
+            indentation: TREE_INDENT * self.depth as f32,
+            expanded_glyph_visible: self.has_children && self.expanded,
+            collapsed_glyph_visible: self.has_children && !self.expanded,
+            drag_items_count: self.drag_items_count,
+        }
+    }
+}
+#[derive(Default, Clone)]
+pub struct TreeViewHandle(
+    Rc<std::cell::RefCell<Vec<TreeItemInfo>>>,
+    Rc<std::cell::RefCell<Vec<Vec<usize>>>>,
+);
+impl TreeViewHandle {
+    /// Includes checked descendants of collapsed parents.
+    pub fn selected_nodes(&self) -> Vec<Vec<usize>> {
+        self.1.borrow().clone()
+    }
+    pub fn selected_items<'a>(&self, nodes: &'a [TreeNode]) -> Vec<&'a TreeNode> {
+        self.1
+            .borrow()
+            .iter()
+            .filter_map(|path| TreeNode::at_path(nodes, path))
+            .collect()
+    }
+    pub fn node_from_container(&self, index: usize) -> Option<TreeItemInfo> {
+        self.0.borrow().get(index).cloned()
+    }
+    pub fn container_from_node(&self, path: &[usize]) -> Option<usize> {
+        self.0.borrow().iter().position(|row| row.path == path)
+    }
+    pub fn container_from_item(&self, key: &str) -> Option<usize> {
+        self.0
+            .borrow()
+            .iter()
+            .position(|row| row.key.as_deref() == Some(key))
+    }
+    pub fn item_from_container(&self, index: usize) -> Option<String> {
+        self.0.borrow().get(index)?.key.clone()
+    }
+    pub fn parent(&self, index: usize) -> Option<TreeItemInfo> {
+        let mut path = self.node_from_container(index)?.path;
+        path.pop();
+        self.node_from_container(self.container_from_node(&path)?)
+    }
+}
+type TreeTemplate = Rc<dyn Fn(&TreeNode, &TreeItemInfo) -> AnyElement>;
+type TreeStyleSelector = Rc<dyn Fn(&TreeNode, &TreeItemInfo) -> TreeItemStyle>;
+
 /// Renders one `TreeViewItem` row matching `flux_rec_treeitem` (`flux_adv_record.c:442-464`).
 #[allow(clippy::too_many_arguments)]
 fn render_tree_row(
     tree_id: &str,
     colors: &FluentThemeColors,
     row: &FlatTreeRow,
+    style: TreeItemStyle,
+    custom: Option<AnyElement>,
     row_h: f32,
     pitch: f32,
     multi: bool,
@@ -776,13 +907,16 @@ fn render_tree_row(
     chevron_pressed: bool,
     focused: bool,
     y_pos: f32,
+    x_offset: f32,
     opacity: f32,
     window: &mut Window,
     cx: &mut App,
-) -> AnyElement {
+) -> gpui::Div {
     let enabled = !row.disabled;
     let fill = tree_row_fill(colors, enabled, hovered, pressed, selected && !multi);
-    let fg = tree_row_fg(colors, enabled, pressed);
+    let fg = style
+        .foreground
+        .unwrap_or_else(|| tree_row_fg(colors, enabled, pressed));
 
     // Inner background rect `ib` inset by (4.0, 2.0) on each side (`flux_adv_record.c:451-453`)
     let mut ib = div()
@@ -806,7 +940,18 @@ fn render_tree_row(
     }
 
     // Single-select indicator pill at `ib.x` (NEVER indented by depth!) (`flux_adv_record.c:401-403`)
-    if !multi && selected {
+    let pill = crate::controls::list_view::step_selection_pill(
+        anim_key(&ElementId::Name(
+            format!("{tree_id}-pill-{:?}", row.path).into(),
+        )),
+        !multi && selected,
+        pressed,
+        TREE_PILL_H,
+        TREE_PILL_H * 0.625,
+        window,
+        cx,
+    );
+    if pill.opacity > 0.001 {
         let pill_color = if enabled {
             colors.accent_default
         } else {
@@ -816,9 +961,10 @@ fn render_tree_row(
             div()
                 .absolute()
                 .left(px(0.0))
-                .top(px((row_h - TREE_PILL_H) * 0.5))
+                .top(px((row_h - pill.extent) * 0.5))
+                .opacity(pill.opacity)
                 .w(px(TREE_PILL_W))
-                .h(px(TREE_PILL_H))
+                .h(px(pill.extent))
                 .rounded(px(TREE_PILL_R))
                 .bg(pill_color),
         );
@@ -870,15 +1016,30 @@ fn render_tree_row(
 
     // A path stays stable when another branch inserts or removes visible rows.
     if row.has_children {
-        let arrow = crate::animated_icon(
-            format!("{tree_id}-chevron-{:?}", row.path),
-            crate::AnimatedIconSource::ChevronRightDown,
-        )
-        .checked(row.expanded)
-        .pressed(chevron_pressed)
-        .enabled(enabled)
-        .size(TREE_CHEVRON_BOX)
-        .color(fg);
+        let glyph = if row.expanded {
+            style.expanded_glyph
+        } else {
+            style.collapsed_glyph
+        };
+        let arrow_size = style.glyph_size.unwrap_or(TREE_CHEVRON_BOX).max(1.);
+        let arrow_color = style.glyph_brush.unwrap_or(fg);
+        let arrow = if let Some(glyph) = glyph {
+            crate::font_icon(glyph)
+                .size(arrow_size)
+                .color(arrow_color)
+                .into_any_element()
+        } else {
+            crate::animated_icon(
+                format!("{tree_id}-chevron-{:?}", row.path),
+                crate::AnimatedIconSource::ChevronRightDown,
+            )
+            .checked(row.expanded)
+            .pressed(chevron_pressed)
+            .enabled(enabled)
+            .size(arrow_size)
+            .color(arrow_color)
+            .into_any_element()
+        };
         ib = ib.child(
             div()
                 .absolute()
@@ -889,6 +1050,7 @@ fn render_tree_row(
                 .flex()
                 .items_center()
                 .justify_center()
+                .opacity(style.glyph_opacity.unwrap_or(1.).clamp(0., 1.))
                 .child(arrow),
         );
     }
@@ -930,7 +1092,7 @@ fn render_tree_row(
     }
 
     // Node label (`tree_rec_content`: `flux_adv_record.c:421-423`)
-    if !row.text.is_empty() {
+    if custom.is_some() || !row.text.is_empty() {
         ib = ib.child(
             div()
                 .absolute()
@@ -944,15 +1106,15 @@ fn render_tree_row(
                 .whitespace_nowrap()
                 .text_size(px(TREE_FONT))
                 .text_color(fg)
-                .child(row.text.clone()),
+                .child(custom.unwrap_or_else(|| row.text.clone().into_any_element())),
         );
     }
 
     // Outer row wrapper at `y_pos` with height `pitch`
     let mut outer = div()
         .absolute()
-        .left(px(0.0))
-        .right(px(0.0))
+        .left(px(x_offset))
+        .right(px(-x_offset))
         .top(px(y_pos))
         .h(px(pitch))
         .opacity(opacity)
@@ -980,12 +1142,74 @@ fn render_tree_row(
         );
     }
 
-    outer.into_any_element()
+    outer
+}
+
+struct TreeActivation {
+    key: u64,
+    mode: TreeSelectionMode,
+    nodes: Rc<Vec<TreeNode>>,
+    previous: Option<Vec<usize>>,
+    select: Option<PathCallback>,
+    flat: Option<SelectFlatCallback>,
+    changed: Option<SelectionHandler<Vec<usize>>>,
+    invoke: Option<InvokeCallback>,
+}
+impl TreeActivation {
+    fn activate(&self, row: &FlatTreeRow, index: usize, check: bool, w: &mut Window, cx: &mut App) {
+        if row.disabled {
+            return;
+        }
+        TreeStore::set_focused_flat(self.key, index as i32, false, cx);
+        let multi = check && self.mode == TreeSelectionMode::Multiple;
+        let selected = !multi || row.sel_state != TreeSelState::Selected;
+        let event = if multi {
+            let state = cx
+                .global_mut::<TreeStore>()
+                .states
+                .get_mut(&self.key)
+                .unwrap();
+            Some(
+                state
+                    .selection
+                    .set_selected(&self.nodes, &row.path, selected),
+            )
+        } else if self.mode == TreeSelectionMode::Single
+            && self.previous.as_ref() != Some(&row.path)
+        {
+            Some(SelectionChanged::between(
+                self.previous.clone(),
+                [row.path.clone()],
+            ))
+        } else {
+            None
+        };
+        if let Some(delta) = event {
+            announce(&self.changed, delta, w, cx);
+            if let Some(cb) = &self.select {
+                cb(row.path.clone(), w, cx)
+            }
+            if let Some(cb) = &self.flat {
+                cb(index, selected, w, cx)
+            }
+        }
+        if !multi && let Some(cb) = &self.invoke {
+            cb(index, w, cx)
+        }
+        w.refresh()
+    }
 }
 
 /// WinUI 3 `TreeView` hierarchical list control.
 #[derive(IntoElement)]
 pub struct TreeView {
+    accessible_name: Option<gpui::SharedString>,
+    transition: Option<crate::ContentTransition>,
+    handle: Option<TreeViewHandle>,
+    template: Option<TreeTemplate>,
+    style: TreeItemStyle,
+    style_selector: Option<TreeStyleSelector>,
+    drag: crate::controls::item_drag::ItemDrag<Vec<usize>>,
     id: ElementId,
     nodes: Vec<TreeNode>,
     height: Option<f32>,
@@ -998,13 +1222,55 @@ pub struct TreeView {
     on_select: Option<PathCallback>,
     on_select_flat: Option<SelectFlatCallback>,
     on_invoke: Option<InvokeCallback>,
+    enabled: bool,
+    selected_paths: Option<Vec<Vec<usize>>>,
+    on_selection_changed: Option<SelectionHandler<Vec<usize>>>,
 }
 
 impl TreeView {
+    pub fn can_drag_items(mut self, enabled: bool) -> Self {
+        self.drag.enabled = enabled;
+        self
+    }
+    pub fn can_reorder_items(mut self, enabled: bool) -> Self {
+        self.drag.reorder = enabled;
+        self
+    }
+    /// Reorder is a request: the host updates its data before the next render.
+    pub fn on_move(
+        mut self,
+        move_item: impl Fn(Vec<usize>, Vec<usize>, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.drag.moved = Some(Rc::new(move_item));
+        self.drag.reorder = true;
+        self
+    }
+    pub fn on_drag_items_starting(
+        mut self,
+        f: impl Fn(&Vec<usize>, &mut Window, &mut App) -> bool + 'static,
+    ) -> Self {
+        self.drag.starting = Some(Rc::new(f));
+        self
+    }
+    pub fn on_drag_items_completed(
+        mut self,
+        f: impl Fn(crate::DragItemsCompleted<Vec<usize>>, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.drag.completed = Some(Rc::new(f));
+        self
+    }
+
     pub fn new(id: impl Into<ElementId>, nodes: Vec<TreeNode>) -> Self {
         Self {
             id: id.into(),
+            accessible_name: None,
+            drag: Default::default(),
             nodes,
+            handle: None,
+            template: None,
+            style: Default::default(),
+            style_selector: None,
+            transition: None,
             height: None,
             row_height: TREE_ROW_H,
             selection_mode: TreeSelectionMode::Single,
@@ -1015,9 +1281,42 @@ impl TreeView {
             on_select: None,
             on_select_flat: None,
             on_invoke: None,
+            enabled: true,
+            selected_paths: None,
+            on_selection_changed: None,
         }
     }
 
+    pub fn accessible_name(mut self, name: impl Into<gpui::SharedString>) -> Self {
+        self.accessible_name = Some(name.into());
+        self
+    }
+    pub fn handle(mut self, handle: TreeViewHandle) -> Self {
+        self.handle = Some(handle);
+        self
+    }
+    pub fn item_template<E: IntoElement>(
+        mut self,
+        f: impl Fn(&TreeNode, &TreeItemInfo) -> E + 'static,
+    ) -> Self {
+        self.template = Some(Rc::new(move |node, info| f(node, info).into_any_element()));
+        self
+    }
+    pub fn item_container_transitions(mut self, transition: crate::ContentTransition) -> Self {
+        self.transition = Some(transition);
+        self
+    }
+    pub fn item_container_style(mut self, style: TreeItemStyle) -> Self {
+        self.style = style;
+        self
+    }
+    pub fn item_container_style_selector(
+        mut self,
+        f: impl Fn(&TreeNode, &TreeItemInfo) -> TreeItemStyle + 'static,
+    ) -> Self {
+        self.style_selector = Some(Rc::new(f));
+        self
+    }
     /// Sets a fixed viewport height, enabling scrolling and row virtualization.
     pub fn height(mut self, height: f32) -> Self {
         self.height = Some(height.max(1.0));
@@ -1037,6 +1336,26 @@ impl TreeView {
     }
 
     /// Selects a node by its hierarchical index path (Single mode).
+    pub fn enabled(mut self, enabled: bool) -> Self {
+        self.enabled = enabled;
+        self
+    }
+    pub fn selected_key(mut self, key: &str) -> Self {
+        self.selected_path = TreeNode::path_for_key(&self.nodes, key);
+        self.selected_flat = None;
+        self
+    }
+    pub fn selected_paths(mut self, paths: impl IntoIterator<Item = Vec<usize>>) -> Self {
+        self.selected_paths = Some(paths.into_iter().collect());
+        self
+    }
+    pub fn on_selection_changed(
+        mut self,
+        f: impl Fn(SelectionChanged<Vec<usize>>, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_selection_changed = Some(Rc::new(f));
+        self
+    }
     pub fn selected_path(mut self, path: Option<Vec<usize>>) -> Self {
         self.selected_path = path;
         self
@@ -1087,6 +1406,10 @@ impl RenderOnce for TreeView {
         let colors = cx.fluent_theme().colors.clone();
         let id_str = self.id.to_string();
         let key = anim_key(&self.id);
+        let drag = self.drag.bind(key, window, cx);
+        let drag_down = drag.clone();
+        let drag_move = drag.clone();
+        let drag_out = drag.clone();
         let scroll_id = ElementId::Name(format!("{id_str}-scroll").into());
         let skey = anim_key(&scroll_id);
         let row_h = self.row_height;
@@ -1098,38 +1421,99 @@ impl RenderOnce for TreeView {
         let handle = rt.scroll.clone();
         let focus = rt.focus.clone();
 
-        // Initialize multi-select tri-state map once from `TreeNode::checked` (`tree_model_build`)
         if multi {
-            let need_init = !cx.global::<TreeStore>().states[&key].multi_initialized;
-            if need_init {
-                let mut map = HashMap::new();
-                let mut prefix = Vec::new();
-                derive_multi_states(&self.nodes, &mut prefix, &mut map);
-                if let Some(st) = cx.global_mut::<TreeStore>().states.get_mut(&key) {
-                    st.multi_states = map;
-                    st.multi_initialized = true;
+            let selection = &mut cx
+                .global_mut::<TreeStore>()
+                .states
+                .get_mut(&key)
+                .unwrap()
+                .selection;
+            let rebinding = selection.is_bound();
+            let delta = selection.reconcile(&self.nodes);
+            if let Some(paths) = self.selected_paths {
+                selection.deselect_all();
+                for p in paths {
+                    cascade_multi_state(&self.nodes, &p, true, &mut selection.states);
                 }
+            } else if rebinding
+                && delta.changed()
+                && let Some(cb) = self.on_selection_changed.clone()
+            {
+                window.defer(cx, move |w, cx| cb(delta, w, cx));
             }
         }
-
         // Flatten visible tree rows
         let mut flat = Vec::new();
         let mut prefix = Vec::new();
         {
             let ms = if multi {
-                Some(&cx.global::<TreeStore>().states[&key].multi_states)
+                Some(&cx.global::<TreeStore>().states[&key].selection.states)
             } else {
                 None
             };
             flatten_nodes(&self.nodes, None, &mut prefix, ms, &mut flat);
         }
 
+        if !self.enabled {
+            for row in &mut flat {
+                row.disabled = true;
+            }
+        }
+        let nodes_rc = Rc::new(self.nodes);
+        let dragged = drag.active_source();
+        let info = |i: usize, row: &FlatTreeRow| {
+            let selected = match sel_mode {
+                TreeSelectionMode::None => false,
+                TreeSelectionMode::Single => {
+                    self.selected_flat == Some(i) || self.selected_path.as_ref() == Some(&row.path)
+                }
+                TreeSelectionMode::Multiple => row.sel_state == TreeSelState::Selected,
+            };
+            TreeItemInfo {
+                has_children: row.has_children,
+                drag_items_count: usize::from(dragged.as_ref() == Some(&row.path)),
+                index: i,
+                path: row.path.clone(),
+                depth: row.depth,
+                key: TreeNode::at_path(&nodes_rc, &row.path).and_then(|n| n.key.clone()),
+                expanded: row.expanded,
+                selected,
+                partial: row.sel_state == TreeSelState::Partial,
+                disabled: row.disabled,
+            }
+        };
+        if let Some(handle) = self.handle {
+            handle.1.replace(match sel_mode {
+                TreeSelectionMode::None => vec![],
+                TreeSelectionMode::Multiple => cx.global::<TreeStore>().states[&key]
+                    .selection
+                    .selected_paths(),
+                TreeSelectionMode::Single => self
+                    .selected_path
+                    .as_ref()
+                    .filter(|p| TreeNode::at_path(&nodes_rc, p).is_some())
+                    .cloned()
+                    .or_else(|| {
+                        self.selected_flat
+                            .and_then(|i| flat.get(i))
+                            .map(|r| r.path.clone())
+                    })
+                    .into_iter()
+                    .collect(),
+            });
+            handle.0.replace(
+                flat.iter()
+                    .enumerate()
+                    .map(|(i, row)| info(i, row))
+                    .collect(),
+            );
+        }
         // Detect newly expanded / collapsed nodes to trigger C-exact 300ms entrance animation
         let now = FluentAnimator::global(cx).now();
         let animate = FluentAnimator::global(cx).animations_enabled();
         let mut cur_expanded = HashMap::new();
         prefix.clear();
-        collect_expanded_map(&self.nodes, &mut prefix, &mut cur_expanded);
+        collect_expanded_map(&nodes_rc, &mut prefix, &mut cur_expanded);
 
         let (anim_first, anim_count, anim_progress) = {
             let st = cx.global_mut::<TreeStore>().states.get_mut(&key).unwrap();
@@ -1215,34 +1599,65 @@ impl RenderOnce for TreeView {
         let is_focused = focus.is_focused(window) && rt.keyboard_focus;
         let focused_flat = rt.focused_flat;
 
+        let single_old = self.selected_path.clone().or_else(|| {
+            self.selected_flat
+                .and_then(|i| flat.get(i).map(|r| r.path.clone()))
+        });
+        let activation = Rc::new(TreeActivation {
+            key,
+            mode: sel_mode,
+            nodes: nodes_rc.clone(),
+            previous: single_old.clone(),
+            select: self.on_select.clone(),
+            flat: self.on_select_flat.clone(),
+            changed: self.on_selection_changed.clone(),
+            invoke: self.on_invoke.clone(),
+        });
         let mut canvas = div().relative().w_full().h(px(extent.max(1.0)));
 
         if !flat.is_empty() {
             for flat_idx in first..=last {
                 let row = &flat[flat_idx];
-                let selected = match sel_mode {
-                    TreeSelectionMode::None => false,
-                    TreeSelectionMode::Single => {
-                        self.selected_flat == Some(flat_idx)
-                            || self.selected_path.as_ref() == Some(&row.path)
-                    }
-                    TreeSelectionMode::Multiple => row.sel_state == TreeSelState::Selected,
-                };
+                let details = info(flat_idx, row);
+                let selected = details.selected;
+                let node = TreeNode::at_path(&nodes_rc, &row.path).expect("flattened node exists");
+                let custom = self.template.as_ref().map(|f| f(node, &details));
+                let style = self
+                    .style_selector
+                    .as_ref()
+                    .map_or_else(|| self.style.clone(), |f| f(node, &details));
                 let hovered = rt.hover_flat == Some(flat_idx);
                 let pressed = rt.pressed_flat == Some(flat_idx);
                 let row_focused = is_focused && focused_flat == flat_idx as i32;
 
+                let pose = self.transition.map(|t| {
+                    let identity = node
+                        .key
+                        .clone()
+                        .unwrap_or_else(|| format!("{:?}", row.path));
+                    t.frame(
+                        ElementId::Name(format!("{id_str}-row-entry-{identity}").into()),
+                        window,
+                        cx,
+                    )
+                });
                 let (y_pos, opacity) = match anim_progress {
+                    _ if pose.is_some() => {
+                        let frame = pose.unwrap();
+                        (flat_idx as f32 * pitch + frame.y, frame.opacity)
+                    }
                     Some(p) if flat_idx >= anim_first && flat_idx < anim_first + anim_count => {
                         (flat_idx as f32 * pitch + (1.0 - p) * TREE_ENTRANCE_DY, p)
                     }
                     _ => (flat_idx as f32 * pitch, 1.0),
                 };
 
-                canvas = canvas.child(render_tree_row(
+                let element = render_tree_row(
                     &id_str,
                     &colors,
                     row,
+                    style,
+                    custom,
                     row_h,
                     pitch,
                     multi,
@@ -1253,10 +1668,99 @@ impl RenderOnce for TreeView {
                     pressed && rt.press_on_chevron,
                     row_focused,
                     y_pos,
+                    pose.map_or(0., |p| p.x),
                     opacity,
                     window,
                     cx,
-                ));
+                );
+                if !window.is_a11y_active() {
+                    canvas = canvas.child(element);
+                    continue;
+                }
+                let accessible = element
+                    .id(("tree-node", flat_idx))
+                    .role(gpui::Role::TreeItem)
+                    .aria_level(row.depth + 1)
+                    .aria_label(row.text.clone());
+                let mut accessible = if sel_mode == TreeSelectionMode::None {
+                    accessible
+                } else {
+                    accessible.aria_selected(selected)
+                };
+                if row.has_children {
+                    accessible = accessible.aria_expanded(row.expanded);
+                }
+                if multi {
+                    accessible = accessible.aria_toggled(if details.partial {
+                        gpui::Toggled::Mixed
+                    } else if selected {
+                        gpui::Toggled::True
+                    } else {
+                        gpui::Toggled::False
+                    });
+                }
+                if let Some((&index, parent)) = row.path.split_last() {
+                    let siblings = if parent.is_empty() {
+                        nodes_rc.len()
+                    } else {
+                        TreeNode::at_path(&nodes_rc, parent).map_or(0, |n| n.children.len())
+                    };
+                    accessible = accessible
+                        .aria_position_in_set(index)
+                        .aria_size_of_set(siblings)
+                }
+                if row_focused {
+                    accessible = accessible.aria_active_descendant()
+                }
+                if row.disabled {
+                    accessible = accessible
+                        .a11y_synthetic_children(|tree| tree.parent_node().set_disabled());
+                } else {
+                    let data = row.clone();
+                    let select = activation.clone();
+                    let scroll = handle.clone();
+                    let fh = focus.clone();
+                    accessible = accessible
+                        .on_a11y_action(gpui::AccessibleAction::Click, move |_, w, cx| {
+                            select.activate(&data, flat_idx, multi, w, cx)
+                        })
+                        .on_a11y_action(gpui::AccessibleAction::Focus, move |_, w, cx| {
+                            TreeStore::set_focused_flat(key, flat_idx as i32, false, cx);
+                            w.focus(&fh, cx);
+                            w.refresh()
+                        })
+                        .on_a11y_action(gpui::AccessibleAction::ScrollIntoView, move |_, w, cx| {
+                            if scrollable {
+                                tree_scroll_to_flat(
+                                    skey, &scroll, flat_idx, pitch, extent, view_h, cx,
+                                );
+                                w.refresh()
+                            }
+                        });
+                    if row.has_children {
+                        for (action, target) in [
+                            (gpui::AccessibleAction::Expand, true),
+                            (gpui::AccessibleAction::Collapse, false),
+                        ] {
+                            let expand = self.on_expand.clone();
+                            let toggle = self.on_toggle.clone();
+                            let path = row.path.clone();
+                            let expanded = row.expanded;
+                            accessible = accessible.on_a11y_action(action, move |_, w, cx| {
+                                if target != expanded {
+                                    if let Some(cb) = &toggle {
+                                        cb(path.clone(), w, cx)
+                                    }
+                                    if let Some(cb) = &expand {
+                                        cb(flat_idx, target, w, cx)
+                                    }
+                                    w.refresh()
+                                }
+                            });
+                        }
+                    }
+                }
+                canvas = canvas.child(accessible);
             }
         }
 
@@ -1291,9 +1795,17 @@ impl RenderOnce for TreeView {
                 .child(canvas)
         };
 
+        if !self.enabled {
+            return crate::controls::interaction::disabled_scope(
+                div().id(self.id).child(viewport),
+                &focus,
+                window,
+                cx,
+            );
+        }
+        let changed_key = self.on_selection_changed;
         // Shared snapshots for event handlers
         let flat_rc = Rc::new(flat);
-        let nodes_rc = Rc::new(self.nodes);
 
         let handle_move = handle.clone();
         let handle_down = handle.clone();
@@ -1306,14 +1818,10 @@ impl RenderOnce for TreeView {
         let flat_up = flat_rc.clone();
         let flat_key = flat_rc;
 
-        let nodes_up = nodes_rc.clone();
         let nodes_key = nodes_rc;
 
         let on_toggle_down = self.on_toggle.clone();
         let on_expand_down = self.on_expand.clone();
-        let on_select_up = self.on_select.clone();
-        let on_select_flat_up = self.on_select_flat.clone();
-        let on_invoke_up = self.on_invoke.clone();
 
         let on_toggle_key = self.on_toggle;
         let on_expand_key = self.on_expand;
@@ -1321,25 +1829,31 @@ impl RenderOnce for TreeView {
         let on_select_flat_key = self.on_select_flat;
         let on_invoke_key = self.on_invoke;
 
-        let selected_flat_up = self.selected_flat;
-        let selected_path_up = self.selected_path.clone();
         let selected_flat_key = self.selected_flat;
         let selected_path_key = self.selected_path;
 
         let mut root = div()
             .id(self.id)
+            .role(gpui::Role::Tree)
+            .aria_label(self.accessible_name.unwrap_or_default())
+            .a11y_synthetic_children(move |tree| {
+                if multi {
+                    tree.parent_node().set_multiselectable()
+                }
+            })
             .relative()
             .w_full()
             .h(px(view_h))
             .overflow_hidden()
             .tab_index(0)
-            .track_focus(&focus)
+            .track_focus(&focus.clone().tab_stop(true))
             .on_hover(move |&hovered, window, cx| {
                 if !hovered && TreeStore::clear_hover(key, cx) {
                     window.refresh();
                 }
             })
             .on_mouse_move(move |ev: &MouseMoveEvent, window, cx| {
+                drag_move.track(ev, window, cx);
                 let b = handle_move.bounds();
                 let bw = f32::from(b.size.width);
                 if bw < 1.0 {
@@ -1379,6 +1893,7 @@ impl RenderOnce for TreeView {
                 }
             })
             .on_mouse_down(MouseButton::Left, move |ev: &MouseDownEvent, window, cx| {
+                drag_down.arm(None, ev.position);
                 window.focus(&focus_down, cx);
                 TreeStore::clear_keyboard_focus(key, cx);
                 let b = handle_down.bounds();
@@ -1420,6 +1935,7 @@ impl RenderOnce for TreeView {
                         TreeStore::set_pressed(key, Some(flat_idx), false, true, cx);
                     }
                     TreeHitZone::Row => {
+                        drag_down.arm(Some(row.path.clone()), ev.position);
                         TreeStore::set_pressed(key, Some(flat_idx), false, false, cx);
                     }
                 }
@@ -1448,48 +1964,29 @@ impl RenderOnce for TreeView {
                     None
                 };
 
-                if hit_idx == Some(pressed_idx) && !on_chevron {
-                    if let Some(row) = flat_up.get(pressed_idx) {
-                        if !row.disabled {
-                            TreeStore::set_focused_flat(key, pressed_idx as i32, false, cx);
-                            if on_checkbox && multi {
-                                let next_checked = row.sel_state != TreeSelState::Selected;
-                                if let Some(st) = cx.global_mut::<TreeStore>().states.get_mut(&key)
-                                {
-                                    cascade_multi_state(
-                                        &nodes_up,
-                                        &row.path,
-                                        next_checked,
-                                        &mut st.multi_states,
-                                    );
-                                }
-                                if let Some(cb) = &on_select_up {
-                                    cb(row.path.clone(), window, cx);
-                                }
-                                if let Some(cb) = &on_select_flat_up {
-                                    cb(pressed_idx, next_checked, window, cx);
-                                }
-                            } else {
-                                if sel_mode == TreeSelectionMode::Single {
-                                    let already = selected_flat_up == Some(pressed_idx)
-                                        || selected_path_up.as_ref() == Some(&row.path);
-                                    if !already {
-                                        if let Some(cb) = &on_select_up {
-                                            cb(row.path.clone(), window, cx);
-                                        }
-                                        if let Some(cb) = &on_select_flat_up {
-                                            cb(pressed_idx, true, window, cx);
-                                        }
-                                    }
-                                }
-                                if let Some(cb) = &on_invoke_up {
-                                    cb(pressed_idx, window, cx);
-                                }
-                            }
-                        }
-                    }
+                let target = hit_idx
+                    .and_then(|i| flat_up.get(i))
+                    .filter(|row| !row.disabled)
+                    .map(|row| row.path.clone())
+                    .filter(|path| {
+                        flat_up
+                            .get(pressed_idx)
+                            .is_none_or(|source| !path.starts_with(&source.path))
+                    });
+                if drag.finish(target, window, cx) {
+                    return;
+                }
+                if hit_idx == Some(pressed_idx)
+                    && !on_chevron
+                    && let Some(row) = flat_up.get(pressed_idx)
+                {
+                    activation.activate(row, pressed_idx, on_checkbox, window, cx)
                 }
                 window.refresh();
+            })
+            .on_mouse_up_out(MouseButton::Left, move |_, w, cx| {
+                TreeStore::take_pressed(key, cx);
+                drag_out.finish(None, w, cx);
             })
             .on_key_down(move |ev: &KeyDownEvent, window, cx| {
                 if flat_key.is_empty() {
@@ -1516,6 +2013,21 @@ impl RenderOnce for TreeView {
 
                 let select_and_focus = |target: usize, window: &mut Window, cx: &mut App| {
                     let target = target.min(flat_key.len() - 1);
+                    let target = if flat_key[target].disabled {
+                        let candidate = match k {
+                            "home" | "down" | "pagedown" => {
+                                (target..flat_key.len()).find(|&i| !flat_key[i].disabled)
+                            }
+                            "end" | "up" | "pageup" => {
+                                (0..=target).rev().find(|&i| !flat_key[i].disabled)
+                            }
+                            _ => None,
+                        };
+                        let Some(enabled) = candidate else { return };
+                        enabled
+                    } else {
+                        target
+                    };
                     TreeStore::set_focused_flat(key, target as i32, true, cx);
                     if scrollable {
                         tree_scroll_to_flat(skey, &handle_key, target, pitch, extent, view_h, cx);
@@ -1526,6 +2038,15 @@ impl RenderOnce for TreeView {
                             let already = selected_flat_key == Some(target)
                                 || selected_path_key.as_ref() == Some(&row.path);
                             if !already {
+                                announce(
+                                    &changed_key,
+                                    SelectionChanged::between(
+                                        single_old.clone(),
+                                        [row.path.clone()],
+                                    ),
+                                    window,
+                                    cx,
+                                );
                                 if let Some(cb) = &on_select_key {
                                     cb(row.path.clone(), window, cx);
                                 }
@@ -1539,6 +2060,17 @@ impl RenderOnce for TreeView {
 
                 let page_rows = ((view_h / pitch).floor() as usize).max(1);
                 let handled = match k {
+                    "a" if ctrl && multi => {
+                        let event = cx
+                            .global_mut::<TreeStore>()
+                            .states
+                            .get_mut(&key)
+                            .unwrap()
+                            .selection
+                            .select_all(&nodes_key);
+                        announce(&changed_key, event, window, cx);
+                        true
+                    }
                     "up" => {
                         select_and_focus(cur_focus.saturating_sub(1), window, cx);
                         true
@@ -1567,7 +2099,7 @@ impl RenderOnce for TreeView {
                         );
                         true
                     }
-                    "right" if plain => {
+                    "right" if plain && !flat_key[cur_focus].disabled => {
                         let row = &flat_key[cur_focus];
                         if !row.has_children {
                             false
@@ -1579,14 +2111,20 @@ impl RenderOnce for TreeView {
                                 cb(cur_focus, true, window, cx);
                             }
                             true
-                        } else if cur_focus + 1 < flat_key.len() {
-                            select_and_focus(cur_focus + 1, window, cx);
-                            true
                         } else {
+                            if let Some(child) = (cur_focus + 1..flat_key.len())
+                                .take_while(|&i| flat_key[i].path.starts_with(&row.path))
+                                .find(|&i| {
+                                    flat_key[i].parent_flat == Some(cur_focus)
+                                        && !flat_key[i].disabled
+                                })
+                            {
+                                select_and_focus(child, window, cx);
+                            }
                             true
                         }
                     }
-                    "left" if plain => {
+                    "left" if plain && !flat_key[cur_focus].disabled => {
                         let row = &flat_key[cur_focus];
                         if row.expanded && row.has_children {
                             if let Some(cb) = &on_toggle_key {
@@ -1608,15 +2146,14 @@ impl RenderOnce for TreeView {
                         if !row.disabled {
                             if multi {
                                 let next_checked = row.sel_state != TreeSelState::Selected;
-                                if let Some(st) = cx.global_mut::<TreeStore>().states.get_mut(&key)
-                                {
-                                    cascade_multi_state(
-                                        &nodes_key,
-                                        &row.path,
-                                        next_checked,
-                                        &mut st.multi_states,
-                                    );
-                                }
+                                let event = cx
+                                    .global_mut::<TreeStore>()
+                                    .states
+                                    .get_mut(&key)
+                                    .unwrap()
+                                    .selection
+                                    .set_selected(&nodes_key, &row.path, next_checked);
+                                announce(&changed_key, event, window, cx);
                                 if let Some(cb) = &on_select_key {
                                     cb(row.path.clone(), window, cx);
                                 }

@@ -1,4 +1,19 @@
+pub(crate) mod candidates;
+mod scope;
+pub use scope::{InputScope, InputScopeHandler};
+mod proofing;
+pub use proofing::TextDictionary;
+mod menu;
+pub(crate) use menu::EditMenu;
+pub use menu::{TextCommandBarFlyout, TextEditCommand};
+mod format;
+pub(crate) mod layout;
+use format::Formats;
+pub use format::TextFormat;
+mod native;
+pub use native::*;
 use std::collections::VecDeque;
+
 use std::time::{Duration, Instant};
 
 use gpui::{
@@ -168,7 +183,11 @@ pub(crate) fn scroll_x_into_view(
 
 #[derive(Clone, Debug)]
 struct UndoEntry {
+    before_peek: bool,
+    after_peek: bool,
     before_text: String,
+    before_formats: Formats,
+    after_formats: Formats,
     before_sel_start: usize,
     before_sel_end: usize,
     after_text: String,
@@ -178,6 +197,8 @@ struct UndoEntry {
 
 #[derive(Clone, Debug)]
 struct PendingEdit {
+    peek_allowed: bool,
+    formats: Formats,
     text: String,
     sel_start: usize,
     sel_end: usize,
@@ -186,6 +207,17 @@ struct PendingEdit {
 /// Pure-Rust GPUI `Entity` backing `TextBox`, `PasswordBox`, `NumberBox`, and `AutoSuggestBox`,
 /// ported 1-to-1 from `vendor/fluxent/src/controls/textbox/{tb_buffer,tb_undo,tb_input,tb_clipboard,pb_mask}.c`.
 pub struct TextInputState {
+    input_focus: std::cell::Cell<bool>,
+    scope: std::cell::RefCell<InputScope>,
+    pointer_focus: std::cell::Cell<bool>,
+    keyboard_requested: std::cell::Cell<bool>,
+    secure_input: std::cell::Cell<bool>,
+    local_candidates: candidates::LocalWindow,
+    candidate_bounds: Option<gpui::Bounds<gpui::Pixels>>,
+    layout: std::cell::RefCell<std::rc::Weak<std::cell::RefCell<Option<layout::InputLayout>>>>,
+    formats: Formats,
+    insertion_format: Option<TextFormat>,
+    revision: u64,
     text: String,
     cursor: usize,
     selection_start: usize,
@@ -195,6 +227,8 @@ pub struct TextInputState {
     drag_anchor: usize,
     focus_handle: FocusHandle,
     password_revealed: bool,
+    peek_allowed: bool,
+    composition: Option<native::Composition>,
     undo_stack: VecDeque<UndoEntry>,
     redo_stack: VecDeque<UndoEntry>,
     pending_edit: Option<PendingEdit>,
@@ -215,7 +249,18 @@ impl TextInputState {
         let text = initial.into();
         let len = text.len();
         Self {
+            layout: Default::default(),
+            input_focus: Default::default(),
+            scope: Default::default(),
+            pointer_focus: Default::default(),
+            keyboard_requested: Default::default(),
+            secure_input: Default::default(),
+            local_candidates: Default::default(),
+            candidate_bounds: None,
             text,
+            formats: Formats::default(),
+            insertion_format: None,
+            revision: 0,
             cursor: len,
             selection_start: len,
             selection_end: len,
@@ -224,6 +269,8 @@ impl TextInputState {
             drag_anchor: len,
             focus_handle: cx.focus_handle(),
             password_revealed: false,
+            peek_allowed: len == 0,
+            composition: None,
             undo_stack: VecDeque::new(),
             redo_stack: VecDeque::new(),
             pending_edit: None,
@@ -232,6 +279,23 @@ impl TextInputState {
         }
     }
 
+    pub(crate) fn set_secure_input(&self, value: bool) {
+        self.secure_input.set(value);
+    }
+    pub fn input_scope(&self) -> InputScope {
+        self.scope.borrow().clone()
+    }
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+    fn changed(&mut self, cx: &mut Context<Self>) {
+        self.dragging = false;
+        self.revision = self.revision.wrapping_add(1);
+        if self.text.is_empty() {
+            self.password_revealed = false;
+        }
+        cx.emit(TextInputEvent::Changed(self.text.clone()));
+    }
     pub fn text(&self) -> &str {
         &self.text
     }
@@ -270,23 +334,160 @@ impl TextInputState {
         self.dragging
     }
 
-    pub fn set_text(&mut self, text: impl Into<String>, cx: &mut Context<Self>) {
+    /// Select a range in UTF-16 units. An index inside a surrogate pair snaps
+    /// to the beginning of that scalar. The existing selection() returns bytes.
+    pub fn select(&mut self, start: usize, length: usize, cx: &mut Context<Self>) {
+        self.cancel_composition();
         self.commit_pending_undo();
-        self.text = text.into();
+        self.last_op_was_typing = false;
+        self.insertion_format = None;
+        self.selection_start = native::byte_index(&self.text, start);
+        self.selection_end = native::byte_index(&self.text, start.saturating_add(length));
+        self.cursor = self.selection_end;
+        self.dragging = false;
+        cx.notify();
+    }
+
+    pub fn selected_text(&self) -> &str {
+        let (s, e) = self.selection();
+        &self.text[s..e]
+    }
+    /// Return a window-relative caret rectangle in the most recently painted
+    /// TextBox. Indices use UTF-16. A trailing edge follows the entire scalar.
+    pub fn get_rect_from_character_index(
+        &self,
+        index: usize,
+        trailing: bool,
+    ) -> Option<gpui::Bounds<gpui::Pixels>> {
+        let layout = self.layout.borrow().upgrade()?;
+        if index > self.text.encode_utf16().count() {
+            return None;
+        }
+        let i = native::byte_index(&self.text, index);
+        let i = if trailing {
+            utf8_next(&self.text, i)
+        } else {
+            i
+        };
+        Some(layout.borrow().as_ref()?.bounds(i..i))
+    }
+    pub fn character_index_from_point(&self, point: gpui::Point<gpui::Pixels>) -> Option<usize> {
+        let layout = self.layout.borrow().upgrade()?;
+        let i = layout.borrow().as_ref()?.hit(point);
+        Some(self.text[..self.snap_boundary(i)].encode_utf16().count())
+    }
+
+    pub fn selection_start(&self) -> usize {
+        self.text[..self.selection().0].encode_utf16().count()
+    }
+    pub fn selection_length(&self) -> usize {
+        self.selected_text().encode_utf16().count()
+    }
+    pub fn can_undo(&self) -> bool {
+        !self.undo_stack.is_empty()
+            || self
+                .pending_edit
+                .as_ref()
+                .is_some_and(|e| e.text != self.text)
+    }
+    pub fn can_redo(&self) -> bool {
+        !self.redo_stack.is_empty() && self.pending_edit.is_none()
+    }
+    pub fn clear_undo_redo_history(&mut self) {
+        self.pending_edit = None;
+        self.undo_stack.clear();
+        self.redo_stack.clear();
+        self.last_op_was_typing = false;
+    }
+    pub fn set_selected_text(&mut self, text: &str, cx: &mut Context<Self>) {
+        self.cancel_composition();
+        self.push_undo_snapshot();
+        self.last_op_was_typing = false;
+        let (start, end) = self.selection();
+        self.formats
+            .replace(start..end, text.len(), self.insertion_format.clone());
+        self.text.replace_range(start..end, text);
+        self.set_cursor(start + text.len(), false);
+        self.commit_pending_undo();
+        self.changed(cx);
+        cx.notify();
+    }
+    pub fn can_paste_clipboard_content(cx: &App) -> bool {
+        cx.read_from_clipboard()
+            .and_then(|c| c.text())
+            .is_some_and(|s| !s.is_empty())
+    }
+    pub fn copy_selection_to_clipboard(&self, cx: &mut App) -> bool {
+        if self.secure_input.get() || !self.has_selection() {
+            return false;
+        }
+        cx.write_to_clipboard(ClipboardItem::new_string(self.selected_text().to_string()));
+        true
+    }
+    pub fn cut_selection_to_clipboard(&mut self, cx: &mut Context<Self>) -> bool {
+        if !self.copy_selection_to_clipboard(cx) {
+            return false;
+        }
+        self.set_selected_text("", cx);
+        true
+    }
+    pub fn paste_from_clipboard(
+        &mut self,
+        max_length: Option<usize>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(text) = cx.read_from_clipboard().and_then(|c| c.text()) else {
+            return false;
+        };
+        let clean = text.replace(['\r', '\n'], "");
+        let insert = self.clamp_insert_for_max_len(&clean, max_length);
+        if insert.is_empty() {
+            return false;
+        }
+        self.peek_allowed |= self.text.is_empty();
+        self.set_selected_text(insert, cx);
+        true
+    }
+    pub fn can_peek_password(&self) -> bool {
+        self.peek_allowed && !self.text.is_empty() && !self.is_composing()
+    }
+    pub fn is_composing(&self) -> bool {
+        self.composition.is_some()
+    }
+
+    pub fn set_text(&mut self, text: impl Into<String>, cx: &mut Context<Self>) {
+        let text = text.into();
+        self.cancel_composition();
+        if self.text == text {
+            return;
+        }
+        self.commit_pending_undo();
+        self.composition = None;
+        self.formats = Formats::default();
+        self.insertion_format = None;
+        self.text = text;
+        self.peek_allowed = self.text.is_empty();
+        self.password_revealed = false;
         let len = self.text.len();
         self.cursor = len;
         self.selection_start = len;
         self.selection_end = len;
         self.scroll_offset_x = 0.0;
         self.last_op_was_typing = false;
-        cx.emit(TextInputEvent::Changed(self.text.clone()));
+        self.changed(cx);
         cx.notify();
     }
 
     /// Replace text programmatically without emitting `TextInputEvent::Changed`
     /// (matches `tb_replace_text` / `asb_write_box` with `ignore_text = true`).
     pub fn set_text_silent(&mut self, text: impl Into<String>, cx: &mut Context<Self>) {
+        self.composition = None;
+        self.formats = Formats::default();
+        self.insertion_format = None;
+        self.dragging = false;
         self.text = text.into();
+        self.peek_allowed = self.text.is_empty();
+        self.password_revealed = false;
         let len = self.text.len();
         self.cursor = len;
         self.selection_start = len;
@@ -297,16 +498,20 @@ impl TextInputState {
     }
 
     pub fn clear(&mut self, cx: &mut Context<Self>) {
+        self.cancel_composition();
+        self.password_revealed = false;
         if !self.text.is_empty() {
             self.push_undo_snapshot();
             self.last_op_was_typing = false;
             self.text.clear();
+            self.formats = Formats::default();
+            self.insertion_format = None;
             self.cursor = 0;
             self.selection_start = 0;
             self.selection_end = 0;
             self.scroll_offset_x = 0.0;
             self.commit_pending_undo();
-            cx.emit(TextInputEvent::Changed(String::new()));
+            self.changed(cx);
             cx.notify();
         }
     }
@@ -345,11 +550,24 @@ impl TextInputState {
 
     /// Exact port of `tb_on_blur` (`tb_input.c:774-789`).
     pub fn on_blur(&mut self, cx: &mut Context<Self>) {
+        self.cancel_composition();
+        self.keyboard_requested.set(false);
+        self.pointer_focus.set(false);
+        self.input_focus.set(false);
+        self.candidate_bounds = None;
+        self.local_candidates.clear();
         self.commit_pending_undo();
+        // A restored value is only eligible for peek within the same focus session.
+        self.peek_allowed = false;
+        for entry in self.undo_stack.iter_mut().chain(&mut self.redo_stack) {
+            entry.before_peek = false;
+            entry.after_peek = false;
+        }
         self.clamp_offsets();
         self.selection_start = self.cursor;
         self.selection_end = self.cursor;
         self.dragging = false;
+        self.insertion_format = None;
         self.password_revealed = false;
         cx.notify();
     }
@@ -362,6 +580,10 @@ impl TextInputState {
         shift_held: bool,
         cx: &mut Context<Self>,
     ) {
+        self.cancel_composition();
+        self.commit_pending_undo();
+        self.last_op_was_typing = false;
+        self.insertion_format = None;
         let pos = self.snap_boundary(byte_pos);
         if click_count >= 3 {
             self.selection_start = 0;
@@ -394,7 +616,7 @@ impl TextInputState {
         }
         let pos = self.snap_boundary(byte_pos);
         if self.cursor != pos || self.selection_end != pos {
-            self.selection_start = self.drag_anchor.min(self.text.len());
+            self.selection_start = self.snap_boundary(self.drag_anchor);
             self.selection_end = pos;
             self.cursor = pos;
             cx.notify();
@@ -416,6 +638,11 @@ impl TextInputState {
         p
     }
 
+    pub(crate) fn restore_selection(&mut self, range: (usize, usize)) {
+        self.selection_start = self.snap_boundary(range.0);
+        self.selection_end = self.snap_boundary(range.1);
+        self.cursor = self.selection_end;
+    }
     fn clamp_offsets(&mut self) {
         self.cursor = self.snap_boundary(self.cursor);
         self.selection_start = self.snap_boundary(self.selection_start);
@@ -438,6 +665,7 @@ impl TextInputState {
         if s == e {
             return false;
         }
+        self.formats.replace(s..e, 0, None);
         self.text.drain(s..e);
         self.cursor = s;
         self.selection_start = s;
@@ -448,6 +676,8 @@ impl TextInputState {
     fn push_undo_snapshot(&mut self) {
         self.commit_pending_undo();
         self.pending_edit = Some(PendingEdit {
+            peek_allowed: self.peek_allowed,
+            formats: self.formats.clone(),
             text: self.text.clone(),
             sel_start: self.selection_start,
             sel_end: self.selection_end,
@@ -458,13 +688,17 @@ impl TextInputState {
         let Some(pending) = self.pending_edit.take() else {
             return;
         };
-        if pending.text == self.text {
+        if pending.text == self.text && pending.formats == self.formats {
             return;
         }
         if self.undo_stack.len() >= TB_UNDO_MAX {
             self.undo_stack.pop_front();
         }
         self.undo_stack.push_back(UndoEntry {
+            before_peek: pending.peek_allowed,
+            after_peek: self.peek_allowed,
+            before_formats: pending.formats,
+            after_formats: self.formats.clone(),
             before_text: pending.text,
             before_sel_start: pending.sel_start,
             before_sel_end: pending.sel_end,
@@ -478,6 +712,8 @@ impl TextInputState {
     fn prepare_typing_undo(&mut self, is_space: bool) {
         let now = Instant::now();
         let can_merge = self.last_op_was_typing
+            && self.pending_edit.is_some()
+            && !self.has_selection()
             && !is_space
             && self.last_typing_time.is_some_and(|t| {
                 now.saturating_duration_since(t) < Duration::from_millis(TB_TYPING_MERGE_MS)
@@ -496,7 +732,12 @@ impl TextInputState {
         let Some(entry) = self.undo_stack.pop_back() else {
             return false;
         };
+        self.cancel_composition();
+        self.formats = entry.before_formats.clone();
+        self.insertion_format = None;
         self.text = entry.before_text.clone();
+        self.peek_allowed = entry.before_peek;
+        self.password_revealed = false;
         self.selection_start = entry.before_sel_start.min(self.text.len());
         self.selection_end = entry.before_sel_end.min(self.text.len());
         self.cursor = self.selection_end;
@@ -505,7 +746,7 @@ impl TextInputState {
             self.redo_stack.pop_front();
         }
         self.redo_stack.push_back(entry);
-        cx.emit(TextInputEvent::Changed(self.text.clone()));
+        self.changed(cx);
         cx.notify();
         true
     }
@@ -515,7 +756,12 @@ impl TextInputState {
         let Some(entry) = self.redo_stack.pop_back() else {
             return false;
         };
+        self.cancel_composition();
+        self.formats = entry.after_formats.clone();
+        self.insertion_format = None;
         self.text = entry.after_text.clone();
+        self.peek_allowed = entry.after_peek;
+        self.password_revealed = false;
         self.selection_start = entry.after_sel_start.min(self.text.len());
         self.selection_end = entry.after_sel_end.min(self.text.len());
         self.cursor = self.selection_end;
@@ -524,7 +770,7 @@ impl TextInputState {
             self.undo_stack.pop_front();
         }
         self.undo_stack.push_back(entry);
-        cx.emit(TextInputEvent::Changed(self.text.clone()));
+        self.changed(cx);
         cx.notify();
         true
     }
@@ -539,7 +785,7 @@ impl TextInputState {
     }
 
     /// Extended key handler supporting `readonly`, `masked_password` (blocks Copy/Cut),
-    /// and `max_length` (UTF-8 byte / char cap matching `tb_input.c`).
+    /// and `max_length` (UTF-16 units, zero is unlimited).
     pub fn handle_key_down_ex(
         &mut self,
         event: &KeyDownEvent,
@@ -550,9 +796,20 @@ impl TextInputState {
         cx: &mut Context<Self>,
     ) {
         self.clamp_offsets();
+        if self.is_composing() {
+            if event.keystroke.key == "escape" {
+                self.cancel_composition();
+                cx.notify();
+            }
+            return;
+        }
         let ks = &event.keystroke;
         let ctrl = ks.modifiers.control || ks.modifiers.platform;
         let shift = ks.modifiers.shift;
+        if matches!(ks.key.as_str(), "left" | "right" | "home" | "end") {
+            self.commit_pending_undo();
+            self.last_op_was_typing = false;
+        }
 
         if ctrl {
             match ks.key.as_str() {
@@ -577,50 +834,20 @@ impl TextInputState {
                     return;
                 }
                 "c" => {
-                    if !masked_password && self.has_selection() {
-                        let (s, e) = self.selection();
-                        cx.write_to_clipboard(ClipboardItem::new_string(
-                            self.text[s..e].to_string(),
-                        ));
+                    if !masked_password {
+                        self.copy_selection_to_clipboard(cx);
                     }
                     return;
                 }
                 "x" => {
-                    if !readonly && !masked_password && self.has_selection() {
-                        let (s, e) = self.selection();
-                        cx.write_to_clipboard(ClipboardItem::new_string(
-                            self.text[s..e].to_string(),
-                        ));
-                        self.push_undo_snapshot();
-                        self.last_op_was_typing = false;
-                        self.delete_selection_internal();
-                        self.commit_pending_undo();
-                        cx.emit(TextInputEvent::Changed(self.text.clone()));
-                        cx.notify();
+                    if !readonly && !masked_password {
+                        self.cut_selection_to_clipboard(cx);
                     }
                     return;
                 }
                 "v" => {
                     if !readonly {
-                        if let Some(item) = cx.read_from_clipboard() {
-                            if let Some(pasted) = item.text() {
-                                let clean = pasted.replace(['\r', '\n'], "");
-                                let insert = self.clamp_insert_for_max_len(&clean, max_length);
-                                self.push_undo_snapshot();
-                                self.last_op_was_typing = false;
-                                let removed = self.delete_selection_internal();
-                                if !insert.is_empty() {
-                                    self.text.insert_str(self.cursor, insert);
-                                    let next = self.cursor + insert.len();
-                                    self.set_cursor(next, false);
-                                }
-                                if removed || !insert.is_empty() {
-                                    self.commit_pending_undo();
-                                    cx.emit(TextInputEvent::Changed(self.text.clone()));
-                                    cx.notify();
-                                }
-                            }
-                        }
+                        self.paste_from_clipboard(max_length, cx);
                     }
                     return;
                 }
@@ -642,11 +869,12 @@ impl TextInputState {
                         } else {
                             utf8_prev(&self.text, self.cursor)
                         };
+                        self.formats.replace(prev..self.cursor, 0, None);
                         self.text.drain(prev..self.cursor);
                         self.set_cursor(prev, false);
                     }
                     self.commit_pending_undo();
-                    cx.emit(TextInputEvent::Changed(self.text.clone()));
+                    self.changed(cx);
                     cx.notify();
                 }
             }
@@ -663,11 +891,12 @@ impl TextInputState {
                         } else {
                             utf8_next(&self.text, self.cursor)
                         };
+                        self.formats.replace(self.cursor..next, 0, None);
                         self.text.drain(self.cursor..next);
                         self.set_cursor(self.cursor, false);
                     }
                     self.commit_pending_undo();
-                    cx.emit(TextInputEvent::Changed(self.text.clone()));
+                    self.changed(cx);
                     cx.notify();
                 }
             }
@@ -721,20 +950,22 @@ impl TextInputState {
                         if clean.is_empty() {
                             return;
                         }
-                        if let Some(limit) = max_length {
-                            let (s, e) = self.selection();
-                            let after_len = self.text.len() - (e - s) + clean.len();
-                            if after_len > limit {
-                                return;
-                            }
+                        if self.clamp_insert_for_max_len(&clean, max_length) != clean {
+                            return;
                         }
                         let is_space = clean == " ";
                         self.prepare_typing_undo(is_space);
+                        self.peek_allowed |= self.text.is_empty();
                         self.delete_selection_internal();
+                        self.formats.replace(
+                            self.cursor..self.cursor,
+                            clean.len(),
+                            self.insertion_format.clone(),
+                        );
                         self.text.insert_str(self.cursor, &clean);
                         let next = self.cursor + clean.len();
                         self.set_cursor(next, false);
-                        cx.emit(TextInputEvent::Changed(self.text.clone()));
+                        self.changed(cx);
                         cx.notify();
                     }
                 }
@@ -742,20 +973,22 @@ impl TextInputState {
         }
     }
 
+    /// A zero limit means unlimited. Windows text services count UTF-16 units.
     fn clamp_insert_for_max_len<'a>(&self, s: &'a str, max_length: Option<usize>) -> &'a str {
-        let Some(limit) = max_length else {
+        let Some(limit) = max_length.filter(|&v| v != 0) else {
             return s;
         };
-        let (sel_s, sel_e) = self.selection();
-        let base_len = self.text.len().saturating_sub(sel_e - sel_s);
-        if base_len >= limit {
-            return "";
+        let (start, end) = self.selection();
+        let outside =
+            self.text[..start].encode_utf16().count() + self.text[end..].encode_utf16().count();
+        let mut remaining = limit.saturating_sub(outside);
+        for (i, ch) in s.char_indices() {
+            if ch.len_utf16() > remaining {
+                return &s[..i];
+            }
+            remaining -= ch.len_utf16();
         }
-        let mut room = (limit - base_len).min(s.len());
-        while room > 0 && !s.is_char_boundary(room) {
-            room -= 1;
-        }
-        &s[..room]
+        s
     }
 }
 

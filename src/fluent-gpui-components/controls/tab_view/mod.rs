@@ -1,5 +1,9 @@
+mod transfer;
+use crate::controls::callbacks::{ItemTemplate, RefGuard, UiEvent};
 use std::collections::HashMap;
 use std::rc::Rc;
+pub use transfer::TabViewHandle;
+use transfer::{DropPolicy, WindowRequest};
 
 use gpui::{
     AnyElement, App, BorderStyle, Bounds, ContentMask, Corners, Edges, ElementId, FocusHandle,
@@ -16,6 +20,19 @@ use crate::theme::{ActiveFluentTheme, metrics};
 
 type IndexCallback = Rc<dyn Fn(usize, &mut Window, &mut App)>;
 type ClickCallback = Rc<dyn Fn(&mut Window, &mut App)>;
+#[derive(Clone, Debug)]
+pub struct TabRequest {
+    pub index: usize,
+    pub item: TabItem,
+}
+#[derive(Clone, Debug)]
+pub struct TabDragEvent {
+    pub source: TabRequest,
+    pub destination: Option<usize>,
+    pub position: gpui::Point<Pixels>,
+    pub new_window_id: Option<gpui::WindowId>,
+}
+type TabDragCallback = Rc<dyn Fn(TabDragEvent, &mut Window, &mut App)>;
 type MoveCallback = Rc<dyn Fn(usize, usize, &mut Window, &mut App)>;
 
 // Exact WinUI 3 / `vendor/fluxent` TabView constants
@@ -79,22 +96,40 @@ pub enum TabCloseOverlayMode {
 }
 
 /// Tab descriptor for `TabView`.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TabItem {
+    pub key: Option<SharedString>,
     pub title: SharedString,
     pub icon: Option<SharedString>,
     pub closable: bool,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TabViewItemTemplateSettings {
+    pub icon_element: Option<SharedString>,
+    pub show_close_button: bool,
+}
 impl TabItem {
+    pub fn template_settings(&self) -> TabViewItemTemplateSettings {
+        TabViewItemTemplateSettings {
+            icon_element: self.icon.clone(),
+            show_close_button: self.closable,
+        }
+    }
     pub fn new(title: impl Into<SharedString>) -> Self {
         Self {
+            key: None,
             title: title.into(),
             icon: None,
             closable: true,
         }
     }
 
+    /// Use a unique key for tabs that can move or have duplicate titles.
+    pub fn key(mut self, key: impl Into<SharedString>) -> Self {
+        self.key = Some(key.into());
+        self
+    }
     pub fn icon(mut self, icon: impl Into<SharedString>) -> Self {
         self.icon = Some(icon.into());
         self
@@ -108,6 +143,8 @@ impl TabItem {
 
 #[derive(Clone, Debug)]
 struct TabSlotAnim {
+    key: Option<SharedString>,
+    closable: bool,
     title: SharedString,
     icon: Option<SharedString>,
     measured_w: f32,
@@ -126,6 +163,15 @@ struct TabSlotAnim {
     sliding: bool,
 }
 
+impl TabSlotAnim {
+    fn matches(&self, item: &TabItem) -> bool {
+        self.key == item.key
+            && self.closable == item.closable
+            && self.title == item.title
+            && self.icon == item.icon
+    }
+}
+
 struct TabViewState {
     slots: Vec<TabSlotAnim>,
     strip_w: f32,
@@ -140,6 +186,7 @@ struct TabViewState {
     drag_order: Vec<usize>,
     drag_active: bool,
     drag_press_x: f32,
+    drag_press_y: f32,
     drag_dx: f32,
 
     // Overflow horizontal scroll state (`flux_tab_view.c:435-470, 687-711`)
@@ -172,6 +219,7 @@ impl TabViewState {
             drag_order: Vec::new(),
             drag_active: false,
             drag_press_x: 0.0,
+            drag_press_y: 0.,
             drag_dx: 0.0,
             scroll_visible: false,
             scroll_x: 0.0,
@@ -198,11 +246,7 @@ impl TabViewState {
         animate: bool,
     ) {
         let same = self.slots.len() == tabs.len()
-            && self
-                .slots
-                .iter()
-                .zip(tabs.iter())
-                .all(|(s, t)| s.title == t.title && s.icon == t.icon);
+            && self.slots.iter().zip(tabs).all(|(s, t)| s.matches(t));
 
         if same {
             for (s, &mw) in self.slots.iter_mut().zip(measured.iter()) {
@@ -217,16 +261,14 @@ impl TabViewState {
 
         // Prefix match => single new tab appended (`tv_items_prefix` in `flux_tab_view.c:1155-1182`).
         let is_append = self.slots.len() + 1 == tabs.len()
-            && self
-                .slots
-                .iter()
-                .zip(tabs.iter())
-                .all(|(s, t)| s.title == t.title && s.icon == t.icon);
+            && self.slots.iter().zip(tabs).all(|(s, t)| s.matches(t));
 
         if is_append {
             let last_idx = tabs.len() - 1;
             let mw = measured[last_idx];
             self.slots.push(TabSlotAnim {
+                key: tabs[last_idx].key.clone(),
+                closable: tabs[last_idx].closable,
                 title: tabs[last_idx].title.clone(),
                 icon: tabs[last_idx].icon.clone(),
                 measured_w: mw,
@@ -264,7 +306,7 @@ impl TabViewState {
                     if i == removed_pos {
                         continue;
                     }
-                    if s.title != tabs[j].title || s.icon != tabs[j].icon {
+                    if !s.matches(&tabs[j]) {
                         matches = false;
                         break;
                     }
@@ -288,10 +330,31 @@ impl TabViewState {
             }
         }
 
-        // Full rebuild (or reorder committed): preserve slide animations when same multiset, else snap cleanly.
-        self.slots.clear();
+        // Reordering, insertion and renaming must not erase a close in flight.
+        let focused = self
+            .focused_idx
+            .and_then(|i| self.slots.get(i))
+            .and_then(|s| s.key.clone());
+        self.focused_idx = match focused {
+            Some(k) => tabs.iter().position(|t| t.key.as_ref() == Some(&k)),
+            None => self.focused_idx.filter(|&i| i < tabs.len()),
+        };
+        let mut keyed = std::mem::take(&mut self.slots)
+            .into_iter()
+            .filter_map(|slot| Some((slot.key.clone()?, slot)))
+            .collect::<HashMap<_, _>>();
         for (t, &mw) in tabs.iter().zip(measured.iter()) {
+            if let Some(mut slot) = t.key.as_ref().and_then(|key| keyed.remove(key)) {
+                slot.title = t.title.clone();
+                slot.icon = t.icon.clone();
+                slot.closable = t.closable;
+                slot.measured_w = mw;
+                self.slots.push(slot);
+                continue;
+            }
             self.slots.push(TabSlotAnim {
+                key: t.key.clone(),
+                closable: t.closable,
                 title: t.title.clone(),
                 icon: t.icon.clone(),
                 measured_w: mw,
@@ -555,7 +618,7 @@ impl TabViewState {
     }
 
     fn begin_close(&mut self, idx: usize, pointer_close: bool, now: f64, animate: bool) -> bool {
-        if idx >= self.slots.len() || self.slots[idx].closing {
+        if idx >= self.slots.len() || !self.slots[idx].closable || self.slots[idx].closing {
             return false;
         }
         let is_last = idx + 1 == self.slots.len();
@@ -697,6 +760,23 @@ fn paint_selected_tab_chrome(
 /// - Middle-click close, `Ctrl+Tab` / `Ctrl+Shift+Tab`, `Ctrl+F4`, `Left` / `Right` / `Home` / `End`
 #[derive(IntoElement)]
 pub struct TabView {
+    handle: Option<TabViewHandle>,
+    drop_policy: DropPolicy,
+    window_request: Option<WindowRequest>,
+    enabled: bool,
+    close_request: Option<crate::controls::closing::Closing<TabRequest>>,
+    header: Option<AnyElement>,
+    footer: Option<AnyElement>,
+    template: Option<ItemTemplate<TabItem>>,
+    add_command: Option<crate::FluentCommand>,
+    changed: Option<crate::controls::selection::SelectionHandler>,
+    items_changed: Option<UiEvent<Vec<TabItem>>>,
+    can_drag: bool,
+    can_tear_out: bool,
+    drag_start: Option<RefGuard<TabRequest>>,
+    drag_completed: Option<TabDragCallback>,
+    outside: Option<TabDragCallback>,
+    tear_out: Option<TabDragCallback>,
     id: ElementId,
     tabs: Vec<TabItem>,
     selected: usize,
@@ -716,8 +796,28 @@ impl TabView {
     pub fn new(id: impl Into<ElementId>, tabs: Vec<TabItem>, selected: usize) -> Self {
         Self {
             id: id.into(),
+            enabled: true,
+            handle: None,
+            drop_policy: DropPolicy {
+                allow: true,
+                ..Default::default()
+            },
+            window_request: None,
             tabs,
             selected,
+            close_request: None,
+            header: None,
+            footer: None,
+            template: None,
+            add_command: None,
+            changed: None,
+            items_changed: None,
+            can_drag: false,
+            can_tear_out: false,
+            drag_start: None,
+            drag_completed: None,
+            outside: None,
+            tear_out: None,
             can_add: true,
             reorderable: true,
             width_mode: TabWidthMode::Equal,
@@ -731,6 +831,139 @@ impl TabView {
         }
     }
 
+    pub fn handle(mut self, handle: TabViewHandle) -> Self {
+        self.handle = Some(handle);
+        self
+    }
+    pub fn allow_drop_tabs(mut self, allow: bool) -> Self {
+        self.drop_policy.allow = allow;
+        self
+    }
+    pub fn on_tab_tear_out_window_requested(
+        mut self,
+        f: impl Fn(&TabDragEvent, &mut Window, &mut App) -> Option<gpui::WindowId> + 'static,
+    ) -> Self {
+        self.window_request = Some(Rc::new(f));
+        self
+    }
+    pub fn on_tab_strip_drag_over(
+        mut self,
+        f: impl Fn(&TabDragEvent, &mut Window, &mut App) -> bool + 'static,
+    ) -> Self {
+        self.drop_policy.drag_over = Some(Rc::new(f));
+        self
+    }
+    pub fn on_tab_strip_drop(
+        mut self,
+        f: impl Fn(TabDragEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.drop_policy.strip_drop = Some(Rc::new(f));
+        self
+    }
+    pub fn on_external_torn_out_tabs_dropping(
+        mut self,
+        f: impl Fn(&TabDragEvent, &mut Window, &mut App) -> bool + 'static,
+    ) -> Self {
+        self.drop_policy.dropping = Some(Rc::new(f));
+        self
+    }
+    pub fn on_external_torn_out_tabs_dropped(
+        mut self,
+        f: impl Fn(TabDragEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.drop_policy.dropped = Some(Rc::new(f));
+        self
+    }
+    pub fn enabled(mut self, enabled: bool) -> Self {
+        self.enabled = enabled;
+        self
+    }
+    pub fn on_tab_close_requested(
+        mut self,
+        f: impl Fn(&crate::CloseRequest<TabRequest>, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.close_request = Some(Rc::new(f));
+        self
+    }
+    pub fn tab_strip_header(mut self, el: impl IntoElement) -> Self {
+        self.header = Some(el.into_any_element());
+        self
+    }
+    pub fn tab_strip_footer(mut self, el: impl IntoElement) -> Self {
+        self.footer = Some(el.into_any_element());
+        self
+    }
+    pub fn item_template<E: IntoElement>(
+        mut self,
+        f: impl Fn(usize, &TabItem) -> E + 'static,
+    ) -> Self {
+        self.template = Some(Rc::new(move |i, t| f(i, t).into_any_element()));
+        self
+    }
+    pub fn selected_key(mut self, key: &str) -> Self {
+        self.selected = self
+            .tabs
+            .iter()
+            .position(|t| t.key.as_deref() == Some(key))
+            .unwrap_or(usize::MAX);
+        self
+    }
+    pub fn add_tab_button_command(mut self, c: crate::FluentCommand) -> Self {
+        self.add_command = Some(c);
+        self
+    }
+    pub fn on_selection_changed(
+        mut self,
+        f: impl Fn(crate::SelectionChanged, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.changed = Some(Rc::new(f));
+        self
+    }
+    pub fn on_tab_items_changed(
+        mut self,
+        f: impl Fn(Vec<TabItem>, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.items_changed = Some(Rc::new(f));
+        self
+    }
+    pub fn can_drag_tabs(mut self, v: bool) -> Self {
+        self.can_drag = v;
+        self
+    }
+    pub fn can_tear_out_tabs(mut self, v: bool) -> Self {
+        self.can_tear_out = v;
+        self
+    }
+    /// Return false to cancel before any reordering occurs.
+    pub fn on_tab_drag_starting(
+        mut self,
+        f: impl Fn(&TabRequest, &mut Window, &mut App) -> bool + 'static,
+    ) -> Self {
+        self.drag_start = Some(Rc::new(f));
+        self
+    }
+    pub fn on_tab_drag_completed(
+        mut self,
+        f: impl Fn(TabDragEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.drag_completed = Some(Rc::new(f));
+        self
+    }
+    pub fn on_tab_dropped_outside(
+        mut self,
+        f: impl Fn(TabDragEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.outside = Some(Rc::new(f));
+        self
+    }
+    /// The host owns its windows and decides whether to transfer the tab.
+    pub fn on_tear_out_requested(
+        mut self,
+        f: impl Fn(TabDragEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.tear_out = Some(Rc::new(f));
+        self
+    }
     pub fn can_add(mut self, can_add: bool) -> Self {
         self.can_add = can_add;
         self
@@ -803,8 +1036,20 @@ fn measure_tab_width(window: &Window, tab: &TabItem) -> f32 {
 impl RenderOnce for TabView {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let colors = cx.fluent_theme().colors.clone();
-        let id_str = self.id.to_string();
-        let key = anim_key(&self.id);
+        let id_str = format!(
+            "{}-{}",
+            window.window_handle().window_id().as_u64(),
+            self.id
+        );
+        let key = anim_key(&ElementId::Name(id_str.clone().into()));
+        window.use_keyed_state(("tab-mount", key), cx, |_, cx| {
+            cx.on_release(move |_, cx| {
+                if cx.has_global::<TabViewStore>() {
+                    cx.global_mut::<TabViewStore>().states.remove(&key);
+                }
+            })
+            .detach();
+        });
         let now = FluentAnimator::global(cx).now();
         let animate = FluentAnimator::global(cx).animations_enabled();
         let tab_count = self.tabs.len();
@@ -813,6 +1058,82 @@ impl RenderOnce for TabView {
         } else {
             None
         };
+        let prior = window.use_keyed_state(("tab-props", key), cx, |_, _| {
+            std::cell::RefCell::new((selected, self.tabs.clone()))
+        });
+        let (old_index, old_tabs) = prior.read(cx).replace((selected, self.tabs.clone()));
+        if old_index != selected
+            && let Some(cb) = self.changed
+        {
+            let event = crate::SelectionChanged::between(old_index, selected);
+            window.defer(cx, move |w, cx| cb(event, w, cx));
+        }
+        if old_tabs != self.tabs
+            && let Some(cb) = self.items_changed
+        {
+            let items = self.tabs.clone();
+            window.defer(cx, move |w, cx| cb(items, w, cx));
+        }
+        let items = Rc::new(self.tabs.clone());
+        let tab_items = items.clone();
+        let target = self.handle.unwrap_or_default();
+        let mut policy = self.drop_policy;
+        policy.allow &= self.enabled;
+        target.mount(key, items.clone(), selected, policy.clone(), window);
+        let gates: Vec<_> = self
+            .tabs
+            .iter()
+            .enumerate()
+            .map(|(i, t)| {
+                let id = if let Some(k) = &t.key {
+                    format!("{id_str}-close-key-{k}")
+                } else {
+                    format!("{id_str}-close-{i}-{}", t.title)
+                };
+                window
+                    .use_keyed_state(ElementId::Name(id.into()), cx, |_, _| {
+                        crate::controls::closing::CloseGate::default()
+                    })
+                    .read(cx)
+                    .clone()
+            })
+            .collect();
+        let request = Rc::new(
+            move |index: usize, pointer: bool, w: &mut Window, cx: &mut App| {
+                let Some(item) = tab_items.get(index).filter(|t| t.closable).cloned() else {
+                    return;
+                };
+                let expected = item.clone();
+                gates[index].request(
+                    TabRequest { index, item },
+                    &self.close_request,
+                    w,
+                    cx,
+                    move |w, cx| {
+                        let now = FluentAnimator::global(cx).now();
+                        let animate = FluentAnimator::global(cx).animations_enabled();
+                        let started = TabViewStore::with_state(key, cx, |st| {
+                            let current = if let Some(k) = &expected.key {
+                                st.slots.iter().position(|s| s.key.as_ref() == Some(k))
+                            } else {
+                                st.slots
+                                    .get(index)
+                                    .filter(|s| {
+                                        s.title == expected.title && s.icon == expected.icon
+                                    })
+                                    .map(|_| index)
+                            };
+                            current.is_some_and(|i| st.begin_close(i, pointer, now, animate))
+                        });
+                        if started {
+                            FluentAnimator::schedule_frame(w, cx);
+                            w.refresh();
+                        }
+                        started
+                    },
+                );
+            },
+        );
         let add_visible = self.can_add;
         let width_mode = self.width_mode;
         let close_overlay = self.close_overlay;
@@ -851,6 +1172,13 @@ impl RenderOnce for TabView {
                 now,
                 animate,
             );
+            if !self.enabled {
+                st.keyboard_focus = false;
+                st.drag_active = false;
+                st.drag_orig_idx = None;
+                st.drag_order.clear();
+                st.scroll_held = 0;
+            }
             let (active, closes) = st.tick(now, width_mode, selected, add_visible, animate);
 
             let order: Vec<usize> = if st.drag_active && st.drag_order.len() == st.slots.len() {
@@ -931,7 +1259,7 @@ impl RenderOnce for TabView {
         }
 
         let is_focused = focus_handle.is_focused(window);
-        let show_focus = is_focused && keyboard_focus;
+        let show_focus = self.enabled && is_focused && keyboard_focus;
 
         let content_bg = colors.solid_background_tertiary;
         let seam_color = colors.card_stroke_default;
@@ -1075,7 +1403,9 @@ impl RenderOnce for TabView {
                         .child(font_icon(icon.clone()).size(TAB_ICON).color(fg)),
                 );
             }
-            if !tab.title.is_empty() && w > TAB_COMPACT_W + 4.0 {
+            if let Some(template) = &self.template {
+                body = body.child(template(orig_idx, tab));
+            } else if !tab.title.is_empty() && w > TAB_COMPACT_W + 4.0 {
                 body = body.child(
                     div()
                         .flex_1()
@@ -1123,6 +1453,7 @@ impl RenderOnce for TabView {
                     text_primary
                 };
 
+                let request_close = request.clone();
                 let close_btn = div()
                     .id(close_id)
                     .absolute()
@@ -1148,14 +1479,7 @@ impl RenderOnce for TabView {
                     })
                     .on_click(move |_, window, cx| {
                         cx.stop_propagation();
-                        let now = FluentAnimator::global(cx).now();
-                        let anim_on = FluentAnimator::global(cx).animations_enabled();
-                        let started = TabViewStore::with_state(key, cx, |st| {
-                            st.begin_close(orig_idx, true, now, anim_on)
-                        });
-                        if started {
-                            FluentAnimator::schedule_frame(window, cx);
-                        }
+                        request_close(orig_idx, true, window, cx);
                     });
                 item = item.child(close_btn);
             }
@@ -1174,6 +1498,7 @@ impl RenderOnce for TabView {
             let fh = focus_handle.clone();
             let on_sel = self.on_select.clone();
             let closable = tab.closable;
+            let middle = request.clone();
             item = item
                 .on_hover(move |&h, window, cx| {
                     FluentAnimator::set_hovered(tab_key, h, window, cx);
@@ -1184,11 +1509,14 @@ impl RenderOnce for TabView {
                     TabViewStore::with_state(key, cx, |st| {
                         st.keyboard_focus = false;
                         st.focused_idx = Some(orig_idx);
-                        if reorderable && !st.slots.get(orig_idx).is_some_and(|s| s.closing) {
+                        if (reorderable || self.can_drag || self.can_tear_out)
+                            && !st.slots.get(orig_idx).is_some_and(|s| s.closing)
+                        {
                             st.drag_orig_idx = Some(orig_idx);
                             st.drag_order = (0..st.slots.len()).collect();
                             st.drag_active = false;
                             st.drag_press_x = x_pos;
+                            st.drag_press_y = f32::from(ev.position.y);
                             st.drag_dx = 0.0;
                         }
                     });
@@ -1201,14 +1529,7 @@ impl RenderOnce for TabView {
                             return;
                         }
                         cx.stop_propagation();
-                        let now = FluentAnimator::global(cx).now();
-                        let anim_on = FluentAnimator::global(cx).animations_enabled();
-                        let started = TabViewStore::with_state(key, cx, |st| {
-                            st.begin_close(orig_idx, true, now, anim_on)
-                        });
-                        if started {
-                            FluentAnimator::schedule_frame(window, cx);
-                        }
+                        middle(orig_idx, true, window, cx);
                     },
                 )
                 .on_mouse_up(MouseButton::Left, move |_: &MouseUpEvent, window, cx| {
@@ -1472,23 +1793,66 @@ impl RenderOnce for TabView {
                 .on_mouse_up(MouseButton::Left, move |_: &MouseUpEvent, window, cx| {
                     FluentAnimator::set_pressed(add_key, false, window, cx);
                 });
-            if let Some(cb) = self.on_add {
-                add_btn = add_btn.on_click(move |_, window, cx| cb(window, cx));
+            if self.enabled && self.add_command.as_ref().is_none_or(|c| c.can_execute(cx)) {
+                add_btn =
+                    crate::controls::interaction::focus_target(add_btn, add_key, None, window, cx)
+                        .role(gpui::Role::Button)
+                        .on_click(move |_, w, cx| {
+                            if self.add_command.as_ref().is_none_or(|c| c.execute(w, cx))
+                                && let Some(cb) = &self.on_add
+                            {
+                                cb(w, cx)
+                            }
+                        });
+            } else {
+                add_btn = add_btn.opacity(0.5);
             }
             strip = strip.child(add_btn);
         }
 
         // Root container handles drag-move, drag-end, and keyboard shortcuts (`Ctrl+Tab`, `Ctrl+F4`, arrows).
+        // A GPUI drag carrying TabRequest can also originate in another presenter.
+        let strip_key = anim_key(&ElementId::Name(format!("{id_str}-drop").into()));
+        if policy.allow && (policy.strip_drop.is_some() || policy.dropped.is_some()) {
+            strip = strip
+                .child(crate::anchor_bounds_tracker(strip_key))
+                .on_drop(move |request: &TabRequest, w, cx| {
+                    let pos = w.mouse_position();
+                    let left = FluentAnimator::anchor_bounds(strip_key, cx)
+                        .map_or(0., |b| f32::from(b.origin.x));
+                    let x = f32::from(pos.x) - left + scroll_x
+                        - TAB_PAD_L
+                        - if scroll_visible {
+                            TAB_SCROLL_RESERVE / 2.
+                        } else {
+                            0.
+                        };
+                    let index = tab_x_positions
+                        .iter()
+                        .zip(&disp_widths)
+                        .position(|(left, width)| x < left + width * 0.5)
+                        .unwrap_or(tab_count);
+                    if target.try_drop_external(request.clone(), index, pos, w, cx) {
+                        cx.stop_propagation();
+                    }
+                });
+        }
         let on_move_up = self.on_move.clone();
         let on_move_out = self.on_move;
         let on_sel_kb = self.on_select;
-        let finish_drag =
-            |key: u64, on_mv: &Option<MoveCallback>, window: &mut Window, cx: &mut App| {
+        let drag_items = items.clone();
+        let finish_drag = Rc::new(
+            move |key: u64,
+                  outside: bool,
+                  position: gpui::Point<Pixels>,
+                  on_mv: &Option<MoveCallback>,
+                  window: &mut Window,
+                  cx: &mut App| {
                 let moved = TabViewStore::with_state(key, cx, |st| {
                     let res = if let Some(orig) = st.drag_orig_idx {
                         if st.drag_active {
                             let to = st.drag_order.iter().position(|&idx| idx == orig);
-                            to.filter(|&t| t != orig).map(|t| (orig, t))
+                            to.map(|t| (orig, t))
                         } else {
                             None
                         }
@@ -1501,23 +1865,95 @@ impl RenderOnce for TabView {
                     st.drag_order.clear();
                     res
                 });
-                if let Some((from, to)) = moved {
-                    if let Some(cb) = on_mv {
-                        cb(from, to, window, cx);
+                if let Some((from, to)) = moved
+                    && let Some(item) = items.get(from)
+                {
+                    let mut event = TabDragEvent {
+                        source: TabRequest {
+                            index: from,
+                            item: item.clone(),
+                        },
+                        destination: (!outside).then_some(to),
+                        new_window_id: None,
+                        position,
+                    };
+                    if outside {
+                        if let Some(cb) = &self.outside {
+                            cb(event.clone(), window, cx);
+                        }
+                        if self.can_tear_out {
+                            event.new_window_id = self
+                                .window_request
+                                .as_ref()
+                                .and_then(|f| f(&event, window, cx));
+                            if (self.window_request.is_none() || event.new_window_id.is_some())
+                                && let Some(cb) = &self.tear_out
+                            {
+                                cb(event.clone(), window, cx);
+                            }
+                        }
+                    } else if policy.accept(&event, false, window, cx) {
+                        policy.notify(&event, false, window, cx);
+                        if from != to
+                            && reorderable
+                            && let Some(cb) = on_mv
+                        {
+                            cb(from, to, window, cx);
+                        }
+                    } else {
+                        event.destination = None;
+                    }
+                    if let Some(cb) = &self.drag_completed {
+                        cb(event, window, cx);
                     }
                 }
                 window.refresh();
-            };
+            },
+        );
+        let finish_out = finish_drag.clone();
+        let strip_frame = div()
+            .w_full()
+            .flex()
+            .items_center()
+            .children(self.header)
+            .child(div().min_w_0().flex_1().child(strip))
+            .children(self.footer);
 
         let mut root = div()
             .id(self.id)
             .w_full()
             .flex()
             .flex_col()
-            .track_focus(&focus_handle)
+            .track_focus(&focus_handle.clone().tab_stop(self.enabled && tab_count > 0))
             .on_mouse_move(move |ev: &MouseMoveEvent, window, cx| {
                 let x = f32::from(ev.position.x);
                 let now = FluentAnimator::global(cx).now();
+                let start = TabViewStore::with_state(key, cx, |st| {
+                    let distance = (x - st.drag_press_x)
+                        .abs()
+                        .max((f32::from(ev.position.y) - st.drag_press_y).abs());
+                    st.drag_orig_idx.filter(|_| {
+                        ev.dragging() && !st.drag_active && distance >= TAB_DRAG_THRESHOLD
+                    })
+                });
+                if let Some(index) = start
+                    && let Some(cb) = &self.drag_start
+                    && let Some(item) = drag_items.get(index)
+                    && !cb(
+                        &TabRequest {
+                            index,
+                            item: item.clone(),
+                        },
+                        window,
+                        cx,
+                    )
+                {
+                    TabViewStore::with_state(key, cx, |st| {
+                        st.drag_orig_idx = None;
+                        st.drag_order.clear()
+                    });
+                    return;
+                }
                 let updated = TabViewStore::with_state(key, cx, |st| {
                     let Some(orig) = st.drag_orig_idx else {
                         return false;
@@ -1530,13 +1966,16 @@ impl RenderOnce for TabView {
                     }
                     let mut dx = x - st.drag_press_x;
                     if !st.drag_active {
-                        if dx.abs() < TAB_DRAG_THRESHOLD {
+                        if start.is_none() {
                             return false;
                         }
                         st.drag_active = true;
                         if st.drag_order.len() != st.slots.len() {
                             st.drag_order = (0..st.slots.len()).collect();
                         }
+                    }
+                    if !reorderable {
+                        return true;
                     }
                     // Exact `tv_drag_reorder_step` (`flux_tab_view.c:491-507`)
                     loop {
@@ -1573,20 +2012,21 @@ impl RenderOnce for TabView {
                     FluentAnimator::schedule_frame(window, cx);
                 }
             })
-            .on_mouse_up(MouseButton::Left, move |_: &MouseUpEvent, window, cx| {
-                finish_drag(key, &on_move_up, window, cx);
+            .on_mouse_up(MouseButton::Left, move |ev: &MouseUpEvent, window, cx| {
+                let outside = TabViewStore::with_state(key, cx, |st| !st.pointer_in_strip);
+                finish_drag(key, outside, ev.position, &on_move_up, window, cx);
             })
-            .on_mouse_up_out(MouseButton::Left, move |_: &MouseUpEvent, window, cx| {
-                finish_drag(key, &on_move_out, window, cx);
+            .on_mouse_up_out(MouseButton::Left, move |ev: &MouseUpEvent, window, cx| {
+                finish_out(key, true, ev.position, &on_move_out, window, cx);
             })
             .on_key_down(move |ev: &KeyDownEvent, window, cx| {
-                if tab_count == 0 {
+                if !self.enabled || tab_count == 0 {
                     return;
                 }
                 let ctrl = ev.keystroke.modifiers.control;
                 let shift = ev.keystroke.modifiers.shift;
                 let cur = TabViewStore::with_state(key, cx, |st| {
-                    st.focused_idx.or(selected).unwrap_or(0)
+                    st.focused_idx.or(selected).unwrap_or(0).min(tab_count - 1)
                 });
                 match ev.keystroke.key.as_str() {
                     "left" => {
@@ -1646,20 +2086,13 @@ impl RenderOnce for TabView {
                     "f4" if ctrl => {
                         if let Some(sel_idx) = selected {
                             cx.stop_propagation();
-                            let now = FluentAnimator::global(cx).now();
-                            let anim_on = FluentAnimator::global(cx).animations_enabled();
-                            let started = TabViewStore::with_state(key, cx, |st| {
-                                st.begin_close(sel_idx, false, now, anim_on)
-                            });
-                            if started {
-                                FluentAnimator::schedule_frame(window, cx);
-                            }
+                            request(sel_idx, false, window, cx);
                         }
                     }
                     _ => {}
                 }
             })
-            .child(strip)
+            .child(strip_frame)
             .child(
                 div()
                     .w_full()
@@ -1674,6 +2107,14 @@ impl RenderOnce for TabView {
             root = root.h(px(h));
         }
 
+        if !self.enabled {
+            return crate::controls::interaction::disabled_scope(
+                root.opacity(0.5),
+                &focus_handle,
+                window,
+                cx,
+            );
+        }
         root
     }
 }
@@ -1706,5 +2147,48 @@ mod tests {
             (TabViewState::mode_width(TabWidthMode::Compact, 140.0, 200.0, true) - 140.0).abs()
                 < 0.01
         );
+    }
+
+    #[test]
+    fn closing_animation_follows_the_key_during_rename_and_reorder() {
+        let app = gpui::TestAppContext::single();
+        app.update(|cx| {
+            let mut st = TabViewState::new(cx);
+            st.strip_w = 660.;
+            let mut tabs = [TabItem::new("file").key("a"), TabItem::new("file").key("b")];
+            let sync = |st: &mut TabViewState, tabs: &[TabItem], t| {
+                st.sync_slots(
+                    tabs,
+                    &[150., 170.],
+                    TabWidthMode::Equal,
+                    Some(0),
+                    true,
+                    t,
+                    true,
+                )
+            };
+            sync(&mut st, &tabs, 0.);
+            assert!(st.begin_close(0, false, 1., true));
+            assert!(
+                st.tick(1.05, TabWidthMode::Equal, Some(0), true, true)
+                    .1
+                    .is_empty()
+            );
+            let shrinking = st.slots[0].disp_w;
+            tabs.swap(0, 1);
+            tabs[1].title = "renamed".into();
+            sync(&mut st, &tabs, 1.06);
+            assert!(st.slots[1].closing);
+            assert_eq!(st.slots[1].disp_w, shrinking);
+            assert_eq!(
+                st.tick(1.25, TabWidthMode::Equal, Some(0), true, true).1,
+                [1]
+            );
+            assert!(
+                st.tick(1.5, TabWidthMode::Equal, Some(0), true, true)
+                    .1
+                    .is_empty()
+            );
+        });
     }
 }

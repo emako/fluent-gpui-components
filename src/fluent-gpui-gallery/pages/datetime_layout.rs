@@ -40,8 +40,17 @@ pub fn render_calendar(
             "A month grid that scrolls through MinDate..MaxDate. The header button zooms out to the year and decade views, the arrows page by month, year or decade, and Ctrl+Up / Ctrl+Down switch views from the keyboard.",
         ))
         .child(example_section(
-            "A CalendarView with single selection (the default).",
+            "Single selection with the 13th unavailable and activity markers on the 16th.",
             calendar_view("cal-single")
+                .on_day_item_changing(|date, item| {
+                    item.is_blackout = date.day == 13;
+                    if date.day == 16 {
+                        item.set_density_colors([
+                            fluent_gpui_components::rgb_bytes(16, 124, 16),
+                            fluent_gpui_components::rgb_bytes(0, 95, 184),
+                        ]);
+                    }
+                })
                 .date(app.calendar_date)
                 .selection_mode(CalendarSelectionMode::Single)
                 .on_date(move |date, selected, _, cx| {
@@ -58,7 +67,7 @@ pub fn render_calendar(
         ))
         .child(example_section(
             "SelectionMode Multiple: each click toggles a date.",
-            calendar_view("cal-multi")
+            calendar_view("cal-multi").selected_dates(app.calendar_multi.iter().copied())
                 .selection_mode(CalendarSelectionMode::Multiple)
                 .on_date(move |date, selected, _, cx| {
                     v_multi.update(cx, |a, cx| {
@@ -101,14 +110,24 @@ pub fn render_date_picker(
     cx: &mut Context<GalleryApp>,
 ) -> AnyElement {
     let v = cx.entity().clone();
-    div()
-        .w_full()
-        .flex()
-        .flex_col()
-        .gap(px(20.0))
-        .child(page_header(
+    let calendar_owner = v.clone();
+    let converted = v.clone();
+    let sample = app
+        .date_picker_date
+        .unwrap_or_else(|| CalendarDate::new(2024, 2, 29));
+    let thai = date_picker("dp-thai")
+        .calendar_identifier(fluent_gpui_components::CalendarIdentifier::Thai)
+        .date(Some(sample))
+        .light_dismiss_overlay(true)
+        .on_change(move |date, _, cx| {
+            converted.update(cx, |app, cx| {
+                app.date_picker_date = Some(date);
+                cx.notify();
+            });
+        });
+    div().w_full().flex().flex_col().gap(px(20.0)).child(page_header(
             "DatePicker",
-            "A button that shows the date in the system locale's order. It opens a flyout of looping selectors, and the date is only committed when the check button (or Enter) accepts it.",
+            "Choose a date with the calendar or the wheels. Press Enter to accept, or Escape to cancel.",
         ))
         .child(example_section(
             "A DatePicker with a header. Escape or a click outside dismisses it unchanged.",
@@ -124,8 +143,26 @@ pub fn render_date_picker(
             Some(picker_date_text(app.date_picker_date)),
         ))
         .child(example_section(
+            "CalendarDatePicker with the same selected date.",
+            fluent_gpui_components::calendar_date_picker("dp-calendar").date(app.date_picker_date)
+                .on_date_changed(move|_,date,_,cx|calendar_owner.update(cx,|a,cx|{a.date_picker_date=date;cx.notify();})),
+            None,
+        ))
+        .child(example_section(
+            "Thai Buddhist year with a Gregorian value.",
+        thai,
+        Some(sample.format_iso()),
+    ))
+    .child(example_section(
+        "Localized year, month and day.",
+            date_picker("dp-cn").date_order(fluent_gpui_components::DateOrder::YearMonthDay)
+              .year_format(|y|format!("{y}年")).month_format(|m|format!("{m}月")).day_format(|d|format!("{d}日"))
+              .date(Some(CalendarDate::new(2024,2,29))),
+            None,
+        ))
+        .child(example_section(
             "With no date each column shows its name.",
-            date_picker("dp-empty").header("Birthday"),
+            date_picker("dp-empty").header("Birthday").header_placement(fluent_gpui_components::ControlHeaderPlacement::Left),
             None,
         ))
         .child(example_section(
@@ -200,7 +237,7 @@ pub fn render_time_picker(
         ))
         .child(example_section(
             "With no time each column shows its name.",
-            time_picker("tp-empty").header("Reminder"),
+            time_picker("tp-empty").header("Reminder").header_placement(fluent_gpui_components::ControlHeaderPlacement::Left),
             None,
         ))
         .child(example_section(
@@ -219,6 +256,8 @@ pub fn render_looping(
     _w: &mut Window,
     cx: &mut Context<GalleryApp>,
 ) -> AnyElement {
+    use fluent_gpui_components::ActiveFluentTheme;
+    let ink = cx.fluent_theme().colors.accent_default;
     const SPEEDS: [&str; 5] = ["Slowest", "Slow", "Normal", "Fast", "Fastest"];
     let v = cx.entity().clone();
     div()
@@ -247,7 +286,12 @@ pub fn render_looping(
         .child(example_section(
             "Without looping the wheel stops at the first and last item.",
             looping_selector("lp-speeds", SPEEDS, 2)
-                .width(140.0)
+                    .item_element_template(move|i,label,state|{
+                        let bars=div().flex().gap(px(2.)).items_end().w(px(28.))
+                            .children((0..=i).map(|v|div().rounded(px(1.)).bg(ink).w(px(3.)).h(px(4.+v as f32*3.))));
+                        div().w_full().flex().items_center().gap(px(12.)).pl(px(8.)).child(bars).child(fluent_text(label.clone()).weight(if state.selected{FontWeight::SEMIBOLD}else{FontWeight::NORMAL}))
+                    })
+                    .width(160.0)
                 .height(200.0)
                 .should_loop(false),
             None,
@@ -667,6 +711,153 @@ pub fn render_scroll_bar(
                 .value(300.0)
                 .viewport_size(200.0)
                 .enabled(false),
+            None,
+        ))
+        .into_any_element()
+}
+
+pub fn render_scroll_view(app: &GalleryApp, cx: &mut Context<GalleryApp>) -> AnyElement {
+    use fluent_gpui_components::{
+        ActiveFluentTheme, AnnotatedScrollBarLabel, ScrollBarVisibility, ZoomMode,
+        anchor_bounds_tracker, anim_key, annotated_scroll_bar, scroll_view,
+    };
+    let controller = app.document_scroll.clone();
+    let view = controller.view();
+    let zoom = view.zoom_factor.max(1.);
+    let home = controller.clone();
+    let bigger = controller.clone();
+    let smaller = controller.clone();
+    let ink = cx.fluent_theme().colors.accent_default;
+    const CHAPTERS: [(&str, &str); 5] = [
+        (
+            "Overview",
+            "Start with the task a reader needs to complete. Use plain language and a clear first action.",
+        ),
+        (
+            "Layout",
+            "Keep related controls together. Let text wrap and keep the main action visible when space is tight.",
+        ),
+        (
+            "Color",
+            "Use a neutral surface for content. Pair color with a label, a shape or a symbol to communicate state.",
+        ),
+        (
+            "Motion",
+            "Show how items move from one place to another. Respect the system preference for reduced motion.",
+        ),
+        (
+            "Input",
+            "Support pointer and keyboard navigation. Keep focus on the current item when the layout changes.",
+        ),
+    ];
+    let document = scroll_view("book")
+        .presenter(controller.clone())
+        .height(320.)
+        .configure(move |v| {
+            v.vertical_scroll_bar_visibility(ScrollBarVisibility::Hidden)
+                .zoom_mode(ZoomMode::Enabled)
+                .zoom_range(1., 1.5)
+                .zoom_content(move |z| {
+                    let mut body = div().w_full().flex().flex_col();
+                    for (index, (title, paragraph)) in CHAPTERS.iter().enumerate() {
+                        let h = if index + 1 == CHAPTERS.len() {
+                            320.
+                        } else {
+                            200. * z
+                        };
+                        body = body.child(
+                            div()
+                                .w_full()
+                                .flex_shrink_0()
+                                .h(px(h))
+                                .p(px(15. * z))
+                                .flex()
+                                .flex_col()
+                                .gap(px(9. * z))
+                                .child(
+                                    fluent_text(format!("{:02}", index + 1))
+                                        .color(ink)
+                                        .size(12. * z),
+                                )
+                                .child(
+                                    fluent_text(*title)
+                                        .size(22. * z)
+                                        .weight(FontWeight::SEMIBOLD),
+                                )
+                                .child(fluent_text(*paragraph).size(14. * z).text_wrapping(true)),
+                        );
+                    }
+                    body
+                })
+        })
+        .on_view_changed(|_, w, _| w.refresh());
+    let labels = CHAPTERS
+        .iter()
+        .enumerate()
+        .map(|(i, (title, _))| AnnotatedScrollBarLabel::new(*title, 200. * i as f32 * zoom));
+    let markers = div()
+        .relative()
+        .w(px(108.))
+        .h(px(320.))
+        .flex_shrink_0()
+        .child(
+            annotated_scroll_bar("chapter-titles", controller)
+                .width(108.)
+                .height(320.)
+                .labels(labels)
+                .small_change(32.)
+                .detail_label(|y| format!("{y:.0} px").into()),
+        )
+        .child(anchor_bounds_tracker(anim_key(&"chapter-index".into())));
+    div()
+        .flex()
+        .flex_col()
+        .w_full()
+        .gap(px(20.))
+        .child(page_header(
+            "ScrollView",
+            "Click a chapter on the right or focus the rail and use the arrow keys.",
+        ))
+        .child(example_section(
+            "Zoom and position",
+            div()
+                .flex()
+                .flex_wrap()
+                .gap(px(8.))
+                .child(button("chapter-home", "Start").on_click(move |w, _| {
+                    home.scroll_to(0., 0., w);
+                }))
+                .child(
+                    button("chapter-out", "Zoom out")
+                        .enabled(zoom > 1.)
+                        .on_click(move |w, _| {
+                            smaller.zoom_by(-0.25, None, w);
+                        }),
+                )
+                .child(
+                    button("chapter-in", "Zoom in")
+                        .enabled(zoom < 1.5)
+                        .on_click(move |w, _| {
+                            bigger.zoom_by(0.25, None, w);
+                        }),
+                ),
+            Some(format!(
+                "{:.0}%   ·   {:.0} / {:.0} px",
+                100. * zoom,
+                view.vertical_offset,
+                view.scrollable_height()
+            )),
+        ))
+        .child(example_plain(
+            "AnnotatedScrollBar",
+            card().w_full().child(
+                div()
+                    .w_full()
+                    .flex()
+                    .gap(px(12.))
+                    .child(div().flex_1().min_w_0().child(document))
+                    .child(markers),
+            ),
             None,
         ))
         .into_any_element()

@@ -1,8 +1,8 @@
-use std::collections::HashMap;
+use std::cell::RefCell;
 use std::rc::Rc;
 
 use gpui::{
-    App, BorderStyle, Bounds, Corners, Edges, ElementId, FocusHandle, FontWeight, Global, Hsla,
+    App, BorderStyle, Bounds, Corners, Edges, ElementId, FocusHandle, FontWeight, Hsla,
     InteractiveElement, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, MouseUpEvent,
     ParentElement, PathBuilder, Pixels, RenderOnce, SharedString, StatefulInteractiveElement,
     Styled, Window, anchored, canvas, deferred, div, point, px, quad,
@@ -214,33 +214,14 @@ struct TipAnimEntry {
     cur_sy: f32,
     close_reason: Option<TeachingTipCloseReason>,
     focus_handle: Option<FocusHandle>,
+    restore: Option<FocusHandle>,
+    gate: crate::controls::closing::CloseGate,
 }
 
-#[derive(Default)]
-struct TeachingTipStore {
-    tips: HashMap<u64, TipAnimEntry>,
-}
-
-impl Global for TeachingTipStore {}
-
-impl TeachingTipStore {
-    fn ensure(cx: &mut App) -> &mut Self {
-        if !cx.has_global::<Self>() {
-            cx.set_global(Self::default());
-        }
-        cx.global_mut::<Self>()
-    }
-
-    fn begin_contract(
-        key: u64,
-        reason: TeachingTipCloseReason,
-        tip_w: f32,
-        tip_h: f32,
-        cx: &mut App,
-    ) {
+impl TipAnimEntry {
+    fn begin_contract(&mut self, reason: TeachingTipCloseReason, tip_w: f32, tip_h: f32, cx: &App) {
         let now = FluentAnimator::global(cx).now();
-        let store = Self::ensure(cx);
-        let st = store.tips.entry(key).or_default();
+        let st = self;
         if matches!(st.phase, TipPhase::Closed | TipPhase::Contracting) {
             return;
         }
@@ -451,12 +432,17 @@ fn paint_tip_surface(
 /// and `vendor/fluxent/src/controls/draw/flux_teaching_tip.c`.
 #[derive(IntoElement)]
 pub struct TeachingTip {
+    settings: Option<crate::TemplateSettingsHandle<TeachingTipTemplateSettings>>,
     id: ElementId,
     title: SharedString,
     subtitle: SharedString,
     open: bool,
     icon: Option<SharedString>,
     action_text: Option<SharedString>,
+    action_content: Option<gpui::AnyElement>,
+    close_content: Option<gpui::AnyElement>,
+    action_style: Option<ButtonStyle>,
+    close_click: Option<ClickCallback>,
     action_accent: bool,
     close_text: Option<SharedString>,
     preferred_placement: TeachingTipPlacement,
@@ -468,21 +454,53 @@ pub struct TeachingTip {
     on_action: Option<ClickCallback>,
     on_close: Option<ClickCallback>,
     on_close_reason: Option<CloseReasonCallback>,
+    closing: Option<crate::controls::closing::Closing<TeachingTipCloseReason>>,
+    on_opened: Option<ClickCallback>,
+    action_command: Option<crate::FluentCommand>,
+    close_command: Option<crate::FluentCommand>,
+    constrain: bool,
+    hero: Option<(gpui::AnyElement, f32)>,
+    hero_bottom: bool,
+    content: Option<(gpui::AnyElement, f32)>,
+    close_style: ButtonStyle,
 }
 
 impl TeachingTip {
+    /// Publish the computed template values for the mounted control.
+    pub fn template_settings(
+        mut self,
+        handle: crate::TemplateSettingsHandle<TeachingTipTemplateSettings>,
+    ) -> Self {
+        self.settings = Some(handle);
+        self
+    }
+
     pub fn new(
         id: impl Into<ElementId>,
         title: impl Into<SharedString>,
         subtitle: impl Into<SharedString>,
     ) -> Self {
         Self {
+            settings: None,
             id: id.into(),
             title: title.into(),
             subtitle: subtitle.into(),
-            open: true,
+            open: false,
+            closing: None,
+            on_opened: None,
+            action_command: None,
+            close_command: None,
+            constrain: true,
+            hero: None,
+            hero_bottom: false,
+            content: None,
+            close_style: ButtonStyle::Default,
             icon: None,
             action_text: None,
+            action_content: None,
+            close_content: None,
+            action_style: None,
+            close_click: None,
             action_accent: false,
             close_text: None,
             preferred_placement: TeachingTipPlacement::Auto,
@@ -497,6 +515,61 @@ impl TeachingTip {
         }
     }
 
+    pub fn on_closing(
+        mut self,
+        f: impl Fn(&crate::CloseRequest<TeachingTipCloseReason>, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.closing = Some(Rc::new(f));
+        self
+    }
+    pub fn on_opened(mut self, f: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.on_opened = Some(Rc::new(f));
+        self
+    }
+    pub fn action_button_content(mut self, element: impl IntoElement) -> Self {
+        self.action_content = Some(element.into_any_element());
+        self
+    }
+    pub fn close_button_content(mut self, element: impl IntoElement) -> Self {
+        self.close_content = Some(element.into_any_element());
+        self
+    }
+    pub fn action_button_style(mut self, style: ButtonStyle) -> Self {
+        self.action_style = Some(style);
+        self
+    }
+    pub fn on_close_button_click(mut self, f: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.close_click = Some(Rc::new(f));
+        self
+    }
+    pub fn close_button_style(mut self, style: ButtonStyle) -> Self {
+        self.close_style = style;
+        self
+    }
+    pub fn action_command(mut self, c: crate::FluentCommand) -> Self {
+        self.action_command = Some(c);
+        self
+    }
+    pub fn close_command(mut self, c: crate::FluentCommand) -> Self {
+        self.close_command = Some(c);
+        self
+    }
+    pub fn constrain_to_root_bounds(mut self, enabled: bool) -> Self {
+        self.constrain = enabled;
+        self
+    }
+    pub fn hero_content(mut self, element: impl IntoElement, height: f32) -> Self {
+        self.hero = Some((element.into_any_element(), height.clamp(0., TIP_MAX_H)));
+        self
+    }
+    pub fn hero_at_bottom(mut self, yes: bool) -> Self {
+        self.hero_bottom = yes;
+        self
+    }
+    pub fn content(mut self, element: impl IntoElement, height: f32) -> Self {
+        self.content = Some((element.into_any_element(), height.clamp(0., TIP_MAX_H)));
+        self
+    }
     pub fn open(mut self, open: bool) -> Self {
         self.open = open;
         self
@@ -599,8 +672,8 @@ impl RenderOnce for TeachingTip {
         let animate = FluentAnimator::global(cx).animations_enabled();
 
         let has_icon = self.icon.is_some();
-        let has_action = self.action_text.is_some();
-        let has_close_btn = self.close_text.is_some();
+        let has_action = self.action_text.is_some() || self.action_content.is_some();
+        let has_close_btn = self.close_text.is_some() || self.close_content.is_some();
         let shows_x = !has_close_btn && !self.light_dismiss;
 
         // Exact layout calculation (`tip_layout` in `flux_teaching_tip.c:168-201`).
@@ -615,6 +688,9 @@ impl RenderOnce for TeachingTip {
         let title_h = estimate_wrapped_text_h(&self.title, text_w);
         let subtitle_h = estimate_wrapped_text_h(&self.subtitle, text_w);
         let body_h = (title_h + subtitle_h).max(if has_icon { TIP_ICON_SIZE } else { 0.0 });
+        let body_h = body_h
+            + self.hero.as_ref().map_or(0., |(_, h)| *h)
+            + self.content.as_ref().map_or(0., |(_, h)| *h);
         let mut card_h = TIP_PAD + body_h + TIP_PAD;
         if has_action || has_close_btn {
             card_h = TIP_PAD + body_h + TIP_BTN_TOP + TIP_BTN_H + TIP_PAD;
@@ -624,12 +700,23 @@ impl RenderOnce for TeachingTip {
         let tip_h = card_h + 2.0 * TIP_TAIL_BAND;
 
         // State machine sync (`tip_open` / `tip_close` / `tip_anim_step` / `tip_anim_finish`).
+        let life = window.with_global_id(("tip-lifetime", key).into(), |id, w| {
+            w.with_element_state(id, |old: Option<Rc<RefCell<TipAnimEntry>>>, _| {
+                let s = old.unwrap_or_default();
+                (s.clone(), s)
+            })
+        });
         let (phase, cur_sx, cur_sy, needs_frame, finished_close_reason, existing_fh) = {
-            let store = TeachingTipStore::ensure(cx);
-            let st = store.tips.entry(key).or_default();
+            let mut state = life.borrow_mut();
+            let st = &mut *state;
 
             if self.open && !st.last_open_prop {
                 st.last_open_prop = true;
+                // A new request to show supersedes a pending deferral.
+                st.gate = Default::default();
+                if st.phase == TipPhase::Closed {
+                    st.restore = window.focused(cx);
+                }
                 st.close_reason = None;
                 if animate {
                     st.phase = TipPhase::Expanding;
@@ -647,21 +734,31 @@ impl RenderOnce for TeachingTip {
                 }
             } else if !self.open && st.last_open_prop {
                 st.last_open_prop = false;
-                if matches!(st.phase, TipPhase::Expanding | TipPhase::Open) {
-                    if animate {
-                        st.phase = TipPhase::Contracting;
-                        st.anim_start = now;
-                        st.from_sx = if st.cur_sx > 0.0 { st.cur_sx } else { 1.0 };
-                        st.from_sy = if st.cur_sy > 0.0 { st.cur_sy } else { 1.0 };
-                        st.to_sx = 20.0 / tip_w;
-                        st.to_sy = 20.0 / tip_h;
-                        st.close_reason = Some(TeachingTipCloseReason::Programmatic);
-                    } else {
-                        st.phase = TipPhase::Closed;
-                        st.cur_sx = 1.0;
-                        st.cur_sy = 1.0;
-                        st.close_reason = Some(TeachingTipCloseReason::Programmatic);
-                    }
+                if matches!(st.phase, TipPhase::Expanding | TipPhase::Open) && !st.gate.pending() {
+                    let gate = st.gate.clone();
+                    let closing = self.closing.clone();
+                    let tip = Rc::downgrade(&life);
+                    window.defer(cx, move |w, cx| {
+                        let reason = TeachingTipCloseReason::Programmatic;
+                        if tip
+                            .upgrade()
+                            .is_none_or(|owner| owner.borrow().last_open_prop)
+                        {
+                            return;
+                        }
+                        gate.request(reason, &closing, w, cx, move |w, cx| {
+                            let Some(owner) = tip.upgrade() else {
+                                return false;
+                            };
+                            let mut st = owner.borrow_mut();
+                            if st.last_open_prop {
+                                return false;
+                            }
+                            st.begin_contract(reason, tip_w, tip_h, cx);
+                            w.refresh();
+                            true
+                        })
+                    });
                 }
             }
 
@@ -738,23 +835,37 @@ impl RenderOnce for TeachingTip {
             Some(fh) => fh,
             None => {
                 let fh = cx.focus_handle();
-                TeachingTipStore::ensure(cx)
-                    .tips
-                    .entry(key)
-                    .or_default()
-                    .focus_handle = Some(fh.clone());
+                life.borrow_mut().focus_handle = Some(fh.clone());
                 fh
             }
         };
 
+        let open_state = window.use_keyed_state(key, cx, |_, _| std::cell::Cell::new(false));
+        let now_open = phase == TipPhase::Open;
+        if now_open
+            && !open_state.read(cx).replace(true)
+            && let Some(cb) = self.on_opened
+        {
+            window.defer(cx, move |w, cx| cb(w, cx));
+        }
+        if !now_open {
+            open_state.read(cx).set(false);
+        }
         let on_close_cb = self.on_close;
         let on_close_reason_cb = self.on_close_reason;
 
         if let Some(reason) = finished_close_reason {
+            if let Some(previous) = life.borrow_mut().restore.take()
+                && focus_handle.contains_focused(window, cx)
+            {
+                window.focus(&previous, cx);
+            }
             let oc = on_close_cb.clone();
             let ocr = on_close_reason_cb.clone();
             window.defer(cx, move |w, cx| {
-                if let Some(ref cb) = oc {
+                if reason == TeachingTipCloseReason::CloseButton
+                    && let Some(ref cb) = oc
+                {
                     cb(w, cx);
                 }
                 if let Some(ref cb) = ocr {
@@ -841,8 +952,14 @@ impl RenderOnce for TeachingTip {
             (x, y)
         };
 
-        let origin_x = origin_x.clamp(8.0, (win_w - tip_w - 8.0).max(8.0));
-        let origin_y = origin_y.clamp(8.0, (win_h - tip_h - 8.0).max(8.0));
+        let (origin_x, origin_y) = if self.constrain {
+            (
+                origin_x.clamp(8.0, (win_w - tip_w - 8.).max(8.)),
+                origin_y.clamp(8., (win_h - tip_h - 8.).max(8.)),
+            )
+        } else {
+            (origin_x, origin_y)
+        };
 
         let show_tail = match self.tail_visibility {
             TeachingTipTailVisibility::Visible => true,
@@ -898,9 +1015,81 @@ impl RenderOnce for TeachingTip {
             colors.solid_background_tertiary
         };
 
+        if let Some(settings) = self.settings {
+            let width = (draw_w - 2. * TIP_TAIL_BAND).max(0.);
+            let gap = if tail_edge == TailEdge::Top {
+                scaled_tail_center - TIP_TAIL_BAND
+            } else {
+                width
+            };
+            let inset = TIP_HIGHLIGHT_IN;
+            let left = gpui::Edges {
+                left: px(inset),
+                right: px((width - gap).max(0.) + inset),
+                top: px(TIP_BORDER),
+                bottom: px(0.),
+            };
+            let right = gpui::Edges {
+                left: px(gap + inset),
+                right: px(inset),
+                top: px(TIP_BORDER),
+                bottom: px(0.),
+            };
+            settings.publish(
+                key,
+                TeachingTipTemplateSettings {
+                    bounds: Bounds::new(
+                        point(px(draw_x), px(draw_y)),
+                        gpui::size(px(draw_w), px(draw_h)),
+                    ),
+                    icon_element: self.icon.clone(),
+                    top_left_highlight_margin: left,
+                    top_right_highlight_margin: right,
+                },
+                window,
+            );
+        }
         let content_alpha = ((cur_sx.min(cur_sy) - 0.25) / 0.75).clamp(0.0, 1.0);
 
         // Close X button (`tip_button_part` + `teaching_tip_close_colors`, 40x40 with 4px inset).
+        let gate = life.borrow().gate.clone();
+        let owner = Rc::downgrade(&life);
+        let close = Rc::new(
+            move |reason: TeachingTipCloseReason, w: &mut Window, cx: &mut App| {
+                if gate.pending() {
+                    return;
+                }
+                let command = self.close_command.clone();
+                if reason == TeachingTipCloseReason::CloseButton
+                    && command.as_ref().is_some_and(|c| !c.can_execute(cx))
+                {
+                    return;
+                }
+                if reason == TeachingTipCloseReason::CloseButton
+                    && let Some(cb) = &self.close_click
+                {
+                    cb(w, cx);
+                }
+                let weak = owner.clone();
+                gate.request(reason, &self.closing, w, cx, move |w, cx| {
+                    let Some(owner) = weak.upgrade() else {
+                        return false;
+                    };
+                    if reason == TeachingTipCloseReason::CloseButton
+                        && let Some(c) = command
+                        && !c.execute(w, cx)
+                    {
+                        return false;
+                    }
+                    owner.borrow_mut().begin_contract(reason, tip_w, tip_h, cx);
+                    FluentAnimator::schedule_frame(w, cx);
+                    true
+                })
+            },
+        );
+        let x_close = close.clone();
+        let button_close = close.clone();
+        let outside_close = close.clone();
         let x_el = if shows_x {
             let x_id = ElementId::Name(format!("{id_str}-x").into());
             let x_key = anim_key(&x_id);
@@ -943,14 +1132,7 @@ impl RenderOnce for TeachingTip {
                         FluentAnimator::set_pressed(x_key, false, w, cx);
                     })
                     .on_click(move |_, w, cx| {
-                        TeachingTipStore::begin_contract(
-                            key,
-                            TeachingTipCloseReason::CloseButton,
-                            tip_w,
-                            tip_h,
-                            cx,
-                        );
-                        FluentAnimator::schedule_frame(w, cx);
+                        x_close(TeachingTipCloseReason::CloseButton, w, cx);
                         w.refresh();
                     })
                     .child(
@@ -976,37 +1158,41 @@ impl RenderOnce for TeachingTip {
                 .flex()
                 .items_center()
                 .gap(px(2.0 * TIP_BTN_GUTTER));
-            if let Some(act_lbl) = self.action_text {
+            if has_action {
+                let act_lbl = self.action_text.unwrap_or_default();
                 let on_act = self.on_action;
                 let mut b = Button::new(ElementId::Name(format!("{id_str}-act").into()), act_lbl)
-                    .style(if self.action_accent {
+                    .style(self.action_style.unwrap_or(if self.action_accent {
                         ButtonStyle::Accent
                     } else {
                         ButtonStyle::Default
-                    })
+                    }))
                     .full_width(true)
                     .height(TIP_BTN_H);
+                if let Some(el) = self.action_content {
+                    b = b.content(el);
+                }
+                if let Some(cmd) = self.action_command {
+                    b = b.command(cmd);
+                }
                 if let Some(cb) = on_act {
                     b = b.on_click(move |w, cx| cb(w, cx));
                 }
                 row = row.child(div().flex_1().child(b));
             }
-            if let Some(cls_lbl) = self.close_text {
-                let b = Button::new(ElementId::Name(format!("{id_str}-cls").into()), cls_lbl)
-                    .style(ButtonStyle::Default)
+            if has_close_btn {
+                let cls_lbl = self.close_text.unwrap_or_default();
+                let mut b = Button::new(ElementId::Name(format!("{id_str}-cls").into()), cls_lbl)
+                    .style(self.close_style)
                     .full_width(true)
                     .height(TIP_BTN_H)
                     .on_click(move |w, cx| {
-                        TeachingTipStore::begin_contract(
-                            key,
-                            TeachingTipCloseReason::CloseButton,
-                            tip_w,
-                            tip_h,
-                            cx,
-                        );
-                        FluentAnimator::schedule_frame(w, cx);
+                        button_close(TeachingTipCloseReason::CloseButton, w, cx);
                         w.refresh();
                     });
+                if let Some(el) = self.close_content {
+                    b = b.content(el);
+                }
                 row = row.child(div().flex_1().child(b));
             }
             Some(row)
@@ -1050,6 +1236,12 @@ impl RenderOnce for TeachingTip {
             .flex()
             .flex_col();
 
+        let mut hero = self.hero;
+        if !self.hero_bottom
+            && let Some((element, height)) = hero.take()
+        {
+            text_col = text_col.child(div().h(px(height)).child(element));
+        }
         if !self.title.is_empty() {
             text_col = text_col.child(
                 div()
@@ -1068,6 +1260,9 @@ impl RenderOnce for TeachingTip {
                     .text_color(colors.text_primary)
                     .child(self.subtitle),
             );
+        }
+        for (el, height) in [self.content, hero].into_iter().flatten() {
+            text_col = text_col.child(div().h(px(height)).child(el));
         }
         content_layer = content_layer.child(text_col);
 
@@ -1112,32 +1307,18 @@ impl RenderOnce for TeachingTip {
             .child(content_layer);
 
         if self.light_dismiss {
-            if !focus_handle.is_focused(window) {
+            if !focus_handle.contains_focused(window, cx) {
                 window.focus(&focus_handle, cx);
             }
             shell = shell
                 .track_focus(&focus_handle)
                 .on_mouse_down_out(move |_, w, cx| {
-                    TeachingTipStore::begin_contract(
-                        key,
-                        TeachingTipCloseReason::LightDismiss,
-                        tip_w,
-                        tip_h,
-                        cx,
-                    );
-                    FluentAnimator::schedule_frame(w, cx);
+                    outside_close(TeachingTipCloseReason::LightDismiss, w, cx);
                     w.refresh();
                 })
                 .on_key_down(move |ev: &KeyDownEvent, w, cx| {
                     if ev.keystroke.key.as_str() == "escape" {
-                        TeachingTipStore::begin_contract(
-                            key,
-                            TeachingTipCloseReason::LightDismiss,
-                            tip_w,
-                            tip_h,
-                            cx,
-                        );
-                        FluentAnimator::schedule_frame(w, cx);
+                        close(TeachingTipCloseReason::LightDismiss, w, cx);
                         w.refresh();
                         cx.stop_propagation();
                     }
@@ -1154,6 +1335,13 @@ impl RenderOnce for TeachingTip {
     }
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct TeachingTipTemplateSettings {
+    pub icon_element: Option<SharedString>,
+    pub bounds: Bounds<Pixels>,
+    pub top_left_highlight_margin: Edges<Pixels>,
+    pub top_right_highlight_margin: Edges<Pixels>,
+}
 pub fn teaching_tip(
     id: impl Into<ElementId>,
     title: impl Into<SharedString>,

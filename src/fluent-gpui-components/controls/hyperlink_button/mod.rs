@@ -5,7 +5,6 @@ use gpui::{
     StatefulInteractiveElement, Styled, Window, div, px,
 };
 
-use crate::controls::interaction::click_target;
 use crate::motion::{FluentAnimator, anim_key, lerp_color};
 use crate::theme::{ActiveFluentTheme, metrics};
 
@@ -16,8 +15,12 @@ type ClickCallback = Rc<dyn Fn(&mut Window, &mut App)>;
 #[derive(IntoElement)]
 pub struct HyperlinkButton {
     id: ElementId,
+    click_mode: crate::ClickMode,
+    content: Option<gpui::AnyElement>,
+    focus: Option<gpui::FocusHandle>,
     label: SharedString,
     url: Option<SharedString>,
+    command: Option<crate::FluentCommand>,
     enabled: bool,
     on_click: Option<ClickCallback>,
 }
@@ -26,8 +29,12 @@ impl HyperlinkButton {
     pub fn new(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Self {
         Self {
             id: id.into(),
+            click_mode: Default::default(),
+            content: None,
+            focus: None,
             label: label.into(),
             url: None,
+            command: None,
             enabled: true,
             on_click: None,
         }
@@ -38,6 +45,22 @@ impl HyperlinkButton {
         self
     }
 
+    pub fn click_mode(mut self, mode: crate::ClickMode) -> Self {
+        self.click_mode = mode;
+        self
+    }
+    pub fn content(mut self, content: impl IntoElement) -> Self {
+        self.content = Some(content.into_any_element());
+        self
+    }
+    pub fn focus_handle(mut self, handle: gpui::FocusHandle) -> Self {
+        self.focus = Some(handle);
+        self
+    }
+    pub fn command(mut self, command: crate::FluentCommand) -> Self {
+        self.command = Some(command);
+        self
+    }
     pub fn enabled(mut self, enabled: bool) -> Self {
         self.enabled = enabled;
         self
@@ -50,7 +73,8 @@ impl HyperlinkButton {
 }
 
 impl RenderOnce for HyperlinkButton {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        self.enabled &= self.command.as_ref().is_none_or(|cmd| cmd.can_execute(cx));
         let key = anim_key(&self.id);
         let colors = cx.fluent_theme().colors.clone();
         let st = FluentAnimator::step_control_states(key, self.enabled, false, false, window, cx);
@@ -92,24 +116,33 @@ impl RenderOnce for HyperlinkButton {
             .text_color(fg)
             .flex_shrink_0();
 
-        if self.enabled {
-            let url = self.url.clone();
-            let on_click = self.on_click;
-            el = click_target(el, key, window, cx)
-                .role(Role::Link)
-                .cursor_pointer()
-                .on_click(move |_, w, cx| {
-                    if let Some(ref u) = url {
-                        if !u.is_empty() {
-                            cx.open_url(u.as_ref());
-                        }
-                    }
-                    if let Some(ref cb) = on_click {
-                        cb(w, cx);
-                    }
-                });
+        el = el.role(Role::Link);
+        if !self.label.is_empty() {
+            el = el.aria_label(self.label.clone())
         }
-        let mut label_el = div().child(self.label);
+        if self.enabled {
+            let activation = super::button::Activation {
+                key,
+                focus: self.focus,
+                mode: self.click_mode,
+                command: self.command,
+                callback: Some(Rc::new(move |w, cx| {
+                    if let Some(url) = self.url.as_ref().filter(|s| !s.is_empty()) {
+                        cx.open_url(url.as_ref())
+                    }
+                    if let Some(cb) = &self.on_click {
+                        cb(w, cx)
+                    }
+                })),
+            };
+            el = activation.bind(el.cursor_pointer(), None, window, cx)
+        } else {
+            el = el.a11y_synthetic_children(|s| s.parent_node().set_disabled())
+        }
+        let mut label_el = div().child(
+            self.content
+                .unwrap_or_else(|| self.label.into_any_element()),
+        );
         if self.enabled {
             label_el = label_el.underline();
         }

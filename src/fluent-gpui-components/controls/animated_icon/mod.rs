@@ -73,6 +73,9 @@ pub struct AnimatedIcon {
     enabled: bool,
     checked: Option<bool>,
     pressed: Option<bool>,
+    fallback: Option<SharedString>,
+    mirror: bool,
+    direction: crate::FlowDirection,
 }
 
 pub fn animated_icon(id: impl Into<ElementId>, source: AnimatedIconSource) -> AnimatedIcon {
@@ -89,6 +92,9 @@ impl AnimatedIcon {
             enabled: true,
             checked: None,
             pressed: None,
+            fallback: None,
+            mirror: false,
+            direction: Default::default(),
         }
     }
     pub fn size(mut self, size: f32) -> Self {
@@ -101,6 +107,18 @@ impl AnimatedIcon {
     }
     pub fn enabled(mut self, enabled: bool) -> Self {
         self.enabled = enabled;
+        self
+    }
+    pub fn fallback_icon_source(mut self, icon: impl Into<SharedString>) -> Self {
+        self.fallback = Some(icon.into());
+        self
+    }
+    pub fn mirrored_when_right_to_left(mut self, enabled: bool) -> Self {
+        self.mirror = enabled;
+        self
+    }
+    pub fn flow_direction(mut self, direction: crate::FlowDirection) -> Self {
+        self.direction = direction;
         self
     }
     pub fn checked(mut self, checked: bool) -> Self {
@@ -193,6 +211,15 @@ impl AnimatedIcon {
         let animator = FluentAnimator::global(cx);
         let now = animator.now();
         let animate = self.enabled && animator.animations_enabled();
+        let mirrored = self.mirror && self.direction == crate::FlowDirection::Rtl;
+        if !animate && let Some(glyph) = &self.fallback {
+            return font_icon(glyph.clone())
+                .size(self.size)
+                .color(color)
+                .mirror_rtl(self.mirror)
+                .flow_direction(self.direction)
+                .into_any_element();
+        }
         if !self.enabled {
             s.clicked = None;
             s.press = Default::default();
@@ -221,7 +248,7 @@ impl AnimatedIcon {
                     };
                     down_icon(chevron::down_bounce_offset(frame), color, size)
                 } else {
-                    self.source.draw(pose, color, size)
+                    self.source.draw(pose, color, size, mirrored)
                 }
             }
             Copy => copy::render(elapsed, size, color, window, cx),
@@ -237,7 +264,7 @@ impl AnimatedIcon {
                 if running {
                     FluentAnimator::schedule_frame(window, cx);
                 }
-                chevrons::arrow(angle, offset, color, size)
+                chevrons::arrow(if mirrored { -angle } else { angle }, offset, color, size)
             }
             ChevronUpDown => {
                 let state = match (checked, pressed) {
@@ -317,7 +344,7 @@ impl AnimatedIconSource {
         button.child(icon)
     }
     pub(crate) fn disabled(self, color: Hsla) -> AnyElement {
-        self.draw(navigation::Pose::Rest, color, 16.0)
+        self.draw(navigation::Pose::Rest, color, 16.0, false)
     }
 }
 

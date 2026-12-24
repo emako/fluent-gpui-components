@@ -1,6 +1,6 @@
 use gpui::{
-    App, ElementId, Hsla, IntoElement, PathBuilder, RenderOnce, Styled, Window, canvas, div, point,
-    px,
+    App, ElementId, Hsla, InteractiveElement, IntoElement, ParentElement, PathBuilder, RenderOnce,
+    Styled, Window, canvas, div, point, px,
 };
 
 use crate::controls::progress_bar::{ProgressStore, progress_unit};
@@ -190,6 +190,8 @@ fn paint_round_arc(
 ///   themes, and `.active(bool)` support matching `inactive`.
 #[derive(IntoElement)]
 pub struct ProgressRing {
+    accessible_name: Option<gpui::SharedString>,
+    settings: Option<crate::TemplateSettingsHandle<ProgressRingTemplateSettings>>,
     id: ElementId,
     value: f32,
     min_value: f32,
@@ -199,11 +201,24 @@ pub struct ProgressRing {
     size: f32,
     stroke_width: Option<f32>,
     color: Option<Hsla>,
+    determinate_source: Option<crate::AnimatedVisualSource>,
+    indeterminate_source: Option<crate::AnimatedVisualSource>,
 }
 
 impl ProgressRing {
+    /// Publish the computed template values for the mounted control.
+    pub fn template_settings(
+        mut self,
+        handle: crate::TemplateSettingsHandle<ProgressRingTemplateSettings>,
+    ) -> Self {
+        self.settings = Some(handle);
+        self
+    }
+
     pub fn new() -> Self {
         Self {
+            settings: None,
+            accessible_name: None,
             id: ElementId::Name("fluent-progress-ring".into()),
             value: 0.0,
             min_value: 0.0,
@@ -213,9 +228,15 @@ impl ProgressRing {
             size: RING_DEFAULT_SIZE,
             stroke_width: None,
             color: None,
+            determinate_source: None,
+            indeterminate_source: None,
         }
     }
 
+    pub fn accessible_name(mut self, label: impl Into<gpui::SharedString>) -> Self {
+        self.accessible_name = Some(label.into());
+        self
+    }
     pub fn id(mut self, id: impl Into<ElementId>) -> Self {
         self.id = id.into();
         self
@@ -237,6 +258,19 @@ impl ProgressRing {
         self
     }
 
+    /// Use WinUI's 0–100 range without changing the normalized range of existing callers.
+    pub fn percentage(self, value: f32) -> Self {
+        self.range(0., 100.).value(value)
+    }
+
+    pub fn fraction(&self) -> f32 {
+        let span = self.max_value - self.min_value;
+        if span > 0. {
+            progress_unit((self.value - self.min_value) / span)
+        } else {
+            0.
+        }
+    }
     pub fn value(mut self, value: f32) -> Self {
         self.value = value;
         self.indeterminate = false;
@@ -263,6 +297,14 @@ impl ProgressRing {
         self
     }
 
+    pub fn determinate_source(mut self, source: crate::AnimatedVisualSource) -> Self {
+        self.determinate_source = Some(source);
+        self
+    }
+    pub fn indeterminate_source(mut self, source: crate::AnimatedVisualSource) -> Self {
+        self.indeterminate_source = Some(source);
+        self
+    }
     pub fn color(mut self, color: Hsla) -> Self {
         self.color = Some(color);
         self
@@ -285,6 +327,20 @@ impl RenderOnce for ProgressRing {
         let now = FluentAnimator::global(cx).now();
         let animate = FluentAnimator::global(cx).animations_enabled();
 
+        let diameter = size * 0.1 + if size <= 40. { 1. } else { 0. };
+        if let Some(settings) = &self.settings {
+            settings.publish(
+                key,
+                ProgressRingTemplateSettings {
+                    ellipse_diameter: diameter,
+                    ellipse_offset: size * 0.5 - diameter,
+                    max_side_length: size,
+                    progress: self.fraction(),
+                    indeterminate: self.indeterminate,
+                },
+                window,
+            );
+        }
         if !self.active {
             let store = ProgressStore::ensure(cx);
             store
@@ -301,14 +357,8 @@ impl RenderOnce for ProgressRing {
         } else {
             RING_DETERMINATE
         };
-        let range = self.max_value - self.min_value;
-        let target = if range > 0.0 {
-            progress_unit((self.value - self.min_value) / range)
-        } else {
-            0.0
-        };
-
-        let (arc, keep_animating) = {
+        let target = self.fraction();
+        let (arc, keep_animating, progress) = {
             let store = ProgressStore::ensure(cx);
             let entry = store.rings.entry(key).or_default();
             entry.vstate.update(state, now);
@@ -323,7 +373,16 @@ impl RenderOnce for ProgressRing {
                 if let Some(sw) = self.stroke_width {
                     a.stroke = sw;
                 }
-                (a, animate)
+                let duration = self
+                    .indeterminate_source
+                    .as_ref()
+                    .map_or(1., |v| v.duration.as_secs_f64());
+                let progress = if animate && duration > 0. {
+                    (phase / duration).fract()
+                } else {
+                    0.5
+                };
+                (a, animate && duration > 0., progress)
             } else {
                 let (shown, active) =
                     step_ring_determinate_tween(&mut entry.tween, target, now, animate);
@@ -334,7 +393,7 @@ impl RenderOnce for ProgressRing {
                     radius: 14.16 * size / 32.0,
                     stroke: self.stroke_width.unwrap_or(2.655 * size / 32.0),
                 };
-                (a, active)
+                (a, active, f64::from(shown))
             }
         };
 
@@ -342,33 +401,75 @@ impl RenderOnce for ProgressRing {
             FluentAnimator::schedule_frame(window, cx);
         }
 
-        canvas(
-            |_bounds, _window, _cx| (),
-            move |bounds, _, window, _cx| {
-                let bw = f32::from(bounds.size.width);
-                let bh = f32::from(bounds.size.height);
-                let cx_pt = f32::from(bounds.origin.x) + bw * 0.5;
-                let cy_pt = f32::from(bounds.origin.y) + bh * 0.5;
-                let max_r = (bw.min(bh) - arc.stroke) * 0.5;
-                let r = arc.radius.min(max_r);
-                let sweep_deg = (arc.to - arc.from) * 360.0;
-                let start_deg = arc.from * 360.0 + arc.rotation - 90.0;
-                paint_round_arc(
-                    cx_pt,
-                    cy_pt,
-                    r,
-                    arc.stroke,
-                    start_deg,
-                    sweep_deg,
-                    stroke_color,
+        let source = if self.indeterminate {
+            self.indeterminate_source
+        } else {
+            self.determinate_source
+        };
+        let info = super::accessibility::NumericValue {
+            name: self.accessible_name,
+            enabled: true,
+            min: self.min_value.into(),
+            max: self.max_value.into(),
+            value: (!self.indeterminate).then_some(self.value.into()),
+            step: 0.,
+        };
+        let node = info
+            .bind(gpui::div().id(self.id), gpui::Role::ProgressIndicator, None)
+            .flex_shrink_0();
+        let node = node.size(px(size));
+        if let Some(source) = source.filter(|s| s.valid()) {
+            return node
+                .child(source.draw(
+                    crate::AnimatedVisualFrame {
+                        progress,
+                        size: gpui::size(px(size), px(size)),
+                        foreground: stroke_color,
+                    },
+                    crate::ImageStretch::Uniform,
                     window,
-                );
-            },
+                    cx,
+                ))
+                .into_any_element();
+        }
+        node.child(
+            canvas(
+                |_bounds, _window, _cx| (),
+                move |bounds, _, window, _cx| {
+                    let bw = f32::from(bounds.size.width);
+                    let bh = f32::from(bounds.size.height);
+                    let cx_pt = f32::from(bounds.origin.x) + bw * 0.5;
+                    let cy_pt = f32::from(bounds.origin.y) + bh * 0.5;
+                    let max_r = (bw.min(bh) - arc.stroke) * 0.5;
+                    let r = arc.radius.min(max_r);
+                    let sweep_deg = (arc.to - arc.from) * 360.0;
+                    let start_deg = arc.from * 360.0 + arc.rotation - 90.0;
+                    paint_round_arc(
+                        cx_pt,
+                        cy_pt,
+                        r,
+                        arc.stroke,
+                        start_deg,
+                        sweep_deg,
+                        stroke_color,
+                        window,
+                    );
+                },
+            )
+            .size(px(size))
+            .flex_shrink_0(),
         )
-        .size(px(size))
-        .flex_shrink_0()
         .into_any_element()
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ProgressRingTemplateSettings {
+    pub ellipse_diameter: f32,
+    pub ellipse_offset: f32,
+    pub max_side_length: f32,
+    pub progress: f32,
+    pub indeterminate: bool,
 }
 
 pub fn progress_ring() -> ProgressRing {

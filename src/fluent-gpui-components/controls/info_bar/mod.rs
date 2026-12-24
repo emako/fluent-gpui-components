@@ -1,17 +1,18 @@
-use std::collections::HashMap;
+use crate::controls::callbacks::{UiEvent, UiGuard};
+use gpui::Refineable;
+use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, Bounds, Corners, Edges, ElementId, FocusHandle, FontWeight, Global, Hsla,
-    InteractiveElement, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, MouseUpEvent,
-    ParentElement, PathBuilder, Pixels, RenderOnce, SharedString, StatefulInteractiveElement,
-    Styled, Window, canvas, div, point, px, relative,
+    AnyElement, App, Bounds, Corners, Edges, ElementId, FontWeight, Hsla, InteractiveElement,
+    IntoElement, ParentElement, PathBuilder, Pixels, RenderOnce, SharedString,
+    StatefulInteractiveElement, Styled, Window, canvas, div, point, px, relative,
 };
 
-use crate::controls::interaction::{control_hover_press, focus_ring_overlay};
+use crate::controls::interaction::{click_target, control_hover_press};
 use crate::controls::primitives::inner_border_surface_layer;
 use crate::icon::font_icon;
-use crate::motion::{FluentAnimator, anim_key};
+use crate::motion::anim_key;
 use crate::theme::{ActiveFluentTheme, metrics};
 
 /// InfoBar severity matching `FluxInfoBarSeverity` / `oxent::InfoBarSeverity`.
@@ -24,6 +25,11 @@ pub enum InfoBarSeverity {
     Error,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InfoBarCloseReason {
+    CloseButton,
+    Programmatic,
+}
 type CloseHandler = Rc<dyn Fn(&mut Window, &mut App)>;
 
 // Exact WinUI 3 / `vendor/fluxent` InfoBar metrics
@@ -43,41 +49,10 @@ const IB_CLOSE_SIZE: f32 = 38.0;
 const IB_CLOSE_MARGIN: f32 = 5.0;
 const IB_CLOSE_FONT: f32 = 16.0;
 
-struct InfoBarState {
-    focus_handle: FocusHandle,
-    was_focused: bool,
-    keyboard_focus: bool,
-}
-
-impl InfoBarState {
-    fn new(cx: &mut App) -> Self {
-        Self {
-            focus_handle: cx.focus_handle(),
-            was_focused: false,
-            keyboard_focus: false,
-        }
-    }
-}
-
 #[derive(Default)]
-struct InfoBarStore {
-    states: HashMap<u64, InfoBarState>,
-}
-
-impl Global for InfoBarStore {}
-
-impl InfoBarStore {
-    fn with_state<R>(key: u64, cx: &mut App, f: impl FnOnce(&mut InfoBarState) -> R) -> R {
-        if cx.try_global::<Self>().is_none() {
-            cx.set_global(Self::default());
-        }
-        if !cx.global::<Self>().states.contains_key(&key) {
-            let st = InfoBarState::new(cx);
-            cx.global_mut::<Self>().states.insert(key, st);
-        }
-        let st = cx.global_mut::<Self>().states.get_mut(&key).unwrap();
-        f(st)
-    }
+struct InfoBarState {
+    requested: Cell<bool>,
+    visible: Cell<bool>,
 }
 
 /// Paint a filled disc centered at `(cx, cy)` with radius `r`.
@@ -264,6 +239,15 @@ pub struct InfoBar {
     closable: bool,
     action: Option<AnyElement>,
     on_close: Option<CloseHandler>,
+    close_click: Option<CloseHandler>,
+    icon: Option<AnyElement>,
+    icon_visible: bool,
+    content: Option<AnyElement>,
+    on_closing: Option<UiGuard<InfoBarCloseReason>>,
+    on_closed: Option<UiEvent<InfoBarCloseReason>>,
+    on_opened: Option<CloseHandler>,
+    close_style: Option<gpui::StyleRefinement>,
+    close_command: Option<crate::FluentCommand>,
 }
 
 impl InfoBar {
@@ -273,13 +257,68 @@ impl InfoBar {
             title: title.into(),
             message: SharedString::default(),
             severity: InfoBarSeverity::Informational,
-            open: true,
-            closable: false,
+            open: false,
+            closable: true,
+            icon: None,
+            icon_visible: true,
+            content: None,
+            on_opened: None,
+            on_closing: None,
+            on_closed: None,
+            close_style: None,
+            close_command: None,
             action: None,
             on_close: None,
+            close_click: None,
         }
     }
 
+    pub fn icon(mut self, icon: impl IntoElement) -> Self {
+        self.icon = Some(icon.into_any_element());
+        self
+    }
+    pub fn template_settings(&self) -> InfoBarTemplateSettings {
+        InfoBarTemplateSettings {
+            severity: self.severity,
+            icon_visible: self.icon_visible,
+            custom_icon: self.icon_visible && self.icon.is_some(),
+        }
+    }
+    pub fn icon_visible(mut self, show: bool) -> Self {
+        self.icon_visible = show;
+        self
+    }
+    pub fn content(mut self, content: impl IntoElement) -> Self {
+        self.content = Some(content.into_any_element());
+        self
+    }
+    pub fn on_opened(mut self, f: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.on_opened = Some(Rc::new(f));
+        self
+    }
+    /// Return false to cancel a close-button request.
+    pub fn on_closing(
+        mut self,
+        f: impl Fn(InfoBarCloseReason, &mut Window, &mut App) -> bool + 'static,
+    ) -> Self {
+        self.on_closing = Some(Rc::new(f));
+        self
+    }
+    pub fn on_closed(
+        mut self,
+        f: impl Fn(InfoBarCloseReason, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_closed = Some(Rc::new(f));
+        self
+    }
+    pub fn close_button_style(mut self, style: gpui::StyleRefinement) -> Self {
+        self.close_style = Some(style);
+        self
+    }
+    pub fn close_button_command(mut self, c: crate::FluentCommand) -> Self {
+        self.close_command = Some(c);
+        self
+    }
     pub fn message(mut self, msg: impl Into<SharedString>) -> Self {
         self.message = msg.into();
         self
@@ -305,8 +344,13 @@ impl InfoBar {
         self
     }
 
+    /// Fired before the close request, including a request that is vetoed.
+    pub fn on_close_button_click(mut self, f: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.close_click = Some(Rc::new(f));
+        self
+    }
+    /// Called after a close-button request has been accepted.
     pub fn on_close(mut self, f: impl Fn(&mut Window, &mut App) + 'static) -> Self {
-        self.closable = true;
         self.on_close = Some(Rc::new(f));
         self
     }
@@ -314,10 +358,44 @@ impl InfoBar {
 
 impl RenderOnce for InfoBar {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        if !self.open {
+        let life = window
+            .use_keyed_state(("infobar", anim_key(&self.id)), cx, |_, _| {
+                Rc::new(InfoBarState::default())
+            })
+            .read(cx)
+            .clone();
+        if life.requested.replace(self.open) != self.open {
+            if self.open {
+                if !life.visible.replace(true)
+                    && let Some(cb) = self.on_opened
+                {
+                    window.defer(cx, move |w, cx| cb(w, cx));
+                }
+            } else if life.visible.get() {
+                // A callback can update the view model, so ask outside render.
+                let state = Rc::downgrade(&life);
+                let guard = self.on_closing.clone();
+                let closed = self.on_closed.clone();
+                window.defer(cx, move |w, cx| {
+                    let Some(life) = state.upgrade() else { return };
+                    let reason = InfoBarCloseReason::Programmatic;
+                    if life.requested.get()
+                        || !life.visible.get()
+                        || guard.is_some_and(|f| !f(reason, w, cx))
+                    {
+                        return;
+                    }
+                    life.visible.set(false);
+                    if let Some(f) = closed {
+                        f(reason, w, cx)
+                    }
+                    w.refresh();
+                });
+            }
+        }
+        if !life.visible.get() {
             return div().into_any_element();
         }
-
         let colors = cx.fluent_theme().colors.clone();
         let pal = match self.severity {
             InfoBarSeverity::Informational => colors.info_informational,
@@ -326,28 +404,49 @@ impl RenderOnce for InfoBar {
             InfoBarSeverity::Error => colors.info_error,
         };
 
-        let key = anim_key(&self.id);
         let close_id = ElementId::Name(format!("{}-close", self.id).into());
         let close_key = anim_key(&close_id);
         let severity = self.severity;
-        let on_close = self.on_close;
-
-        let (focus_handle, show_close_focus) = if self.closable {
-            InfoBarStore::with_state(key, cx, |st| {
-                let is_focused = st.focus_handle.is_focused(window);
-                if is_focused && !st.was_focused {
-                    st.keyboard_focus = true;
-                } else if !is_focused {
-                    st.keyboard_focus = false;
-                }
-                st.was_focused = is_focused;
-                let show = is_focused && st.keyboard_focus;
-                (Some(st.focus_handle.clone()), show)
-            })
-        } else {
-            (None, false)
+        let can_close = self
+            .close_command
+            .as_ref()
+            .is_none_or(|c| c.can_execute(cx));
+        let on_close = move |_: &gpui::ClickEvent, w: &mut Window, cx: &mut App| {
+            if !life.visible.get()
+                || self
+                    .close_command
+                    .as_ref()
+                    .is_some_and(|c| !c.can_execute(cx))
+            {
+                return;
+            }
+            let reason = InfoBarCloseReason::CloseButton;
+            if let Some(cb) = &self.close_click {
+                cb(w, cx)
+            }
+            if self
+                .on_closing
+                .as_ref()
+                .is_some_and(|cb| !cb(reason, w, cx))
+            {
+                return;
+            }
+            if self
+                .close_command
+                .as_ref()
+                .is_some_and(|cmd| !cmd.execute(w, cx))
+            {
+                return;
+            }
+            life.visible.set(false);
+            if let Some(cb) = &self.on_close {
+                cb(w, cx)
+            }
+            if let Some(cb) = self.on_closed.clone() {
+                w.defer(cx, move |w, cx| cb(reason, w, cx))
+            }
+            w.refresh();
         };
-
         let mut text_block = div()
             .flex_1()
             .min_w(px(0.0))
@@ -375,6 +474,9 @@ impl RenderOnce for InfoBar {
             );
         }
 
+        if let Some(content) = self.content {
+            text_block = text_block.child(content);
+        }
         let icon_el = div()
             .mt(px(IB_ICON_TOP - IB_TEXT_TOP))
             .size(px(IB_ICON_SIZE))
@@ -411,7 +513,10 @@ impl RenderOnce for InfoBar {
                 Corners::all(px(metrics::CORNER_RADIUS)),
                 Edges::all(true),
             ))
-            .child(icon_el)
+            .children(
+                self.icon_visible
+                    .then(|| self.icon.unwrap_or_else(|| icon_el.into_any_element())),
+            )
             .child(text_block);
 
         if let Some(action) = self.action {
@@ -420,7 +525,9 @@ impl RenderOnce for InfoBar {
 
         if self.closable {
             let (close_hovered, close_pressed) = control_hover_press(close_key, cx);
-            let close_bg = if close_hovered && close_pressed {
+            let close_bg = if !can_close {
+                gpui::transparent_black()
+            } else if close_hovered && close_pressed {
                 colors.ctrl_alt_fill_tertiary
             } else if close_hovered {
                 colors.ctrl_alt_fill_secondary
@@ -439,63 +546,33 @@ impl RenderOnce for InfoBar {
                 .flex()
                 .items_center()
                 .justify_center()
-                .on_hover(move |&h, window, cx| {
-                    FluentAnimator::set_hovered(close_key, h, window, cx);
-                })
-                .on_mouse_down(MouseButton::Left, move |_: &MouseDownEvent, window, cx| {
-                    FluentAnimator::set_pressed(close_key, true, window, cx);
-                    InfoBarStore::with_state(key, cx, |st| {
-                        st.keyboard_focus = false;
-                        st.was_focused = true;
-                    });
-                })
-                .on_mouse_up(MouseButton::Left, move |_: &MouseUpEvent, window, cx| {
-                    FluentAnimator::set_pressed(close_key, false, window, cx);
-                    InfoBarStore::with_state(key, cx, |st| {
-                        st.keyboard_focus = false;
-                    });
-                })
-                .on_mouse_up_out(MouseButton::Left, move |_: &MouseUpEvent, window, cx| {
-                    FluentAnimator::set_pressed(close_key, false, window, cx);
-                })
-                .child(
-                    font_icon("Close")
-                        .size(IB_CLOSE_FONT)
-                        .color(colors.text_primary),
-                );
-
-            if let Some(fh) = focus_handle {
-                let on_close_kb = on_close.clone();
-                close_btn = close_btn.track_focus(&fh).tab_stop(true).on_key_down(
-                    move |ev: &KeyDownEvent, window, cx| {
-                        if matches!(ev.keystroke.key.as_str(), "enter" | "space") {
-                            cx.stop_propagation();
-                            if let Some(ref handler) = on_close_kb {
-                                handler(window, cx);
-                            }
-                        }
-                    },
-                );
+                .role(gpui::Role::Button)
+                .aria_label("Close")
+                .child(font_icon("Close").size(IB_CLOSE_FONT).color(if can_close {
+                    colors.text_primary
+                } else {
+                    colors.text_disabled
+                }));
+            if can_close {
+                close_btn = click_target(close_btn, close_key, window, cx)
+                    .absolute()
+                    .on_click(on_close);
             }
-
-            if let Some(handler) = on_close {
-                close_btn = close_btn.on_click(move |_, window, cx| handler(window, cx));
+            if let Some(style) = self.close_style {
+                close_btn.style().refine(&style);
             }
-
-            if show_close_focus {
-                close_btn = close_btn.child(focus_ring_overlay(
-                    metrics::CORNER_RADIUS,
-                    0.0,
-                    colors.focus_stroke_outer,
-                    colors.focus_stroke_inner,
-                ));
-            }
-
             row = row.child(close_btn);
         }
 
         row.into_any_element()
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct InfoBarTemplateSettings {
+    pub severity: InfoBarSeverity,
+    pub icon_visible: bool,
+    pub custom_icon: bool,
 }
 
 pub fn info_bar(id: impl Into<ElementId>, title: impl Into<SharedString>) -> InfoBar {

@@ -18,6 +18,7 @@ use crate::icon::font_icon;
 use crate::motion::{FluentAnimator, anim_key};
 use crate::theme::{ActiveFluentTheme, FluentThemeColors, metrics};
 
+type CrumbTemplate = Rc<dyn Fn(usize, &SharedString) -> AnyElement>;
 type IndexCallback = Rc<dyn Fn(usize, &mut Window, &mut App)>;
 
 // Exact WinUI 3 / `vendor/fluxent` BreadcrumbBar metrics
@@ -143,11 +144,13 @@ fn key_right_target(first_rendered: usize, count: usize, elem: usize) -> Option<
 /// - Keyboard navigation (`Left` / `Right` / `Enter` / `Space` / `Escape`) with keyboard-only focus ring
 #[derive(IntoElement)]
 pub struct BreadcrumbBar {
+    template: Option<CrumbTemplate>,
     id: ElementId,
     items: Vec<SharedString>,
     width: Option<f32>,
     disabled: bool,
     on_select: Option<IndexCallback>,
+    item_event: Option<IndexCallback>,
 }
 
 impl BreadcrumbBar {
@@ -159,11 +162,32 @@ impl BreadcrumbBar {
             id: id.into(),
             items: items.into_iter().map(Into::into).collect(),
             width: None,
+            template: None,
             disabled: false,
             on_select: None,
+            item_event: None,
         }
     }
 
+    pub fn item_template<E: IntoElement>(
+        mut self,
+        f: impl Fn(usize, &SharedString) -> E + 'static,
+    ) -> Self {
+        self.template = Some(Rc::new(move |i, item| f(i, item).into_any_element()));
+        self
+    }
+    pub fn on_item_clicked(
+        mut self,
+        f: impl Fn(usize, SharedString, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        let items = self.items.clone();
+        self.item_event = Some(Rc::new(move |i, w, cx| {
+            if let Some(item) = items.get(i) {
+                f(i, item.clone(), w, cx)
+            }
+        }));
+        self
+    }
     pub fn width(mut self, width: f32) -> Self {
         self.width = Some(width);
         self
@@ -250,7 +274,8 @@ impl RenderOnce for BreadcrumbBar {
             0
         };
 
-        let on_select = self.on_select.clone();
+        let on_select =
+            crate::controls::callbacks::combine_indices(self.on_select, self.item_event);
         let mut row = div()
             .id(self.id)
             .relative()
@@ -258,7 +283,7 @@ impl RenderOnce for BreadcrumbBar {
             .flex()
             .items_center()
             .overflow_hidden()
-            .track_focus(&focus_handle);
+            .track_focus(&focus_handle.clone().tab_stop(!disabled));
 
         // Always fill the available container width (or explicit `.width(w)`) so measuring the
         // bar's bounds reflects the parent's available width without shrink-to-fit feedback.
@@ -421,7 +446,11 @@ impl RenderOnce for BreadcrumbBar {
                     .font_weight(FontWeight::NORMAL)
                     .text_color(fg)
                     .whitespace_nowrap()
-                    .child(self.items[elem - 1].clone());
+                    .child(if let Some(f) = &self.template {
+                        f(elem - 1, &self.items[elem - 1])
+                    } else {
+                        self.items[elem - 1].clone().into_any_element()
+                    });
             }
 
             if elem_focused {
@@ -517,6 +546,7 @@ impl RenderOnce for BreadcrumbBar {
             effective_flyout_open,
             first_rendered,
             &self.items,
+            &self.template,
             keyboard_focus,
             focus_handle,
             flyout_focus,
@@ -541,6 +571,7 @@ fn render_breadcrumb_flyout(
     effective_flyout_open: bool,
     first_rendered: usize,
     items: &[SharedString],
+    template: &Option<CrumbTemplate>,
     keyboard_focus: bool,
     bar_fh: FocusHandle,
     flyout_focus: FocusHandle,
@@ -647,7 +678,11 @@ fn render_breadcrumb_flyout(
             })
             .hover(move |s| s.bg(hover_bg))
             .active(move |s| s.bg(active_bg))
-            .child(items[orig_idx].clone())
+            .child(if let Some(f) = template {
+                f(orig_idx, &items[orig_idx])
+            } else {
+                items[orig_idx].clone().into_any_element()
+            })
             .on_mouse_down(MouseButton::Left, move |_, _, cx| {
                 cx.stop_propagation();
             })

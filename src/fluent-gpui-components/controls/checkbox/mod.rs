@@ -1,3 +1,4 @@
+use crate::controls::callbacks::UiEvent;
 use std::rc::Rc;
 
 use gpui::{
@@ -5,7 +6,6 @@ use gpui::{
     StatefulInteractiveElement, Styled, Toggled, Window, div, px,
 };
 
-use crate::controls::interaction::click_target;
 use crate::motion::{FluentAnimator, anim_key, lerp_color};
 use crate::theme::{ActiveFluentTheme, metrics};
 
@@ -27,8 +27,53 @@ impl CheckState {
         }
     }
 
+    pub fn next(self, three_state: bool) -> Self {
+        match (self, three_state) {
+            (Self::Unchecked, _) => Self::Checked,
+            (Self::Checked, true) => Self::Indeterminate,
+            (Self::Indeterminate, false) => Self::Checked,
+            _ => Self::Unchecked,
+        }
+    }
+    pub(crate) fn toggled(self) -> Toggled {
+        match self {
+            Self::Unchecked => Toggled::False,
+            Self::Checked => Toggled::True,
+            Self::Indeterminate => Toggled::Mixed,
+        }
+    }
     pub fn is_checked(self) -> bool {
         matches!(self, CheckState::Checked)
+    }
+}
+
+/// State events are raised after a *committed* change, unlike a click
+/// or a request to update a controlled state.
+#[derive(Default)]
+pub(super) struct CheckEvents {
+    pub checked: Option<super::callbacks::UiAction>,
+    pub unchecked: Option<super::callbacks::UiAction>,
+    pub indeterminate: Option<super::callbacks::UiAction>,
+}
+impl CheckEvents {
+    pub fn observe(self, key: u64, current: CheckState, w: &mut Window, cx: &mut App) {
+        let previous = w
+            .use_keyed_state(("button-checked", key), cx, |_, _| {
+                std::cell::Cell::new(current)
+            })
+            .read(cx)
+            .replace(current);
+        if current == previous {
+            return;
+        }
+        let callback = match current {
+            CheckState::Checked => self.checked,
+            CheckState::Unchecked => self.unchecked,
+            CheckState::Indeterminate => self.indeterminate,
+        };
+        if let Some(cb) = callback {
+            w.defer(cx, move |w, cx| cb(w, cx))
+        }
     }
 }
 
@@ -39,25 +84,71 @@ impl CheckState {
 #[derive(IntoElement)]
 pub struct CheckBox {
     id: ElementId,
+    click_mode: crate::ClickMode,
+    content: Option<gpui::AnyElement>,
+    focus: Option<gpui::FocusHandle>,
+    events: super::checkbox::CheckEvents,
+    click: Option<super::callbacks::UiAction>,
     label: SharedString,
     state: CheckState,
     three_state: bool,
     enabled: bool,
-    on_change: Option<Rc<dyn Fn(CheckState, &mut Window, &mut App)>>,
+    command: Option<crate::FluentCommand>,
+    on_change: Option<UiEvent<CheckState>>,
+    change_bool: Option<UiEvent<bool>>,
 }
 
 impl CheckBox {
     pub fn new(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Self {
         Self {
             id: id.into(),
+            click_mode: Default::default(),
+            content: None,
+            focus: None,
+            events: Default::default(),
+            click: None,
             label: label.into(),
             state: CheckState::Unchecked,
             three_state: false,
             enabled: true,
+            command: None,
             on_change: None,
+            change_bool: None,
         }
     }
 
+    pub fn click_mode(mut self, mode: crate::ClickMode) -> Self {
+        self.click_mode = mode;
+        self
+    }
+    pub fn content(mut self, content: impl IntoElement) -> Self {
+        self.content = Some(content.into_any_element());
+        self
+    }
+    pub fn focus_handle(mut self, handle: gpui::FocusHandle) -> Self {
+        self.focus = Some(handle);
+        self
+    }
+    pub fn on_click(mut self, f: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.click = Some(Rc::new(f));
+        self
+    }
+    pub fn on_checked(mut self, f: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.events.checked = Some(Rc::new(f));
+        self
+    }
+    pub fn on_unchecked(mut self, f: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.events.unchecked = Some(Rc::new(f));
+        self
+    }
+    pub fn on_indeterminate(mut self, f: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.events.indeterminate = Some(Rc::new(f));
+        self
+    }
+    pub fn command(mut self, c: crate::FluentCommand) -> Self {
+        self.command = Some(c);
+        self
+    }
     pub fn checked(mut self, checked: bool) -> Self {
         self.state = CheckState::from_bool(checked);
         self
@@ -79,7 +170,7 @@ impl CheckBox {
     }
 
     pub fn on_change(mut self, f: impl Fn(bool, &mut Window, &mut App) + 'static) -> Self {
-        self.on_change = Some(Rc::new(move |st, w, cx| f(st.is_checked(), w, cx)));
+        self.change_bool = Some(Rc::new(f));
         self
     }
 
@@ -93,7 +184,8 @@ impl CheckBox {
 }
 
 impl RenderOnce for CheckBox {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        self.enabled &= self.command.as_ref().is_none_or(|c| c.can_execute(cx));
         let key = anim_key(&self.id);
         let colors = cx.fluent_theme().colors.clone();
         let filled = self.state != CheckState::Unchecked;
@@ -152,18 +244,7 @@ impl RenderOnce for CheckBox {
             colors.text_disabled
         };
 
-        let next = if self.three_state {
-            match self.state {
-                CheckState::Unchecked => CheckState::Checked,
-                CheckState::Checked => CheckState::Indeterminate,
-                CheckState::Indeterminate => CheckState::Unchecked,
-            }
-        } else if self.state == CheckState::Checked {
-            CheckState::Unchecked
-        } else {
-            CheckState::Checked
-        };
-
+        let next = self.state.next(self.three_state);
         let is_indet = self.state == CheckState::Indeterminate;
         let check_canvas = crate::controls::animated_icon::accept(
             metrics::CHECKBOX_SIZE,
@@ -192,26 +273,40 @@ impl RenderOnce for CheckBox {
             .gap(px(metrics::CHECKBOX_GAP))
             .child(box_el);
 
+        self.events.observe(key, self.state, window, cx);
+        root = root.role(Role::CheckBox).aria_toggled(self.state.toggled());
         if !self.label.is_empty() {
+            root = root.aria_label(self.label.clone());
+        }
+        if self.content.is_some() || !self.label.is_empty() {
             root = root.child(
-                div()
-                    .text_size(px(14.0))
-                    .text_color(label_fg)
-                    .child(self.label),
+                div().text_size(px(14.)).text_color(label_fg).child(
+                    self.content
+                        .unwrap_or_else(|| self.label.into_any_element()),
+                ),
             );
         }
-
         if self.enabled {
-            root = click_target(root, key, window, cx)
-                .role(Role::CheckBox)
-                .aria_toggled(match self.state {
-                    CheckState::Unchecked => Toggled::False,
-                    CheckState::Checked => Toggled::True,
-                    CheckState::Indeterminate => Toggled::Mixed,
-                });
-            if let Some(cb) = self.on_change {
-                root = root.on_click(move |_, w, cx| cb(next, w, cx));
-            }
+            let activation = super::button::Activation {
+                key,
+                focus: self.focus,
+                mode: self.click_mode,
+                command: self.command,
+                callback: Some(Rc::new(move |w, cx| {
+                    if let Some(cb) = &self.change_bool {
+                        cb(next.is_checked(), w, cx)
+                    }
+                    if let Some(cb) = &self.on_change {
+                        cb(next, w, cx)
+                    }
+                    if let Some(cb) = &self.click {
+                        cb(w, cx)
+                    }
+                })),
+            };
+            root = activation.bind(root, None, window, cx);
+        } else {
+            root = root.a11y_synthetic_children(|s| s.parent_node().set_disabled());
         }
         root
     }

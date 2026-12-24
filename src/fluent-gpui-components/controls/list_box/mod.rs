@@ -1,10 +1,15 @@
+use crate::controls::callbacks::UiEvent;
+use crate::{
+    ListSelectionMode, SelectionChanged, SelectionModel,
+    controls::selection::{ChoiceBinding, ChoiceConfig, SelectionHandler},
+};
 use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, ElementId, FocusHandle, FontWeight, Global, Hsla, InteractiveElement,
-    IntoElement, KeyDownEvent, MouseButton, ParentElement, RenderOnce, SharedString,
-    StatefulInteractiveElement, Styled, Window, div, px,
+    AnyElement, App, ElementId, FocusHandle, FontWeight, Global, InteractiveElement, IntoElement,
+    KeyDownEvent, MouseButton, ParentElement, RenderOnce, SharedString, StatefulInteractiveElement,
+    Styled, Window, div, px,
 };
 
 use crate::controls::list_view::{ListItemState, ListItemStyle, step_selection_pill_progress};
@@ -154,16 +159,26 @@ enum ListBoxHeight {
 /// WinUI 3 `ListBox` inline list control ported from `vendor/fluxent`
 /// (`flux_listbox_record`, `listbox_item_fill`, `list_item_apply_chrome`).
 ///
-/// Unlike `ListView`, `ListBox` has no selection indicator pill: in standard
-/// mode rows are flush full-width rectangles inside a rounded `list_box_bg`
-/// surface, and selection fills the row with `accent_default` at WinUI's
-/// 0.6 / 0.8 / 0.9 opacities (`0x99` / `0xcc` / `0xe6`).
+/// Standard rows use neutral fills with the shared animated selection indicator.
 ///
 /// Supports plain text items (`ListBox::new` / `list_box`), arbitrary custom
 /// row elements (`ListBox::with_items` / `list_box_items`), and fully
 /// custom-styled state-aware rows (`ListBox::custom` / `list_box_custom`).
 #[derive(IntoElement)]
 pub struct ListBox {
+    name: Option<SharedString>,
+    item_name: Option<Rc<dyn Fn(usize) -> SharedString>>,
+    cursor: Option<crate::CurrentItem>,
+    key_changed: Option<SelectionHandler<SharedString>>,
+    scroll_request: Option<usize>,
+    controlled: bool,
+    keys: Option<Rc<crate::controls::items_repeater::ItemKeys>>,
+    mode: ListSelectionMode,
+    enabled: bool,
+    follows_focus: bool,
+    model: Option<SelectionModel>,
+    changed: Option<SelectionHandler>,
+    on_click: Option<UiEvent<usize>>,
     id: ElementId,
     items: ListBoxItems,
     selected: Option<usize>,
@@ -179,6 +194,34 @@ pub struct ListBox {
 }
 
 impl ListBox {
+    /// Keep the source shared and build only visible fixed-height rows and
+    /// their overscan. Use from_source for borrowed, content-sized elements.
+    pub fn from_shared_source<T: 'static, E: IntoElement>(
+        id: impl Into<ElementId>,
+        source: Rc<crate::ItemsSourceView<T>>,
+        template: impl Fn(&T) -> E + 'static,
+    ) -> Self {
+        let index = source.index.clone();
+        let mut view = Self::custom(id, source.len(), move |i, _| {
+            template(source.get(i).unwrap())
+        });
+        view.item_height = Some(40.);
+        view.item_style = ListItemStyle::Standard;
+        view.keys = Some(index);
+        view
+    }
+    pub fn from_source<T, E: IntoElement>(
+        id: impl Into<ElementId>,
+        source: &crate::ItemsSourceView<T>,
+        template: impl Fn(&T) -> E,
+    ) -> Self {
+        let mut list = Self::with_items(
+            id,
+            (0..source.len()).map(|i| template(source.get(i).unwrap())),
+        );
+        list.keys = Some(source.index.clone());
+        list
+    }
     pub fn new(
         id: impl Into<ElementId>,
         items: impl IntoIterator<Item = impl Into<SharedString>>,
@@ -187,6 +230,13 @@ impl ListBox {
             id: id.into(),
             items: ListBoxItems::Strings(items.into_iter().map(Into::into).collect()),
             selected: None,
+            scroll_request: None,
+            controlled: false,
+            keys: None,
+            name: None,
+            item_name: None,
+            cursor: None,
+            key_changed: None,
             bordered: true,
             transparent: false,
             height_mode: ListBoxHeight::Auto,
@@ -196,6 +246,12 @@ impl ListBox {
             pad_x: 0.0,
             pad_y: 0.0,
             on_select: None,
+            mode: ListSelectionMode::Single,
+            enabled: true,
+            follows_focus: true,
+            model: None,
+            changed: None,
+            on_click: None,
         }
     }
 
@@ -217,6 +273,13 @@ impl ListBox {
                     .collect(),
             ),
             selected: None,
+            scroll_request: None,
+            controlled: false,
+            keys: None,
+            name: None,
+            item_name: None,
+            cursor: None,
+            key_changed: None,
             bordered: true,
             transparent: false,
             height_mode: ListBoxHeight::Auto,
@@ -226,6 +289,12 @@ impl ListBox {
             pad_x: 0.0,
             pad_y: 0.0,
             on_select: None,
+            mode: ListSelectionMode::Single,
+            enabled: true,
+            follows_focus: true,
+            model: None,
+            changed: None,
+            on_click: None,
         }
     }
 
@@ -247,6 +316,13 @@ impl ListBox {
                 render: Rc::new(move |i, state| item(i, state).into_any_element()),
             },
             selected: None,
+            scroll_request: None,
+            controlled: false,
+            keys: None,
+            name: None,
+            item_name: None,
+            cursor: None,
+            key_changed: None,
             bordered: true,
             transparent: false,
             height_mode: ListBoxHeight::Auto,
@@ -256,10 +332,83 @@ impl ListBox {
             pad_x: 0.0,
             pad_y: 0.0,
             on_select: None,
+            mode: ListSelectionMode::Single,
+            enabled: true,
+            follows_focus: true,
+            model: None,
+            changed: None,
+            on_click: None,
         }
     }
 
+    pub fn enabled(mut self, enabled: bool) -> Self {
+        self.enabled = enabled;
+        self
+    }
+    pub fn accessible_name(mut self, name: impl Into<SharedString>) -> Self {
+        self.name = Some(name.into());
+        self
+    }
+    pub fn item_accessible_name(mut self, f: impl Fn(usize) -> SharedString + 'static) -> Self {
+        self.item_name = Some(Rc::new(f));
+        self
+    }
+    pub fn synchronize_current_item(mut self, current: crate::CurrentItem) -> Self {
+        self.cursor = Some(current);
+        self
+    }
+    pub fn on_selection_keys_changed(
+        mut self,
+        f: impl Fn(crate::SelectionChanged<SharedString>, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.key_changed = Some(Rc::new(f));
+        self
+    }
+    pub fn selection_mode(mut self, mode: ListSelectionMode) -> Self {
+        self.mode = mode;
+        self
+    }
+    pub fn scroll_into_view(mut self, index: usize) -> Self {
+        self.scroll_request = Some(index);
+        self
+    }
+    /// Select by the stable key of an ItemsSourceView rather than by its current position.
+    pub fn selected_key(self, key: &str) -> Self {
+        let index = self.keys.as_ref().and_then(|keys| keys.position(key));
+        self.selected(index)
+    }
+    pub fn selected_keys(self, values: impl IntoIterator<Item = impl AsRef<str>>) -> Self {
+        let indices = values
+            .into_iter()
+            .filter_map(|k| self.keys.as_ref()?.position(k.as_ref()))
+            .collect::<Vec<_>>();
+        self.selected_indices(indices)
+    }
+    pub fn selected_indices(mut self, indices: impl IntoIterator<Item = usize>) -> Self {
+        self.model = Some(SelectionModel::from_indices(usize::MAX, indices));
+        self
+    }
+    pub fn selection_model(mut self, model: SelectionModel) -> Self {
+        self.model = Some(model);
+        self
+    }
+    pub fn single_selection_follows_focus(mut self, enabled: bool) -> Self {
+        self.follows_focus = enabled;
+        self
+    }
+    pub fn on_selection_changed(
+        mut self,
+        f: impl Fn(SelectionChanged, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.changed = Some(Rc::new(f));
+        self
+    }
+    pub fn on_item_click(mut self, f: impl Fn(usize, &mut Window, &mut App) + 'static) -> Self {
+        self.on_click = Some(Rc::new(f));
+        self
+    }
     pub fn selected(mut self, selected: Option<usize>) -> Self {
+        self.controlled = true;
         self.selected = selected;
         self
     }
@@ -347,53 +496,172 @@ impl ListBox {
     }
 }
 
-fn list_accent_alpha(accent: Hsla, alpha: u8) -> Hsla {
-    Hsla {
-        a: alpha as f32 / 255.0,
-        ..accent
-    }
-}
-
 impl RenderOnce for ListBox {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let key = anim_key(&self.id);
         let (focus, hover_item, pressed_item, focused_row, keyboard_focus) =
             ListBoxStore::snapshot(key, cx);
-        let is_kb_focused = focus.is_focused(window) && keyboard_focus;
+        let is_kb_focused = self.enabled && focus.is_focused(window) && keyboard_focus;
 
         let colors = cx.fluent_theme().colors.clone();
         let id_str = self.id.to_string();
         let hover_bg = colors.subtle_fill_secondary;
         let press_bg = colors.subtle_fill_tertiary;
-        let sel_rest_bg = list_accent_alpha(colors.accent_default, 0x99);
-        let sel_hover_bg = list_accent_alpha(colors.accent_default, 0xcc);
-        let sel_press_bg = list_accent_alpha(colors.accent_default, 0xe6);
+        let sel_rest_bg = colors.subtle_fill_secondary;
+        let sel_hover_bg = colors.subtle_fill_tertiary;
+        let sel_press_bg = colors.subtle_fill_secondary;
         let text_primary = colors.text_primary;
         let focus_outer = colors.focus_stroke_outer;
         let focus_inner = colors.focus_stroke_inner;
         let selected = self.selected;
+        let count = self.items.len();
+        let bound = self.model.or_else(|| {
+            (self.cursor.is_none() && self.controlled && self.mode == ListSelectionMode::Single)
+                .then(|| SelectionModel::from_indices(count, selected))
+        });
+        let choices = ChoiceBinding::bind(
+            key,
+            ChoiceConfig {
+                count,
+                mode: self.mode,
+                selected: bound,
+                source: self.keys.clone(),
+                changed: self.changed,
+            }
+            .synchronized(self.cursor),
+            window,
+            cx,
+        );
+        if self.key_changed.is_some() {
+            super::selection::observe_keys(
+                key,
+                choices.snapshot(cx).selected_indices(),
+                self.keys.as_deref(),
+                self.key_changed,
+                window,
+                cx,
+            );
+        }
+        let selected = choices.first_selected(cx);
+        let follows = self.follows_focus || self.mode != ListSelectionMode::Single;
+        let invoke = self.on_click;
         let item_height = self.item_height;
         let item_style = self.item_style;
-        let on_select = self.on_select;
-        let count = self.items.len();
+        let on_select = if self.mode == ListSelectionMode::None {
+            None
+        } else {
+            self.on_select
+        };
 
+        let scroll_id = ElementId::Name(format!("{id_str}-scroll").into());
+        let scroll_key = anim_key(&scroll_id);
+        let requested = self.scroll_request.filter(|&i| i < count);
+        let focus_row = focused_row.filter(|&i| i < count && is_kb_focused);
+        let last = window.use_keyed_state(("box-scroll", key), cx, |_, _| {
+            std::cell::Cell::new((None, None))
+        });
+        let prior = last.read(cx).replace((requested, focus_row));
+        let target = if requested != prior.0 {
+            requested
+        } else if focus_row != prior.1 {
+            focus_row
+        } else {
+            None
+        };
         let mut rows = div().w_full().flex().flex_col();
+        let mut range = 0..count;
+        let stride = item_height.unwrap_or(0.) + self.gap;
+        let pad = self.pad_y;
+        let mut page_rows = 1;
+        let fixed = item_height.filter(|h| {
+            h.is_finite() && *h > 0. && !matches!(self.height_mode, ListBoxHeight::Auto)
+        });
+        if fixed.is_some() {
+            let scroll = crate::FluentAnimator::scroll_handle(scroll_key, cx);
+            let measured = f32::from(scroll.bounds().size.height);
+            let viewport = match self.height_mode {
+                ListBoxHeight::Fixed(h) | ListBoxHeight::Max(h) => h,
+                _ if measured > 0. => measured,
+                _ => 360.,
+            };
+            let offset = (-f32::from(scroll.offset().y) - pad).max(0.);
+            let first = ((offset / stride).floor() as usize).min(count);
+            page_rows = ((viewport / stride).floor() as usize).max(1);
+            const OVERSCAN: usize = 4;
+            range = first.saturating_sub(OVERSCAN)..(first + page_rows + 2 + OVERSCAN).min(count);
+            // Top/bottom padding reserves the unrealized rows' exact extent
+            // without adding an extra gap at the first or last rendered row.
+            rows = rows
+                .pt(px(pad + range.start as f32 * stride))
+                .pb(px(pad + (count - range.end) as f32 * stride));
+        }
+        if let Some(i) = target
+            && !matches!(self.height_mode, ListBoxHeight::Auto)
+        {
+            let scroll = crate::FluentAnimator::scroll_handle(scroll_key, cx);
+            rows = rows.on_children_prepainted(move |items, w, cx| {
+                let viewport = scroll.bounds();
+                let (top, bottom) = if let Some(h) = fixed {
+                    let y = viewport.top() + scroll.offset().y + px(pad + i as f32 * stride);
+                    (y, y + px(h))
+                } else if let Some(row) = items.get(i) {
+                    (row.top(), row.bottom())
+                } else {
+                    return;
+                };
+                let delta = if top < viewport.top() {
+                    top - viewport.top()
+                } else {
+                    (bottom - viewport.bottom()).max(px(0.))
+                };
+                if delta != px(0.) {
+                    let y = f32::from(delta - scroll.offset().y);
+                    w.defer(cx, move |w, cx| {
+                        crate::FluentAnimator::scroll_set_immediate(
+                            scroll_key,
+                            None,
+                            Some(y),
+                            w,
+                            cx,
+                        )
+                    });
+                }
+            });
+        }
         if self.gap > 0.0 {
             rows = rows.gap(px(self.gap));
         }
         if self.pad_x > 0.0 {
             rows = rows.px(px(self.pad_x));
         }
-        if self.pad_y > 0.0 {
+        if fixed.is_none() && self.pad_y > 0.0 {
             rows = rows.py(px(self.pad_y));
         }
 
-        let tracks_state = matches!(self.items, ListBoxItems::Custom { .. });
         let is_strings = matches!(self.items, ListBoxItems::Strings(_));
 
+        let labels = if window.is_a11y_active() {
+            range
+                .clone()
+                .map(|i| {
+                    self.item_name
+                        .as_ref()
+                        .map(|f| f(i))
+                        .or_else(|| match &self.items {
+                            ListBoxItems::Strings(items) => items.get(i).cloned(),
+                            _ => self.keys.as_ref()?.get(i).cloned(),
+                        })
+                })
+                .collect::<Vec<_>>()
+        } else {
+            Vec::new()
+        };
+        let first = range.start;
         let built_items: Vec<AnyElement> = match self.items {
             ListBoxItems::Strings(strings) => strings
                 .into_iter()
+                .skip(range.start)
+                .take(range.len())
                 .map(|item| {
                     div()
                         .text_size(px(14.0))
@@ -403,10 +671,15 @@ impl RenderOnce for ListBox {
                         .into_any_element()
                 })
                 .collect(),
-            ListBoxItems::Elements(elements) => elements,
-            ListBoxItems::Custom { count, render } => (0..count)
+            ListBoxItems::Elements(elements) => elements
+                .into_iter()
+                .skip(range.start)
+                .take(range.len())
+                .collect(),
+            ListBoxItems::Custom { render, .. } => range
+                .clone()
                 .map(|i| {
-                    let is_sel = selected == Some(i);
+                    let is_sel = choices.contains(i, cx);
                     let is_prs = pressed_item == Some(i);
                     let cpill_key =
                         anim_key(&ElementId::Name(format!("{id_str}-cpill-{i}").into()));
@@ -424,10 +697,12 @@ impl RenderOnce for ListBox {
                 .collect(),
         };
 
-        for (i, content) in built_items.into_iter().enumerate() {
-            let is_sel = selected == Some(i);
+        for (i, content) in range.zip(built_items) {
+            let is_sel = choices.contains(i, cx);
             let is_foc = is_kb_focused && focused_row == Some(i);
             let cb = on_select.clone();
+            let select = choices.clone();
+            let click = invoke.clone();
             let focus_click = focus.clone();
 
             let mut row = div()
@@ -438,8 +713,18 @@ impl RenderOnce for ListBox {
                 .flex_col()
                 .justify_center();
 
+            if window.is_a11y_active() {
+                row = super::accessibility::option(
+                    row,
+                    labels.get(i - first).cloned().flatten(),
+                    i,
+                    is_sel,
+                    focused_row == Some(i),
+                    self.enabled,
+                );
+            }
             if let Some(h) = item_height {
-                row = row.h(px(h));
+                row = row.h(px(h)).flex_shrink_0();
             }
 
             if item_style == ListItemStyle::Standard {
@@ -457,19 +742,45 @@ impl RenderOnce for ListBox {
                     .bg(rest)
                     .hover(move |s| s.bg(hov))
                     .active(move |s| s.bg(press));
-                if is_foc {
+                let pill = crate::controls::list_view::step_selection_pill(
+                    anim_key(&ElementId::Name(format!("{id_str}-pill-{i}").into())),
+                    is_sel,
+                    pressed_item == Some(i),
+                    16.,
+                    10.,
+                    window,
+                    cx,
+                );
+                if pill.opacity > 0.001 {
                     row = row.child(
                         div()
                             .absolute()
-                            .inset_0()
-                            .border_2()
-                            .border_color(focus_outer)
-                            .child(div().size_full().border_1().border_color(focus_inner)),
+                            .left_0()
+                            .top_0()
+                            .bottom_0()
+                            .flex()
+                            .items_center()
+                            .child(
+                                div()
+                                    .w(px(3.))
+                                    .h(px(pill.extent))
+                                    .rounded_full()
+                                    .opacity(pill.opacity)
+                                    .bg(colors.accent_default),
+                            ),
                     );
+                }
+                if is_foc {
+                    row = row.child(crate::controls::interaction::focus_ring_overlay(
+                        4.,
+                        0.0,
+                        focus_outer,
+                        focus_inner,
+                    ));
                 }
             }
 
-            if tracks_state {
+            if self.enabled {
                 let focus_down = focus.clone();
                 row = row
                     .on_hover(move |hovered, window, cx| {
@@ -501,7 +812,15 @@ impl RenderOnce for ListBox {
                     });
             }
 
-            row = row.child(content).on_click(move |_, w, cx| {
+            if !self.enabled {
+                rows = rows.child(row.opacity(0.5).child(content));
+                continue;
+            }
+            row = row.child(content).on_click(move |ev, w, cx| {
+                select.activate(i, ev.modifiers(), w, cx);
+                if let Some(cb) = &click {
+                    cb(i, w, cx)
+                }
                 w.focus(&focus_click, cx);
                 ListBoxStore::set_focused(key, Some(i), false, cx);
                 ListBoxStore::set_pressed(key, None, cx);
@@ -522,63 +841,93 @@ impl RenderOnce for ListBox {
         };
         let radius = px(metrics::CORNER_RADIUS);
         let on_select_key = on_select.clone();
-        let shell = div()
-            .id(self.id)
-            .relative()
-            .w_full()
-            .rounded(radius)
-            .bg(bg)
-            .overflow_hidden()
-            .tab_index(0)
-            .track_focus(&focus)
-            .on_key_down(move |ev: &KeyDownEvent, window, cx| {
-                if count == 0 {
-                    return;
+        let shell = super::accessibility::collection(
+            div().id(self.id),
+            self.name,
+            count,
+            self.mode.is_multi(),
+            self.enabled,
+        )
+        .relative()
+        .w_full()
+        .rounded(radius)
+        .bg(bg)
+        .overflow_hidden()
+        .tab_index(0)
+        .track_focus(&focus.clone().tab_stop(self.enabled))
+        .on_key_down(move |ev: &KeyDownEvent, window, cx| {
+            if !self.enabled || count == 0 {
+                return;
+            }
+            let k = ev.keystroke.key.as_str();
+            if k == "a" && ev.keystroke.modifiers.control && choices.select_all(window, cx) {
+                cx.stop_propagation();
+                return;
+            }
+            let cur = ListBoxStore::focused_row(key, cx)
+                .or(selected)
+                .unwrap_or(0)
+                .min(count - 1);
+            let next = match k {
+                "up" => Some(cur.saturating_sub(1)),
+                "down" => Some((cur + 1).min(count - 1)),
+                "pageup" => Some(cur.saturating_sub(page_rows)),
+                "pagedown" => Some(cur.saturating_add(page_rows).min(count - 1)),
+                "home" => Some(0),
+                "end" => Some(count - 1),
+                "enter" | "space" => Some(cur),
+                _ => None,
+            };
+            if let Some(idx) = next {
+                ListBoxStore::set_focused(key, Some(idx), true, cx);
+                let activate = matches!(k, "enter" | "space");
+                if activate && let Some(cb) = &invoke {
+                    cb(idx, window, cx)
                 }
-                let k = ev.keystroke.key.as_str();
-                let cur = ListBoxStore::focused_row(key, cx)
-                    .or(selected)
-                    .unwrap_or(0)
-                    .min(count - 1);
-                let next = match k {
-                    "up" => Some(cur.saturating_sub(1)),
-                    "down" => Some((cur + 1).min(count - 1)),
-                    "home" => Some(0),
-                    "end" => Some(count - 1),
-                    "enter" | "space" => Some(cur),
-                    _ => None,
-                };
-                if let Some(idx) = next {
-                    ListBoxStore::set_focused(key, Some(idx), true, cx);
-                    if let Some(cb) = &on_select_key {
-                        cb(idx, window, cx);
-                    }
+                if activate || (follows && !ev.keystroke.modifiers.control) {
+                    choices.activate(idx, ev.keystroke.modifiers, window, cx);
+                } else {
                     cx.stop_propagation();
                     window.refresh();
+                    return;
                 }
-            });
+                if let Some(cb) = &on_select_key {
+                    cb(idx, window, cx);
+                }
+                cx.stop_propagation();
+                window.refresh();
+            }
+        });
 
-        match self.height_mode {
-            ListBoxHeight::Fixed(h) => shell.h(px(h)).child(
-                scroll_viewer(ElementId::Name(format!("{id_str}-scroll").into()))
-                    .h(h)
-                    .child(rows),
-            ),
-            ListBoxHeight::Max(h) => shell.child(
-                scroll_viewer(ElementId::Name(format!("{id_str}-scroll").into()))
-                    .max_h(h)
-                    .child(rows),
-            ),
-            ListBoxHeight::Flex1 => shell.flex().flex_col().flex_1().min_h_0().child(
-                scroll_viewer(ElementId::Name(format!("{id_str}-scroll").into()))
-                    .flex_1()
-                    .child(rows),
-            ),
-            ListBoxHeight::Fill => shell.size_full().child(
-                scroll_viewer(ElementId::Name(format!("{id_str}-scroll").into())).child(rows),
-            ),
-            ListBoxHeight::Auto => shell.child(rows),
+        let mut scroller = scroll_viewer(scroll_id);
+        if fixed.is_some() {
+            scroller = scroller.on_view_changing(|_, w, _| w.refresh());
         }
+        let shell = match self.height_mode {
+            ListBoxHeight::Fixed(h) => shell.h(px(h)).child(scroller.h(h).child(rows)),
+            ListBoxHeight::Max(h) => shell.child(scroller.max_h(h).child(rows)),
+            ListBoxHeight::Flex1 => shell
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_h_0()
+                .child(scroller.flex_1().child(rows)),
+            ListBoxHeight::Fill => shell.size_full().child(scroller.child(rows)),
+            ListBoxHeight::Auto => shell.child(rows),
+        };
+        if !self.enabled {
+            return crate::controls::interaction::disabled_scope(shell, &focus, window, cx);
+        }
+        let clear = move |w: &mut Window, cx: &mut App| {
+            if let Some(st) = cx.global_mut::<ListBoxStore>().states.get_mut(&key)
+                && std::mem::take(&mut st.keyboard_focus)
+            {
+                w.refresh();
+            }
+        };
+        shell
+            .capture_any_mouse_down(move |_, w, cx| clear(w, cx))
+            .capture_any_mouse_up(move |_, w, cx| clear(w, cx))
     }
 }
 

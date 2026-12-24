@@ -1,9 +1,9 @@
-use std::collections::HashMap;
+use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
-    App, ElementId, Global, InteractiveElement, IntoElement, MouseButton, MouseDownEvent,
+    App, ElementId, FocusHandle, InteractiveElement, IntoElement, MouseButton, MouseDownEvent,
     MouseUpEvent, ParentElement, RenderOnce, SharedString, StatefulInteractiveElement, Styled,
     Window, div, px,
 };
@@ -16,68 +16,118 @@ use crate::theme::{ActiveFluentTheme, metrics};
 
 type ClickCallback = Rc<dyn Fn(&mut Window, &mut App)>;
 
-#[derive(Default)]
-struct RepeatEntry {
-    generation: u64,
-    active: bool,
-    inside: bool,
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Press {
+    Pointer,
+    Keyboard,
+    Hover,
 }
 
-#[derive(Default)]
-struct RepeatButtonStore {
-    entries: HashMap<u64, RepeatEntry>,
+struct RepeatSession {
+    focus: FocusHandle,
+    source: Cell<Option<Press>>,
+    generation: Cell<u64>,
+    inside: Cell<bool>,
+    callback: std::cell::RefCell<Option<ClickCallback>>,
+    mode: Cell<crate::ClickMode>,
 }
-
-impl Global for RepeatButtonStore {}
-
-impl RepeatButtonStore {
-    fn ensure(cx: &mut App) -> &mut Self {
-        if !cx.has_global::<Self>() {
-            cx.set_global(Self::default());
+impl RepeatSession {
+    fn invoke(&self, w: &mut Window, cx: &mut App) {
+        let callback = self.callback.borrow().clone();
+        if let Some(cb) = callback {
+            cb(w, cx)
         }
-        cx.global_mut::<Self>()
+    }
+    fn cancel(&self, key: u64, window: &mut Window, cx: &mut App) {
+        self.generation.set(self.generation.get().wrapping_add(1));
+        if self.source.take().is_some() {
+            FluentAnimator::set_pressed(key, false, window, cx);
+        }
+    }
+    fn next(&self) -> u64 {
+        let next = self.generation.get().wrapping_add(1);
+        self.generation.set(next);
+        next
     }
 }
 
-fn spawn_repeat_loop(
+/// Timer tasks only hold a weak reference. Dropping the rendered element,
+/// disabling it or switching focus invalidates every pending tick.
+#[derive(Clone)]
+struct Repeater {
     key: u64,
-    token: u64,
-    delay_ms: u32,
-    interval_ms: u32,
-    cb: ClickCallback,
-    window: &mut Window,
-    cx: &mut App,
-) {
-    let delay = Duration::from_millis(delay_ms.max(10) as u64);
-    let interval = Duration::from_millis(interval_ms.max(10) as u64);
-    window
-        .spawn(cx, async move |async_cx| {
-            async_cx.background_executor().timer(delay).await;
-            loop {
-                let keep_going = async_cx
-                    .update(|window, cx| {
-                        let store = RepeatButtonStore::ensure(cx);
-                        let Some(entry) = store.entries.get(&key) else {
-                            return false;
-                        };
-                        if !entry.active || entry.generation != token {
-                            return false;
-                        }
-                        let should_fire = entry.inside;
-                        if should_fire {
-                            cb(window, cx);
-                            window.refresh();
-                        }
-                        true
-                    })
-                    .unwrap_or(false);
-                if !keep_going {
-                    break;
+    state: Rc<RepeatSession>,
+    mode: crate::ClickMode,
+    delay: Duration,
+    interval: Duration,
+}
+impl Repeater {
+    fn press(&self, source: Press, w: &mut Window, cx: &mut App) {
+        if self.state.source.get().is_some() {
+            return;
+        }
+        if source != Press::Hover {
+            w.focus(&self.state.focus, cx);
+        }
+        self.state.source.set(Some(source));
+        self.state.inside.set(true);
+        FluentAnimator::set_pressed(self.key, true, w, cx);
+        if self.mode != crate::ClickMode::Release {
+            self.state.invoke(w, cx)
+        }
+        self.start(w, cx);
+    }
+    fn start(&self, window: &mut Window, cx: &mut App) {
+        if self.state.callback.borrow().is_none() {
+            return;
+        }
+        let token = self.state.next();
+        let entry = Rc::downgrade(&self.state);
+        let delay = self.delay;
+        let interval = self.interval;
+        let key = self.key;
+        window
+            .spawn(cx, async move |cx| {
+                cx.background_executor().timer(delay).await;
+                loop {
+                    let active = cx
+                        .update(|w, cx| {
+                            let Some(state) = entry.upgrade() else {
+                                return false;
+                            };
+                            if state.generation.get() != token || state.source.get().is_none() {
+                                return false;
+                            }
+                            if (state.source.get() != Some(Press::Hover)
+                                && !state.focus.is_focused(w))
+                                || !w.is_window_active()
+                            {
+                                state.cancel(key, w, cx);
+                                return false;
+                            }
+                            state.invoke(w, cx);
+                            w.refresh();
+                            true
+                        })
+                        .unwrap_or(false);
+                    if !active {
+                        break;
+                    }
+                    cx.background_executor().timer(interval).await;
                 }
-                async_cx.background_executor().timer(interval).await;
+            })
+            .detach();
+    }
+    fn release(&self, source: Press, w: &mut Window, cx: &mut App) {
+        if self.state.source.get() == Some(source) {
+            let fire = self.mode == crate::ClickMode::Release
+                && (source == Press::Keyboard || self.state.inside.get());
+            self.state.cancel(self.key, w, cx);
+            if fire {
+                self.state.invoke(w, cx)
             }
-        })
-        .detach();
+        }
+    }
 }
 
 /// WinUI 3 `RepeatButton` ported 1-to-1 from `vendor/fluxent/src/controls/behavior/flux_repeat_button.c`.
@@ -86,9 +136,12 @@ fn spawn_repeat_loop(
 #[derive(IntoElement)]
 pub struct RepeatButton {
     id: ElementId,
+    click_mode: crate::ClickMode,
+    content: Option<gpui::AnyElement>,
     label: SharedString,
     icon: Option<SharedString>,
     style: ButtonStyle,
+    command: Option<crate::FluentCommand>,
     enabled: bool,
     delay_ms: u32,
     interval_ms: u32,
@@ -99,9 +152,12 @@ impl RepeatButton {
     pub fn new(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Self {
         Self {
             id: id.into(),
+            click_mode: crate::ClickMode::Press,
+            content: None,
             label: label.into(),
             icon: None,
             style: ButtonStyle::Default,
+            command: None,
             enabled: true,
             delay_ms: 400,
             interval_ms: 50,
@@ -129,6 +185,18 @@ impl RepeatButton {
         self
     }
 
+    pub fn click_mode(mut self, mode: crate::ClickMode) -> Self {
+        self.click_mode = mode;
+        self
+    }
+    pub fn content(mut self, content: impl IntoElement) -> Self {
+        self.content = Some(content.into_any_element());
+        self
+    }
+    pub fn command(mut self, command: crate::FluentCommand) -> Self {
+        self.command = Some(command);
+        self
+    }
     pub fn enabled(mut self, enabled: bool) -> Self {
         self.enabled = enabled;
         self
@@ -151,7 +219,18 @@ impl RepeatButton {
 }
 
 impl RenderOnce for RepeatButton {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        if let Some(cmd) = self.command {
+            self.enabled &= cmd.can_execute(cx);
+            let original = self.on_click.take();
+            self.on_click = Some(Rc::new(move |w, cx| {
+                if cmd.execute(w, cx)
+                    && let Some(cb) = &original
+                {
+                    cb(w, cx)
+                }
+            }));
+        }
         let key = anim_key(&self.id);
         let theme = cx.fluent_theme();
         let is_dark = theme.is_dark();
@@ -250,75 +329,118 @@ impl RenderOnce for RepeatButton {
                 colors,
             ));
 
+        el = el.role(gpui::Role::Button);
+        if !self.label.is_empty() {
+            el = el.aria_label(self.label.clone());
+        }
         if self.enabled {
-            let delay_ms = self.delay_ms;
-            let interval_ms = self.interval_ms;
-            let cb_down = self.on_click.clone();
-            let cb_hover = self.on_click.clone();
-            el = el
-                .on_hover(move |h, w, cx| {
-                    FluentAnimator::set_hovered(key, *h, w, cx);
-                    let restart = {
-                        let store = RepeatButtonStore::ensure(cx);
-                        let entry = store.entries.entry(key).or_default();
-                        if !entry.active {
-                            entry.inside = *h;
-                            None
-                        } else if !*h {
-                            entry.inside = false;
-                            entry.generation = entry.generation.wrapping_add(1);
-                            None
-                        } else if !entry.inside {
-                            entry.inside = true;
-                            entry.generation = entry.generation.wrapping_add(1);
-                            Some(entry.generation)
-                        } else {
-                            None
-                        }
-                    };
-                    if let (Some(token), Some(cb)) = (restart, cb_hover.clone()) {
-                        spawn_repeat_loop(key, token, delay_ms, interval_ms, cb, w, cx);
-                    }
+            let state = window.with_global_id(("repeat", key).into(), |id, w| {
+                w.with_element_state(id, |old: Option<Rc<RepeatSession>>, w| {
+                    let state = old.unwrap_or_else(|| {
+                        FluentAnimator::set_pressed(key, false, w, cx);
+                        Rc::new(RepeatSession {
+                            focus: cx.focus_handle().tab_stop(true),
+                            source: Cell::new(None),
+                            generation: Cell::new(0),
+                            inside: Cell::new(false),
+                            callback: Default::default(),
+                            mode: Cell::new(self.click_mode),
+                        })
+                    });
+                    (state.clone(), state)
                 })
-                .on_mouse_down(MouseButton::Left, move |_: &MouseDownEvent, w, cx| {
-                    FluentAnimator::set_pressed(key, true, w, cx);
-                    let token = {
-                        let store = RepeatButtonStore::ensure(cx);
-                        let entry = store.entries.entry(key).or_default();
-                        entry.generation = entry.generation.wrapping_add(1);
-                        entry.active = true;
-                        entry.inside = true;
-                        entry.generation
-                    };
-                    if let Some(cb) = cb_down.clone() {
-                        cb(w, cx);
-                        spawn_repeat_loop(key, token, delay_ms, interval_ms, cb, w, cx);
+            });
+            state.callback.replace(self.on_click);
+            if state.mode.replace(self.click_mode) != self.click_mode
+                || (state.source.get() != Some(Press::Hover) && !state.focus.is_focused(window))
+                || !window.is_window_active()
+            {
+                state.cancel(key, window, cx);
+            }
+            let mode = self.click_mode;
+            let repeat = Repeater {
+                mode,
+                key,
+                state: state.clone(),
+                delay: Duration::from_millis(self.delay_ms.into()),
+                interval: Duration::from_millis(self.interval_ms.into()),
+            };
+            let accessible = state.clone();
+            let down = repeat.clone();
+            let up = repeat.clone();
+            let hover = repeat.clone();
+            let press = repeat.clone();
+            let release = repeat.clone();
+            el = crate::controls::interaction::focus_target(
+                el,
+                key,
+                Some(state.focus.clone()),
+                window,
+                cx,
+            )
+            .on_a11y_action(gpui::AccessibleAction::Click, move |_, w, cx| {
+                accessible.invoke(w, cx)
+            })
+            .on_key_down(move |ev, w, cx| {
+                if mode != crate::ClickMode::Hover
+                    && !ev.keystroke.modifiers.modified()
+                    && matches!(ev.keystroke.key.as_str(), "space" | "enter")
+                {
+                    if !ev.is_held {
+                        down.press(Press::Keyboard, w, cx);
                     }
-                })
-                .on_mouse_up(MouseButton::Left, move |_: &MouseUpEvent, w, cx| {
-                    FluentAnimator::set_pressed(key, false, w, cx);
-                    let store = RepeatButtonStore::ensure(cx);
-                    if let Some(entry) = store.entries.get_mut(&key) {
-                        entry.active = false;
-                        entry.inside = false;
-                        entry.generation = entry.generation.wrapping_add(1);
+                    cx.stop_propagation();
+                }
+            })
+            .on_key_up(move |ev, w, cx| {
+                if mode != crate::ClickMode::Hover
+                    && matches!(ev.keystroke.key.as_str(), "space" | "enter")
+                {
+                    up.release(Press::Keyboard, w, cx);
+                    cx.stop_propagation();
+                }
+            })
+            .on_hover(move |inside, w, cx| {
+                FluentAnimator::set_hovered(key, *inside, w, cx);
+                if mode == crate::ClickMode::Hover {
+                    if *inside {
+                        hover.press(Press::Hover, w, cx)
+                    } else {
+                        hover.release(Press::Hover, w, cx)
                     }
-                })
-                .on_mouse_up_out(MouseButton::Left, move |_: &MouseUpEvent, w, cx| {
-                    FluentAnimator::set_pressed(key, false, w, cx);
-                    let store = RepeatButtonStore::ensure(cx);
-                    if let Some(entry) = store.entries.get_mut(&key) {
-                        entry.active = false;
-                        entry.inside = false;
-                        entry.generation = entry.generation.wrapping_add(1);
+                } else if state.inside.replace(*inside) != *inside
+                    && state.source.get() == Some(Press::Pointer)
+                {
+                    if *inside {
+                        hover.start(w, cx);
+                    } else {
+                        state.next();
                     }
-                });
+                }
+            })
+            .on_mouse_down(MouseButton::Left, move |_: &MouseDownEvent, w, cx| {
+                if mode != crate::ClickMode::Hover {
+                    press.press(Press::Pointer, w, cx)
+                }
+            })
+            .on_mouse_up(MouseButton::Left, move |_: &MouseUpEvent, w, cx| {
+                release.release(Press::Pointer, w, cx)
+            })
+            .on_mouse_up_out(MouseButton::Left, move |_: &MouseUpEvent, w, cx| {
+                repeat.state.inside.set(false);
+                repeat.release(Press::Pointer, w, cx)
+            });
+        } else {
+            el = el.a11y_synthetic_children(|t| t.parent_node().set_disabled())
         }
 
         if let Some(icon) = self.icon {
             el = el.child(font_icon(icon).size(16.0).color(fg));
         }
-        el.child(self.label)
+        el.child(
+            self.content
+                .unwrap_or_else(|| self.label.into_any_element()),
+        )
     }
 }
 

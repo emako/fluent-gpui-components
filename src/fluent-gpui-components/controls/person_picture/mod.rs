@@ -9,6 +9,14 @@ use crate::controls::primitives::inner_border_surface_layer;
 use crate::icon::font_icon;
 use crate::theme::{ActiveFluentTheme, rgb_bytes};
 
+/// Host-supplied contact data. No contact database access is required.
+#[derive(Clone, Debug, Default)]
+pub struct PersonContact {
+    pub display_name: SharedString,
+    pub small_image: Option<FluentImageSource>,
+    pub large_image: Option<FluentImageSource>,
+}
+
 /// Exact constants from `vendor/fluxent/src/controls/data/flux_person_picture_data.h`.
 pub const PERSON_PICTURE_DEFAULT_SIZE: f32 = 96.0;
 pub const PERSON_PICTURE_INITIALS_RATIO: f32 = 0.42;
@@ -20,6 +28,8 @@ pub const PERSON_PICTURE_BADGE_FONT_RATIO: f32 = 0.6;
 /// `vendor/fluxent/src/controls/draw/flux_person_picture_record.c`.
 #[derive(IntoElement)]
 pub struct PersonPicture {
+    contact: Option<PersonContact>,
+    prefer_small: bool,
     display_name: SharedString,
     initials: Option<SharedString>,
     size: f32,
@@ -35,6 +45,8 @@ pub struct PersonPicture {
 impl PersonPicture {
     pub fn new(display_name: impl Into<SharedString>) -> Self {
         Self {
+            contact: None,
+            prefer_small: false,
             display_name: display_name.into(),
             initials: None,
             size: PERSON_PICTURE_DEFAULT_SIZE,
@@ -48,6 +60,41 @@ impl PersonPicture {
         }
     }
 
+    pub fn contact(mut self, contact: PersonContact) -> Self {
+        if self.display_name.is_empty() {
+            self.display_name = contact.display_name.clone();
+        }
+        self.contact = Some(contact);
+        self
+    }
+    pub fn prefer_small_image(mut self, prefer: bool) -> Self {
+        self.prefer_small = prefer;
+        self
+    }
+    pub fn template_settings(&self) -> PersonPictureTemplateSettings {
+        PersonPictureTemplateSettings {
+            actual_initials: if self.is_group {
+                String::new()
+            } else {
+                self.resolve_initials()
+            },
+            image_source: if self.is_group {
+                None
+            } else {
+                self.profile_image().cloned()
+            },
+        }
+    }
+    pub fn profile_image(&self) -> Option<&FluentImageSource> {
+        self.image.as_ref().or_else(|| {
+            let c = self.contact.as_ref()?;
+            if self.prefer_small {
+                c.small_image.as_ref().or(c.large_image.as_ref())
+            } else {
+                c.large_image.as_ref().or(c.small_image.as_ref())
+            }
+        })
+    }
     pub fn display_name(mut self, name: impl Into<SharedString>) -> Self {
         self.display_name = name.into();
         self
@@ -200,8 +247,7 @@ impl RenderOnce for PersonPicture {
 
         // Load profile image if not in group mode (`flux_person_picture_record.c:93`).
         let profile_photo = if !self.is_group {
-            self.image
-                .as_ref()
+            self.profile_image()
                 .and_then(|src| {
                     FluentImageStore::request_for_display(
                         src,
@@ -246,6 +292,7 @@ impl RenderOnce for PersonPicture {
                             NineGrid::default(),
                             Corners::all(px(radius)),
                             0,
+                            None,
                             window,
                             cx,
                         );
@@ -329,6 +376,7 @@ impl RenderOnce for PersonPicture {
                                 NineGrid::default(),
                                 Corners::all(px(plate_r)),
                                 0,
+                                None,
                                 window,
                                 cx,
                             );
@@ -368,6 +416,12 @@ impl RenderOnce for PersonPicture {
 }
 
 /// Construct a [`PersonPicture`] with an optional display name (`""` for placeholder).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PersonPictureTemplateSettings {
+    pub actual_initials: String,
+    pub image_source: Option<FluentImageSource>,
+}
+
 pub fn person_picture(display_name: impl Into<SharedString>) -> PersonPicture {
     PersonPicture::new(display_name)
 }

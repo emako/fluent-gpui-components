@@ -2,9 +2,8 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui::{
-    App, ElementId, Global, InteractiveElement, IntoElement, MouseButton, MouseDownEvent,
-    MouseUpEvent, ParentElement, RenderOnce, SharedString, StatefulInteractiveElement, Styled,
-    Window, anchored, deferred, div, point, px,
+    App, ElementId, Global, InteractiveElement, IntoElement, ParentElement, RenderOnce,
+    SharedString, StatefulInteractiveElement, Styled, Window, anchored, deferred, div, point, px,
 };
 
 use crate::controls::menu_flyout::{MenuFlyout, MenuFlyoutEntry};
@@ -50,11 +49,16 @@ impl DropDownMenuStore {
 #[derive(IntoElement)]
 pub struct DropDownButton {
     id: ElementId,
+    click_mode: crate::ClickMode,
+    content: Option<gpui::AnyElement>,
+    focus: Option<gpui::FocusHandle>,
     label: SharedString,
     icon: Option<SharedString>,
+    command: Option<crate::FluentCommand>,
     enabled: bool,
     on_click: Option<ClickCallback>,
     menu_entries: Option<Vec<MenuFlyoutEntry>>,
+    flyout: Option<crate::Flyout>,
     on_select: Option<IndexCallback>,
 }
 
@@ -62,11 +66,16 @@ impl DropDownButton {
     pub fn new(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Self {
         Self {
             id: id.into(),
+            click_mode: Default::default(),
+            content: None,
+            focus: None,
             label: label.into(),
             icon: None,
+            command: None,
             enabled: true,
             on_click: None,
             menu_entries: None,
+            flyout: None,
             on_select: None,
         }
     }
@@ -76,6 +85,22 @@ impl DropDownButton {
         self
     }
 
+    pub fn click_mode(mut self, mode: crate::ClickMode) -> Self {
+        self.click_mode = mode;
+        self
+    }
+    pub fn content(mut self, content: impl IntoElement) -> Self {
+        self.content = Some(content.into_any_element());
+        self
+    }
+    pub fn focus_handle(mut self, handle: gpui::FocusHandle) -> Self {
+        self.focus = Some(handle);
+        self
+    }
+    pub fn command(mut self, command: crate::FluentCommand) -> Self {
+        self.command = Some(command);
+        self
+    }
     pub fn enabled(mut self, enabled: bool) -> Self {
         self.enabled = enabled;
         self
@@ -88,6 +113,14 @@ impl DropDownButton {
 
     /// Attach an integrated `MenuFlyout` that opens beneath the button with exact C
     /// `flux_host_menu.c` placement (`PopupPlacement::Bottom`) and 250ms menu reveal.
+    pub fn flyout(mut self, flyout: crate::Flyout) -> Self {
+        self.flyout = Some(flyout);
+        self
+    }
+    pub fn menu_items(mut self, entries: Vec<MenuFlyoutEntry>) -> Self {
+        self.menu_entries = Some(entries);
+        self
+    }
     pub fn menu(
         mut self,
         entries: Vec<MenuFlyoutEntry>,
@@ -100,7 +133,8 @@ impl DropDownButton {
 }
 
 impl RenderOnce for DropDownButton {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        self.enabled &= self.command.as_ref().is_none_or(|cmd| cmd.can_execute(cx));
         let key = anim_key(&self.id);
         let id_str = self.id.to_string();
         let theme = cx.fluent_theme();
@@ -140,7 +174,7 @@ impl RenderOnce for DropDownButton {
             colors.text_disabled
         };
         let use_elevation = self.enabled && !pressed;
-        let has_menu = self.menu_entries.is_some();
+        let has_menu = self.menu_entries.is_some() && self.flyout.is_none();
 
         let mut btn = div()
             .id(self.id)
@@ -170,45 +204,88 @@ impl RenderOnce for DropDownButton {
             btn = btn.child(anchor_bounds_tracker(key));
         }
 
-        if self.enabled {
-            let on_click = self.on_click;
-            btn = btn
-                .on_hover(move |h, w, cx| FluentAnimator::set_hovered(key, *h, w, cx))
-                .on_mouse_down(MouseButton::Left, move |_: &MouseDownEvent, w, cx| {
-                    FluentAnimator::set_pressed(key, true, w, cx);
-                })
-                .on_mouse_up(MouseButton::Left, move |_: &MouseUpEvent, w, cx| {
-                    FluentAnimator::set_pressed(key, false, w, cx);
-                })
-                .on_mouse_up_out(MouseButton::Left, move |_: &MouseUpEvent, w, cx| {
-                    FluentAnimator::set_pressed(key, false, w, cx);
-                })
-                .on_click(move |_, w, cx| {
-                    if has_menu {
-                        let next = !DropDownMenuStore::is_open(key, cx);
-                        DropDownMenuStore::set_open(key, next, cx);
-                        w.refresh();
-                    }
-                    if let Some(ref cb) = on_click {
-                        cb(w, cx);
-                    }
-                });
+        btn = btn.role(gpui::Role::Button);
+        if !self.label.is_empty() {
+            btn = btn.aria_label(self.label.clone())
+        }
+        if has_menu {
+            btn = btn.aria_expanded(self.enabled && DropDownMenuStore::is_open(key, cx))
         }
         if let Some(icon) = self.icon {
             btn = btn.child(font_icon(icon).size(16.0).color(fg));
         }
-        btn = btn.child(self.label).child(
-            div()
-                .relative()
-                .w(px(12.0))
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(crate::controls::animated_icon::down_icon(
-                    bounce_y, chev_color, 12.0,
-                )),
-        );
+        btn = btn
+            .child(
+                self.content
+                    .unwrap_or_else(|| self.label.into_any_element()),
+            )
+            .child(
+                div()
+                    .relative()
+                    .w(px(12.0))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(crate::controls::animated_icon::down_icon(
+                        bounce_y, chev_color, 12.0,
+                    )),
+            );
 
+        if self.enabled {
+            let action = super::button::Activation {
+                key,
+                focus: self.focus,
+                mode: self.click_mode,
+                command: self.command.clone(),
+                callback: Some(Rc::new(move |w, cx| {
+                    if has_menu {
+                        let next = !DropDownMenuStore::is_open(key, cx);
+                        DropDownMenuStore::set_open(key, next, cx);
+                        w.refresh()
+                    }
+                    if let Some(cb) = &self.on_click {
+                        cb(w, cx)
+                    }
+                })),
+            };
+            let mut flyout = self.flyout;
+            let opener = flyout.as_mut().map(|f| f.keyboard_opener(key, window, cx));
+            btn = btn.on_key_down(move |ev, w, cx| {
+                if (has_menu || opener.is_some())
+                    && matches!(ev.keystroke.key.as_str(), "down" | "f4" | "escape")
+                {
+                    let open = ev.keystroke.key != "escape";
+                    if open
+                        && self
+                            .command
+                            .as_ref()
+                            .is_some_and(|cmd| !cmd.can_execute(cx))
+                    {
+                        return;
+                    }
+                    if has_menu {
+                        DropDownMenuStore::set_open(key, open, cx);
+                    } else if let Some(f) = &opener
+                        && open
+                    {
+                        f(w, cx)
+                    } else {
+                        return;
+                    }
+                    cx.stop_propagation();
+                    w.refresh()
+                }
+            });
+            if let Some(flyout) = flyout {
+                return flyout.action_trigger(btn, action).into_any_element();
+            }
+            btn = action.bind(btn, None, window, cx)
+        } else {
+            if has_menu && DropDownMenuStore::is_open(key, cx) {
+                DropDownMenuStore::set_open(key, false, cx)
+            }
+            btn = btn.a11y_synthetic_children(|t| t.parent_node().set_disabled());
+        }
         let Some(entries) = self.menu_entries else {
             return btn.into_any_element();
         };
@@ -238,19 +315,29 @@ impl RenderOnce for DropDownButton {
                 } else {
                     pos.y
                 };
-                let on_select = self.on_select;
-                let mut mf = MenuFlyout::new(fly_id, entries)
+                let previous =
+                    window.use_keyed_state(("dropdown-return", key), cx, |w, cx| w.focused(cx));
+                let close = move |w: &mut Window, cx: &mut App| {
+                    DropDownMenuStore::set_open(key, false, cx);
+                    if let Some(fh) = previous.read(cx).clone() {
+                        w.focus(&fh, cx);
+                    }
+                    w.refresh();
+                };
+                let dismiss = close.clone();
+                let mf = MenuFlyout::new(fly_id, entries)
                     .width(fly_w)
                     .upward(upward)
-                    .progress(eased);
-                if let Some(cb) = on_select {
-                    mf = mf.on_select(move |idx, w, cx| {
-                        DropDownMenuStore::set_open(key, false, cx);
-                        cb(idx, w, cx);
-                        w.refresh();
+                    .progress(eased)
+                    .on_dismiss(dismiss)
+                    .on_select(move |idx, w, cx| {
+                        close(w, cx);
+                        if let Some(cb) = &self.on_select {
+                            cb(idx, w, cx);
+                        }
                     });
-                }
                 let popup_wrap = div()
+                    .occlude()
                     .on_mouse_down_out(move |ev, w, cx| {
                         if anchor.contains(&ev.position) {
                             return;

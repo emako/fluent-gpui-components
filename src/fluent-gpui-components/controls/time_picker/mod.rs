@@ -1,3 +1,4 @@
+use crate::controls::callbacks::{UiAction, UiEvent, UiPair};
 use std::rc::Rc;
 
 use gpui::{
@@ -29,13 +30,22 @@ type BoolCallback = Rc<dyn Fn(bool, &mut Window, &mut App)>;
 #[derive(IntoElement)]
 pub struct TimePicker {
     id: ElementId,
+    header_placement: crate::ControlHeaderPlacement,
     header: Option<SharedString>,
+    custom_header: Option<gpui::AnyElement>,
+    selected_changed: Option<UiPair<Option<ClockTime>, Option<ClockTime>>>,
+    opened: Option<UiAction>,
+    closed: Option<UiAction>,
     time: Option<Option<ClockTime>>,
+    periods: [String; 2],
+    hour_hint: String,
+    minute_hint: String,
     clock: ClockIdentifier,
     minute_increment: u32,
     width: f32,
     enabled: bool,
     controlled_open: Option<bool>,
+    overlay: bool,
     on_toggle: Option<BoolCallback>,
     on_change: Option<TimeCallback>,
 }
@@ -44,16 +54,49 @@ impl TimePicker {
     pub fn new(id: impl Into<ElementId>) -> Self {
         Self {
             id: id.into(),
+            header_placement: Default::default(),
             header: None,
+            custom_header: None,
+            selected_changed: None,
+            opened: None,
+            closed: None,
             time: None,
+            periods: ["AM".into(), "PM".into()],
+            hour_hint: "hour".into(),
+            minute_hint: "minute".into(),
             clock: ClockIdentifier::System,
             minute_increment: 1,
             width: FLUX_TIME_PICKER_W,
             enabled: true,
             controlled_open: None,
+            overlay: false,
             on_toggle: None,
             on_change: None,
         }
+    }
+
+    pub fn header_element(mut self, header: impl IntoElement) -> Self {
+        self.custom_header = Some(header.into_any_element());
+        self
+    }
+    pub fn on_opened(mut self, f: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.opened = Some(Rc::new(f));
+        self
+    }
+    pub fn on_closed(mut self, f: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.closed = Some(Rc::new(f));
+        self
+    }
+    pub fn on_selected_time_changed(
+        mut self,
+        f: impl Fn(Option<ClockTime>, Option<ClockTime>, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.selected_changed = Some(Rc::new(f));
+        self
+    }
+    pub fn header_placement(mut self, placement: crate::ControlHeaderPlacement) -> Self {
+        self.header_placement = placement;
+        self
     }
 
     pub fn header(mut self, header: impl Into<SharedString>) -> Self {
@@ -67,6 +110,29 @@ impl TimePicker {
         self
     }
 
+    pub fn period_labels(mut self, am: impl Into<String>, pm: impl Into<String>) -> Self {
+        self.periods = [am.into(), pm.into()];
+        self
+    }
+    pub fn placeholders(mut self, hour: impl Into<String>, minute: impl Into<String>) -> Self {
+        self.hour_hint = hour.into();
+        self.minute_hint = minute.into();
+        self
+    }
+    pub fn display_fields(&self, time: Option<ClockTime>) -> Vec<String> {
+        let h12 = self.clock.is_12h();
+        let mut result = if let Some(t) = time {
+            let t = coerce_time(t, self.minute_increment);
+            let h = if h12 { (t.hour + 11) % 12 + 1 } else { t.hour };
+            vec![h.to_string(), format!("{:02}", t.minute)]
+        } else {
+            vec![self.hour_hint.clone(), self.minute_hint.clone()]
+        };
+        if h12 {
+            result.push(self.periods[usize::from(time.is_some_and(|t| t.hour >= 12))].clone());
+        }
+        result
+    }
     pub fn clock(mut self, clock: ClockIdentifier) -> Self {
         self.clock = clock;
         self
@@ -98,6 +164,10 @@ impl TimePicker {
         self
     }
 
+    pub fn light_dismiss_overlay(mut self, enabled: bool) -> Self {
+        self.overlay = enabled;
+        self
+    }
     pub fn open(mut self, open: bool) -> Self {
         self.controlled_open = Some(open);
         self
@@ -150,6 +220,11 @@ impl RenderOnce for TimePicker {
                 if let Some(t) = st.value {
                     st.value = Some(coerce_time(t, step_raw));
                 }
+                if self.controlled_open == Some(true) && !st.open {
+                    let t = coerce_time(st.value.unwrap_or_else(ClockTime::now), step_raw);
+                    st.draft_hour = t.hour;
+                    st.draft_minute = t.minute;
+                }
                 if let Some(ctrl_open) = self.controlled_open {
                     st.open = ctrl_open;
                 }
@@ -169,6 +244,21 @@ impl RenderOnce for TimePicker {
                 )
             });
 
+        let texts = self.display_fields(value);
+        let history = window.use_keyed_state(("picker-history", key), cx, |_, _| {
+            std::cell::Cell::new((value, false))
+        });
+        let (previous, was_open) = history.read(cx).replace((value, is_open));
+        if previous != value
+            && let Some(cb) = self.selected_changed
+        {
+            window.defer(cx, move |w, cx| cb(previous, value, w, cx));
+        }
+        if is_open != was_open
+            && let Some(cb) = if is_open { self.opened } else { self.closed }
+        {
+            window.defer(cx, move |w, cx| cb(w, cx));
+        }
         let popup_key = anim_key(&ElementId::Name(format!("{id_str}-tp-popup").into()));
         let popup_anim =
             step_popup_open_progress(popup_key, is_open, PopupAnimStyle::Picker, window, cx);
@@ -189,7 +279,7 @@ impl RenderOnce for TimePicker {
         let on_toggle = self.on_toggle.clone();
         let on_change = self.on_change.clone();
 
-        let open_flyout: Rc<dyn Fn(bool, &mut Window, &mut App)> = {
+        let open_flyout: UiEvent<bool> = {
             let on_toggle = on_toggle.clone();
             Rc::new(move |via_keyboard, window, cx| {
                 let (dh, dm) = PickerStore::with_time(key, cx, |st| {
@@ -220,7 +310,7 @@ impl RenderOnce for TimePicker {
             })
         };
 
-        let accept_flyout: Rc<dyn Fn(&mut Window, &mut App)> = {
+        let accept_flyout: UiAction = {
             let on_toggle = on_toggle.clone();
             let on_change = on_change.clone();
             let ret_fh = focus_handle.clone();
@@ -275,7 +365,7 @@ impl RenderOnce for TimePicker {
             })
         };
 
-        let dismiss_flyout: Rc<dyn Fn(&mut Window, &mut App)> = {
+        let dismiss_flyout: UiAction = {
             let on_toggle = on_toggle;
             let ret_fh = focus_handle.clone();
             Rc::new(move |window, cx| {
@@ -297,29 +387,6 @@ impl RenderOnce for TimePicker {
         };
 
         let has_value = value.is_some();
-        let texts = if let Some(t) = value {
-            let h_str = if h12 {
-                let h = if t.hour % 12 == 0 { 12 } else { t.hour % 12 };
-                h.to_string()
-            } else {
-                t.hour.to_string()
-            };
-            let m_str = format!("{:02}", t.minute);
-            if h12 {
-                vec![
-                    h_str,
-                    m_str,
-                    if t.hour >= 12 { "PM" } else { "AM" }.to_string(),
-                ]
-            } else {
-                vec![h_str, m_str]
-            }
-        } else if h12 {
-            vec!["hour".to_string(), "minute".to_string(), "AM".to_string()]
-        } else {
-            vec!["hour".to_string(), "minute".to_string()]
-        };
-
         let weights: Vec<f32> = vec![1.0; col_count];
         let left_flags: Vec<bool> = vec![false; col_count];
         let focused = focus_handle.is_focused(window);
@@ -333,7 +400,7 @@ impl RenderOnce for TimePicker {
 
         let trigger = div()
             .id(ElementId::Name(format!("{id_str}-trg").into()))
-            .track_focus(&focus_handle)
+            .track_focus(&focus_handle.clone().tab_stop(enabled))
             .relative()
             .w(px(self.width))
             .h(px(FLUX_PICKER_BUTTON_H))
@@ -400,6 +467,7 @@ impl RenderOnce for TimePicker {
                             &paint_texts,
                             &paint_weights,
                             &left_flags,
+                            false,
                             has_value,
                             enabled,
                             hovered,
@@ -417,9 +485,9 @@ impl RenderOnce for TimePicker {
                 .size_full(),
             );
 
-        let mut root = div().id(self.id).relative().flex().flex_col().gap(px(4.0));
-        if let Some(header) = self.header {
-            root = root.child(
+        let root = div().id(self.id).relative().flex().flex_col().gap(px(4.));
+        let header = self.custom_header.or_else(|| {
+            self.header.map(|h| {
                 div()
                     .text_size(px(metrics::FONT_SIZE_DEFAULT))
                     .text_color(if enabled {
@@ -427,10 +495,10 @@ impl RenderOnce for TimePicker {
                     } else {
                         colors.text_disabled
                     })
-                    .child(header),
-            );
-        }
-
+                    .child(h)
+                    .into_any_element()
+            })
+        });
         let mut anchor_wrap = div().relative().child(trigger);
 
         if let Some((eased, closing)) = popup_anim {
@@ -558,7 +626,7 @@ impl RenderOnce for TimePicker {
                 if h12 {
                     let p_wheel = LoopingSelector::new(
                         wheel_ids[2].clone(),
-                        ["AM", "PM"],
+                        self.periods,
                         if draft_h >= 12 { 1 } else { 0 },
                     )
                     .width(cols[2].1)
@@ -590,6 +658,11 @@ impl RenderOnce for TimePicker {
                     dismiss_flyout,
                 );
 
+                if self.overlay {
+                    anchor_wrap = anchor_wrap.child(
+                        crate::controls::interaction::light_dismiss_overlay(window, 9),
+                    );
+                }
                 anchor_wrap = anchor_wrap.child(
                     deferred(
                         anchored()
@@ -604,6 +677,7 @@ impl RenderOnce for TimePicker {
             }
         }
 
-        root.child(anchor_wrap)
+        self.header_placement
+            .wrap(header, root.child(anchor_wrap), 4.)
     }
 }

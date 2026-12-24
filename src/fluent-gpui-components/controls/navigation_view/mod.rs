@@ -1,3 +1,11 @@
+mod handle;
+type NavTemplate = Rc<dyn Fn(&NavItem) -> AnyElement>;
+use crate::controls::callbacks::{UiEvent, UiPair};
+use gpui::Refineable;
+pub use handle::{
+    NavigationContainer, NavigationViewHandle, NavigationViewOverflowLabelMode, ShoulderNavigation,
+};
+type NavContainerStyle = Rc<dyn Fn(&NavItem) -> gpui::StyleRefinement>;
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -117,7 +125,7 @@ pub enum NavPaneMode {
 
 /// Resolved runtime display mode matching `FluxNavDisplayMode`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum NavDisplayMode {
+pub enum NavDisplayMode {
     Expanded,
     Compact,
     Minimal,
@@ -130,6 +138,7 @@ impl NavDisplayMode {
         open: bool,
         progress: f32,
         pane_w: f32,
+        compact_w: f32,
         root_w: f32,
     ) -> SplitViewGeometry {
         let mode = match self {
@@ -147,7 +156,7 @@ impl NavDisplayMode {
             open,
             progress,
             pane_w,
-            NAV_PANE_COMPACT_W,
+            compact_w,
             if root_w > 0.0 { root_w } else { pane_w },
         )
     }
@@ -348,6 +357,8 @@ enum NavFlyoutOwner {
 }
 
 struct NavViewState {
+    allow_close: Option<std::rc::Weak<dyn Fn() -> bool>>,
+    previous_open: Option<bool>,
     initialized: bool,
     requested_mode: NavPaneMode,
     display_mode: NavDisplayMode,
@@ -371,6 +382,8 @@ impl NavViewState {
     fn new(cx: &mut App) -> Self {
         Self {
             initialized: false,
+            allow_close: None,
+            previous_open: None,
             requested_mode: NavPaneMode::Left,
             display_mode: NavDisplayMode::Expanded,
             root_w: 0.0,
@@ -390,16 +403,20 @@ impl NavViewState {
         }
     }
 
+    #[cfg(test)]
     fn resolve_mode(requested: NavPaneMode, width: f32) -> NavDisplayMode {
+        Self::resolve(requested, width, NAV_ADAPT_COMPACT_W, NAV_ADAPT_EXPANDED_W)
+    }
+    fn resolve(requested: NavPaneMode, width: f32, compact: f32, expanded: f32) -> NavDisplayMode {
         match requested {
             NavPaneMode::Left => NavDisplayMode::Expanded,
             NavPaneMode::Compact => NavDisplayMode::Compact,
             NavPaneMode::Minimal => NavDisplayMode::Minimal,
             NavPaneMode::Top => NavDisplayMode::Top,
             NavPaneMode::Auto => {
-                if width > 0.0 && width < NAV_ADAPT_COMPACT_W {
+                if width > 0.0 && width < compact {
                     NavDisplayMode::Minimal
-                } else if width > 0.0 && width < NAV_ADAPT_EXPANDED_W {
+                } else if width > 0.0 && width < expanded {
                     NavDisplayMode::Compact
                 } else {
                     NavDisplayMode::Expanded
@@ -409,6 +426,16 @@ impl NavViewState {
     }
 
     fn set_pane_open(&mut self, open: bool, now: f64, animate: bool) {
+        if !open
+            && self.pane_open
+            && self
+                .allow_close
+                .as_ref()
+                .and_then(|f| f.upgrade())
+                .is_some_and(|f| !f())
+        {
+            return;
+        }
         if self.pane_open == open {
             return;
         }
@@ -478,8 +505,8 @@ impl NavViewStore {
                 return None;
             }
             st.keyboard_focus = false;
-            st.pane_force_closed = st.pane_open;
             st.set_pane_open(!st.pane_open, now, animate);
+            st.pane_force_closed = !st.pane_open;
             Some(st.focus_handle.clone())
         });
         if let Some(focus) = focus {
@@ -505,6 +532,31 @@ impl NavViewStore {
 /// WinUI 3 `NavigationView` ported 1:1 from `vendor/fluxent`.
 #[derive(IntoElement)]
 pub struct NavigationView {
+    template_observer: Option<crate::TemplateSettingsHandle<NavigationViewTemplateSettings>>,
+    handle: Option<NavigationViewHandle>,
+    settings: NavItem,
+    toggle_style: Option<gpui::StyleRefinement>,
+    item_style: Option<NavContainerStyle>,
+    overflow_label: NavigationViewOverflowLabelMode,
+    shoulder: ShoulderNavigation,
+    events: crate::controls::pane::PaneEvents,
+    pane_visible: bool,
+    show_toggle: bool,
+    pane_open: Option<bool>,
+    compact_width: f32,
+    thresholds: (f32, f32),
+    pane_footer: Option<AnyElement>,
+    pane_custom: Option<AnyElement>,
+    selection_follows_focus: bool,
+    nonselect: std::collections::HashSet<usize>,
+    item_invoked: Option<IndexCallback>,
+    selection_changed: Option<UiPair<usize, usize>>,
+    display_changed: Option<UiEvent<NavDisplayMode>>,
+    pane_changed: Option<UiEvent<bool>>,
+    expanding: Option<IndexCallback>,
+    collapsed: Option<IndexCallback>,
+    badges: HashMap<usize, i32>,
+    template: Option<NavTemplate>,
     id: ElementId,
     items: Vec<NavItem>,
     selected: usize,
@@ -512,6 +564,7 @@ pub struct NavigationView {
     pane_width: f32,
     pane_title: Option<SharedString>,
     window_title_bar: bool,
+    title_bar_auto_padding: bool,
     show_settings: bool,
     show_back: bool,
     back_enabled: bool,
@@ -527,17 +580,101 @@ pub struct NavigationView {
     on_search_open: Option<ClickCallback>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct NavigationViewTemplateSettings {
+    pub top_padding: f32,
+    pub overflow_button_visible: bool,
+    pub pane_toggle_button_visible: bool,
+    pub back_button_visible: bool,
+    pub top_pane_visible: bool,
+    pub left_pane_visible: bool,
+    pub single_selection_follows_focus: bool,
+    pub pane_toggle_button_width: f32,
+    pub smaller_pane_toggle_button_width: f32,
+    pub open_pane_length: f32,
+}
 impl NavigationView {
+    fn publish_template_settings(
+        &self,
+        mode: NavDisplayMode,
+        back: bool,
+        overflow: bool,
+        w: &mut Window,
+    ) {
+        let Some(settings) = &self.template_observer else {
+            return;
+        };
+        let left = self.pane_visible && mode != NavDisplayMode::Top;
+        settings.publish(
+            anim_key(&self.id),
+            NavigationViewTemplateSettings {
+                top_padding: if self.title_bar_auto_padding
+                    && !self.window_title_bar
+                    && self.pane_visible
+                {
+                    crate::system_caption_height(w)
+                } else {
+                    0.
+                },
+                overflow_button_visible: overflow,
+                pane_toggle_button_visible: left && self.show_toggle,
+                back_button_visible: back,
+                top_pane_visible: self.pane_visible && mode == NavDisplayMode::Top,
+                left_pane_visible: left,
+                single_selection_follows_focus: self.selection_follows_focus,
+                pane_toggle_button_width: NAV_TOGGLE_W,
+                smaller_pane_toggle_button_width: self.compact_width.min(NAV_TOGGLE_W),
+                open_pane_length: self.pane_width,
+            },
+            w,
+        )
+    }
+
+    /// Publish the computed template values for the mounted control.
+    pub fn template_settings(
+        mut self,
+        handle: crate::TemplateSettingsHandle<NavigationViewTemplateSettings>,
+    ) -> Self {
+        self.template_observer = Some(handle);
+        self
+    }
+
     pub fn new(id: impl Into<ElementId>, items: Vec<NavItem>, selected: usize) -> Self {
         Self {
+            template_observer: None,
             id: id.into(),
             items,
             selected,
-            mode: NavPaneMode::Left,
+            mode: NavPaneMode::Auto,
+            events: Default::default(),
+            handle: None,
+            settings: NavItem::footer(NAV_SETTINGS_ID, Some("Settings"), "Settings"),
+            toggle_style: None,
+            item_style: None,
+            overflow_label: Default::default(),
+            shoulder: Default::default(),
+            pane_visible: true,
+            show_toggle: true,
+            pane_open: None,
+            compact_width: NAV_PANE_COMPACT_W,
+            thresholds: (NAV_ADAPT_COMPACT_W, NAV_ADAPT_EXPANDED_W),
+            pane_footer: None,
+            pane_custom: None,
+            selection_follows_focus: false,
+            nonselect: Default::default(),
+            item_invoked: None,
+            selection_changed: None,
+            display_changed: None,
+            pane_changed: None,
+            expanding: None,
+            collapsed: None,
+            badges: HashMap::new(),
+            template: None,
             pane_width: NAV_PANE_EXPANDED_W,
             pane_title: None,
             window_title_bar: false,
-            show_settings: false,
+            title_bar_auto_padding: false,
+            show_settings: true,
             show_back: false,
             back_enabled: false,
             always_show_header: true,
@@ -553,6 +690,155 @@ impl NavigationView {
         }
     }
 
+    /// Return false to reject a user-initiated close.
+    pub fn before_pane_closing(mut self, f: impl Fn() -> bool + 'static) -> Self {
+        self.events.allow_close = Some(Rc::new(f));
+        self
+    }
+    pub fn on_pane_opening(mut self, f: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.events.opening = Some(Rc::new(f));
+        self
+    }
+    pub fn on_pane_opened(mut self, f: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.events.opened = Some(Rc::new(f));
+        self
+    }
+    pub fn on_pane_closing(mut self, f: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.events.closing = Some(Rc::new(f));
+        self
+    }
+    pub fn on_pane_closed(mut self, f: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.events.closed = Some(Rc::new(f));
+        self
+    }
+    pub fn pane_open(mut self, value: bool) -> Self {
+        self.pane_open = Some(value);
+        self
+    }
+    pub fn handle(mut self, handle: NavigationViewHandle) -> Self {
+        self.handle = Some(handle);
+        self
+    }
+    pub fn settings_item(mut self, mut item: NavItem) -> Self {
+        item.id = NAV_SETTINGS_ID;
+        item.kind = NavKind::Footer;
+        self.settings = item;
+        self
+    }
+    pub fn pane_toggle_button_style(mut self, style: gpui::StyleRefinement) -> Self {
+        self.toggle_style = Some(style);
+        self
+    }
+    pub fn menu_item_container_style(self, style: gpui::StyleRefinement) -> Self {
+        self.menu_item_container_style_selector(move |_| style.clone())
+    }
+    pub fn menu_item_container_style_selector(
+        mut self,
+        f: impl Fn(&NavItem) -> gpui::StyleRefinement + 'static,
+    ) -> Self {
+        self.item_style = Some(Rc::new(f));
+        self
+    }
+    pub fn overflow_label_mode(mut self, mode: NavigationViewOverflowLabelMode) -> Self {
+        self.overflow_label = mode;
+        self
+    }
+    pub fn shoulder_navigation_enabled(mut self, mode: ShoulderNavigation) -> Self {
+        self.shoulder = mode;
+        self
+    }
+    pub fn pane_visible(mut self, value: bool) -> Self {
+        self.pane_visible = value;
+        self
+    }
+    pub fn pane_toggle_button_visible(mut self, value: bool) -> Self {
+        self.show_toggle = value;
+        self
+    }
+    pub fn compact_mode_threshold_width(mut self, v: f32) -> Self {
+        self.thresholds.0 = v.max(0.);
+        self
+    }
+    pub fn expanded_mode_threshold_width(mut self, v: f32) -> Self {
+        self.thresholds.1 = v.max(0.);
+        self
+    }
+    pub fn compact_pane_length(mut self, v: f32) -> Self {
+        self.compact_width = v.max(0.);
+        self
+    }
+    pub fn display_mode_at(&self, width: f32) -> NavDisplayMode {
+        NavViewState::resolve(
+            self.mode,
+            width,
+            self.thresholds.0,
+            self.thresholds.1.max(self.thresholds.0),
+        )
+    }
+    pub fn pane_footer(mut self, el: impl IntoElement) -> Self {
+        self.pane_footer = Some(el.into_any_element());
+        self
+    }
+    pub fn pane_custom_content(mut self, el: impl IntoElement) -> Self {
+        self.pane_custom = Some(el.into_any_element());
+        self
+    }
+    pub fn selection_follows_focus(mut self, enabled: bool) -> Self {
+        self.selection_follows_focus = enabled;
+        self
+    }
+    pub fn selects_on_invoked(mut self, id: usize, select: bool) -> Self {
+        if select {
+            self.nonselect.remove(&id);
+        } else {
+            self.nonselect.insert(id);
+        }
+        self
+    }
+    pub fn item_info_badge(mut self, id: usize, count: i32) -> Self {
+        self.badges.insert(id, count);
+        self
+    }
+    pub fn menu_item_template<E: IntoElement>(
+        mut self,
+        f: impl Fn(&NavItem) -> E + 'static,
+    ) -> Self {
+        self.template = Some(Rc::new(move |item| f(item).into_any_element()));
+        self
+    }
+    pub fn on_item_invoked(mut self, f: impl Fn(usize, &mut Window, &mut App) + 'static) -> Self {
+        self.item_invoked = Some(Rc::new(f));
+        self
+    }
+    pub fn on_selection_changed(
+        mut self,
+        f: impl Fn(usize, usize, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.selection_changed = Some(Rc::new(f));
+        self
+    }
+    pub fn on_pane_open_changed(
+        mut self,
+        f: impl Fn(bool, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.pane_changed = Some(Rc::new(f));
+        self
+    }
+    pub fn on_display_mode_changed(
+        mut self,
+        f: impl Fn(NavDisplayMode, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.display_changed = Some(Rc::new(f));
+        self
+    }
+    pub fn on_expanding(mut self, f: impl Fn(usize, &mut Window, &mut App) + 'static) -> Self {
+        self.expanding = Some(Rc::new(f));
+        self
+    }
+    pub fn on_collapsed(mut self, f: impl Fn(usize, &mut Window, &mut App) + 'static) -> Self {
+        self.collapsed = Some(Rc::new(f));
+        self
+    }
     pub fn mode(mut self, mode: NavPaneMode) -> Self {
         self.mode = mode;
         self
@@ -568,6 +854,10 @@ impl NavigationView {
         self
     }
 
+    pub fn title_bar_auto_padding_enabled(mut self, enabled: bool) -> Self {
+        self.title_bar_auto_padding = enabled;
+        self
+    }
     pub fn window_title_bar(mut self, integrated: bool) -> Self {
         self.window_title_bar = integrated;
         self
@@ -922,6 +1212,14 @@ fn compute_top_overflow(
 }
 
 struct NavFrameSnapshot {
+    item_style: Option<NavContainerStyle>,
+    pane_moving: bool,
+    badges: HashMap<usize, i32>,
+    template: Option<NavTemplate>,
+    activate: Option<IndexCallback>,
+    toggle: Option<IndexCallback>,
+    move_selection: Option<IndexCallback>,
+    following: bool,
     display_mode: NavDisplayMode,
     root_w: f32,
     pane_open: bool,
@@ -1157,11 +1455,16 @@ fn render_top_primary_item(
         .hover(move |s| s.bg(hover_bg))
         .active(move |s| s.bg(active_bg));
 
+    if let Some(style) = &snap.item_style {
+        btn_inner.style().refine(&style(item));
+    }
     if let Some(icon) = &item.icon {
         let (button, glyph) = nav_item_icon(btn_inner, icon, colors.text_primary, window, cx);
         btn_inner = button.child(glyph);
     }
-    if !item.label.is_empty() {
+    if let Some(template) = &snap.template {
+        btn_inner = btn_inner.child(template(item));
+    } else if !item.label.is_empty() {
         btn_inner = btn_inner.child(
             div()
                 .text_size(px(14.0))
@@ -1208,14 +1511,7 @@ fn render_top_primary_item(
         })
         .on_click(move |_, window, cx| {
             if has_kids {
-                NavViewStore::with_state(key, cx, |st| {
-                    st.flyout_owner = if st.flyout_owner == NavFlyoutOwner::Group(item_id) {
-                        NavFlyoutOwner::None
-                    } else {
-                        NavFlyoutOwner::Group(item_id)
-                    };
-                });
-                window.refresh();
+                toggle_navigation_group(key, item_id, false, true, &None, window, cx);
             } else {
                 NavViewStore::with_state(key, cx, |st| {
                     st.flyout_owner = NavFlyoutOwner::None;
@@ -1241,11 +1537,14 @@ fn render_top_footer_item(
     id_str: &str,
     key: u64,
     item: &NavItem,
-    colors: &FluentThemeColors,
+    snap: &NavFrameSnapshot,
     on_select: Option<IndexCallback>,
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
+    let colors = &cx.fluent_theme().colors;
+    let text = colors.text_primary;
+    let accent = colors.accent_default;
     if item.kind == NavKind::FooterHeader {
         return div()
             .h(px(NAV_TOP_H))
@@ -1275,16 +1574,21 @@ fn render_top_footer_item(
         .gap(px(8.0))
         .hover(move |s| s.bg(hover_bg))
         .active(move |s| s.bg(active_bg));
+    if let Some(style) = &snap.item_style {
+        btn_inner.style().refine(&style(item));
+    }
     if let Some(icon) = &item.icon {
-        let (button, glyph) = nav_item_icon(btn_inner, icon, colors.text_primary, window, cx);
+        let (button, glyph) = nav_item_icon(btn_inner, icon, text, window, cx);
         btn_inner = button.child(glyph);
     }
-    if !item.label.is_empty() {
+    if let Some(template) = &snap.template {
+        btn_inner = btn_inner.child(template(item));
+    } else if !item.label.is_empty() {
         btn_inner = btn_inner.child(
             div()
                 .text_size(px(14.0))
                 .font_weight(FontWeight::NORMAL)
-                .text_color(colors.text_primary)
+                .text_color(text)
                 .whitespace_nowrap()
                 .child(item.label.clone()),
         );
@@ -1304,7 +1608,7 @@ fn render_top_footer_item(
             item_id,
             NavIndicatorPlace::Top,
             0,
-            colors.accent_default,
+            accent,
         ))
         .on_click(move |_, window, cx| {
             if let Some(cb) = &on_select {
@@ -1488,10 +1792,11 @@ fn render_top_mode(
         .iter()
         .enumerate()
         .filter(|(_, it)| {
-            matches!(
-                it.kind,
-                NavKind::Item | NavKind::Separator | NavKind::Header
-            )
+            it.visible
+                && matches!(
+                    it.kind,
+                    NavKind::Item | NavKind::Separator | NavKind::Header
+                )
         })
         .map(|(i, _)| i)
         .collect();
@@ -1499,7 +1804,7 @@ fn render_top_mode(
         .items
         .iter()
         .enumerate()
-        .filter(|(_, it)| matches!(it.kind, NavKind::Footer | NavKind::FooterHeader))
+        .filter(|(_, it)| it.visible && matches!(it.kind, NavKind::Footer | NavKind::FooterHeader))
         .map(|(i, _)| i)
         .collect();
 
@@ -1544,11 +1849,23 @@ fn render_top_mode(
         .enumerate()
         .find(|(_, it)| it.id == view.selected && it.kind == NavKind::Item)
         .map(|(i, _)| i);
+    let show_more = view.overflow_label == NavigationViewOverflowLabelMode::MoreLabel;
+    let label_space = if show_more && primary_widths.iter().sum::<f32>() > avail_primary {
+        46.
+    } else {
+        0.
+    };
     let (vis_primary, ovf_primary) = compute_top_overflow(
         &primary_items,
         &primary_widths,
-        avail_primary,
+        (avail_primary - label_space).max(0.),
         selected_primary,
+    );
+    view.publish_template_settings(
+        snap.display_mode,
+        show_back,
+        !ovf_primary.is_empty(),
+        window,
     );
     let overflow_ids: Vec<usize> = ovf_primary.iter().map(|&i| view.items[i].id).collect();
     let ovf_items: Vec<NavItem> = ovf_primary.iter().map(|&i| view.items[i].clone()).collect();
@@ -1624,7 +1941,9 @@ fn render_top_mode(
             div()
                 .id(ElementId::Name(format!("{id_str}-top-more").into()))
                 .relative()
-                .size(px(NAV_TOP_MORE_W))
+                .w(px(NAV_TOP_MORE_W + label_space))
+                .h(px(NAV_TOP_MORE_W))
+                .gap(px(6.))
                 .rounded(px(metrics::CORNER_RADIUS))
                 .flex()
                 .items_center()
@@ -1633,6 +1952,7 @@ fn render_top_mode(
                 .hover(move |s| s.bg(hover_bg))
                 .active(move |s| s.bg(active_bg))
                 .child(anchor_bounds_tracker(more_anchor_key))
+                .children(show_more.then_some("More"))
                 .child(
                     font_icon("More")
                         .size(NAV_ICON_GLYPH)
@@ -1670,7 +1990,7 @@ fn render_top_mode(
             id_str,
             key,
             &view.items[idx],
-            colors,
+            snap,
             view.on_select.clone(),
             window,
             cx,
@@ -1682,6 +2002,7 @@ fn render_top_mode(
         top_bar = top_bar.child(
             div()
                 .id(ElementId::Name(format!("{id_str}-top-settings").into()))
+                .aria_label(view.settings.label.clone())
                 .relative()
                 .w(px(NAV_TOP_ICON_ONLY_W))
                 .h(px(NAV_TOP_H))
@@ -1700,7 +2021,17 @@ fn render_top_mode(
                         .hover(move |s| s.bg(hover_bg))
                         .active(move |s| s.bg(active_bg))
                         .map(|b| {
-                            AnimatedIconSource::Settings.button(b, colors.text_primary, window, cx)
+                            let (button, icon) = nav_item_icon(
+                                b,
+                                view.settings
+                                    .icon
+                                    .as_ref()
+                                    .unwrap_or(&SharedString::from("Settings")),
+                                colors.text_primary,
+                                window,
+                                cx,
+                            );
+                            button.child(icon)
                         }),
                 )
                 .child(nav_indicator_layer(
@@ -1727,7 +2058,7 @@ fn render_top_mode(
         &ovf_items,
         children_map,
         colors,
-        view.on_select,
+        view.on_select.clone(),
         window,
         cx,
     );
@@ -1743,12 +2074,27 @@ fn render_top_mode(
 
     let mut root = div()
         .id(view.id)
+        .pt(px(
+            if view.title_bar_auto_padding && !view.window_title_bar {
+                crate::system_caption_height(window)
+            } else {
+                0.
+            },
+        ))
         .relative()
         .size_full()
         .flex()
         .flex_col()
         .overflow_hidden()
-        .track_focus(&snap.focus_handle)
+        .track_focus(&snap.focus_handle.clone().tab_stop(true))
+        .on_key_down(nav_keys(
+            key,
+            &view.items,
+            view.selected,
+            view.show_settings,
+            snap,
+            Some(&overflow_ids),
+        ))
         .child(build_size_observer(key))
         .child(top_bar);
 
@@ -1835,6 +2181,55 @@ fn render_left_item_row(
         .active(move |s| s.bg(active_bg))
         .child(anchor_bounds_tracker(anchor_key));
 
+    if let Some(style) = &snap.item_style {
+        row.style().refine(&style(item));
+    }
+    // Reveal a changed selection or keyboard destination once. Holding the
+    // same selection must not pull the user back after a manual scroll.
+    if place == NavIndicatorPlace::Left {
+        let target = if snap.show_focus {
+            snap.focused_item == Some(item_id)
+        } else {
+            is_sel
+        };
+        let settled = depth == 0
+            || !snap
+                .expand_values
+                .values()
+                .any(|(open, t)| *open && *t < 0.999);
+        let last = window.use_keyed_state(("nav-reveal", anchor_key), cx, |_, _| {
+            std::cell::Cell::new(false)
+        });
+        if !last.read(cx).replace(target && settled) && target && settled {
+            let scroll_key = anim_key(&ElementId::Name(format!("{id_str}-scroll").into()));
+            window.defer(cx, move |w, cx| {
+                let Some(bounds) = FluentAnimator::anchor_bounds(anchor_key, cx) else {
+                    return;
+                };
+                let scroll = FluentAnimator::scroll_handle(scroll_key, cx);
+                let viewport = scroll.bounds();
+                if viewport.size.height <= px(0.) {
+                    return;
+                }
+                let above = bounds.top() - viewport.top() - px(3.);
+                let below = bounds.bottom() - viewport.bottom() + px(3.);
+                let delta = if above < px(0.) {
+                    above
+                } else {
+                    below.max(px(0.))
+                };
+                if delta.abs() > px(0.5) {
+                    FluentAnimator::scroll_set_immediate(
+                        scroll_key,
+                        None,
+                        Some((delta - scroll.offset().y).into()),
+                        w,
+                        cx,
+                    );
+                }
+            });
+        }
+    }
     let has_icon = item.icon.is_some();
     let mut left = div()
         .h_full()
@@ -1861,7 +2256,9 @@ fn render_left_item_row(
     }
 
     let show_label = snap.labels_visible || depth > 0;
-    if show_label {
+    if show_label && let Some(template) = &snap.template {
+        left = left.child(template(item));
+    } else if show_label {
         let text_lead = if has_icon {
             NAV_LEFT_TEXT_LEAD
         } else {
@@ -1879,7 +2276,9 @@ fn render_left_item_row(
         );
     }
     row = row.child(left);
-
+    if show_label && let Some(value) = snap.badges.get(&item.id) {
+        row = row.child(div().mr(px(8.)).child(crate::info_badge().value(*value)));
+    }
     if has_children && show_label {
         row = track_chevron(row, chev_key).child(
             div()
@@ -1924,30 +2323,16 @@ fn render_left_item_row(
         window.focus(&fh, cx);
     })
     .on_click(move |_, window, cx| {
-        if has_children && closed_compact {
-            NavViewStore::with_state(key, cx, |st| {
-                st.flyout_owner = if st.flyout_owner == NavFlyoutOwner::Group(item_id) {
-                    NavFlyoutOwner::None
-                } else {
-                    NavFlyoutOwner::Group(item_id)
-                };
-            });
-            window.refresh();
-            return;
-        }
         if has_children {
-            if let Some(cb) = &on_toggle_group {
-                cb(item_id, window, cx);
-            } else {
-                NavViewStore::with_state(key, cx, |st| {
-                    let entry = st.local_expanded.entry(item_id).or_insert(expanded);
-                    *entry = !*entry;
-                });
-                if let Some(cb) = &on_select {
-                    cb(item_id, window, cx);
-                }
-                FluentAnimator::schedule_frame(window, cx);
-            }
+            toggle_navigation_group(
+                key,
+                item_id,
+                expanded,
+                closed_compact,
+                &on_toggle_group,
+                window,
+                cx,
+            );
         } else {
             if is_overlay {
                 let now = FluentAnimator::global(cx).now();
@@ -2193,6 +2578,7 @@ fn render_left_toggle_row(
     key: u64,
     toggle_x: f32,
     toggle_y: f32,
+    style: Option<gpui::StyleRefinement>,
     show_pane_title: bool,
     pane_title: Option<SharedString>,
     header_opacity: f32,
@@ -2202,7 +2588,7 @@ fn render_left_toggle_row(
 ) -> AnyElement {
     let hover_bg = colors.subtle_fill_secondary;
     let active_bg = colors.subtle_fill_tertiary;
-    let toggle_btn = div()
+    let mut toggle_btn = div()
         .id(ElementId::Name(format!("{id_str}-toggle").into()))
         .w(px(NAV_TOGGLE_W))
         .h(px(NAV_TOGGLE_H))
@@ -2221,6 +2607,9 @@ fn render_left_toggle_row(
             NavViewStore::toggle_pane(key, window, cx);
         });
 
+    if let Some(style) = style {
+        toggle_btn.style().refine(&style);
+    }
     let mut toggle_row = div()
         .absolute()
         .left(px(toggle_x))
@@ -2270,6 +2659,7 @@ fn render_left_mode(
     let show_back = view.show_back && !view.window_title_bar;
     let back_visible = show_back && !(is_minimal && snap.pane_open);
     let close_visible = show_back && is_minimal && snap.pane_open;
+    view.publish_template_settings(snap.display_mode, back_visible, false, window);
     let overlay_btn_w = if is_minimal && (back_visible || close_visible) {
         NAV_BACK_W
     } else {
@@ -2302,6 +2692,7 @@ fn render_left_mode(
         snap.pane_open,
         snap.pane_progress,
         view.pane_width,
+        view.compact_width,
         snap.root_w,
     );
 
@@ -2325,7 +2716,7 @@ fn render_left_mode(
     let mut has_footer = false;
 
     for item in &view.items {
-        if item.kind == NavKind::Child {
+        if !item.visible || item.kind == NavKind::Child {
             continue;
         }
         if item.kind == NavKind::Separator {
@@ -2401,6 +2792,7 @@ fn render_left_mode(
         if item.has_children {
             if let Some(kids) = children_map.get(&item.id) {
                 let exp_t = exp_info.map(|(_, t)| t).unwrap_or(0.0);
+                let kids: Vec<_> = kids.iter().filter(|child| child.visible).collect();
                 if exp_t > 0.001 && !closed_compact && !kids.is_empty() {
                     let full_h = kids.len() as f32 * NAV_ITEM_H
                         + (kids.len().saturating_sub(1)) as f32 * NAV_ITEM_GAP;
@@ -2440,7 +2832,7 @@ fn render_left_mode(
 
     if view.show_settings {
         has_footer = true;
-        let settings_item = NavItem::footer(NAV_SETTINGS_ID, Some("Settings"), "Settings");
+        let settings_item = view.settings.clone();
         let s_sel = effective_selected == Some(NAV_SETTINGS_ID);
         footer_list = footer_list.child(render_left_item_row(
             id_str,
@@ -2467,11 +2859,11 @@ fn render_left_mode(
 
     // Lay out the search box and labels once at the target width and animate the clip.
     let pane_flow_w = if closed_compact {
-        NAV_PANE_COMPACT_W
+        view.compact_width
     } else {
         geom.open_w
     };
-    let pane_top_reserve = if !view.window_title_bar {
+    let pane_top_reserve = if !view.window_title_bar && view.show_toggle {
         back_row_h + NAV_TOGGLE_ROW_H
     } else {
         NAV_GRID_MARGIN_Y
@@ -2549,7 +2941,17 @@ fn render_left_mode(
         }
     }
 
+    if snap.labels_visible
+        && let Some(custom) = view.pane_custom
+    {
+        pane_inner = pane_inner.child(custom);
+    }
     pane_inner = pane_inner.child(main_scroll);
+    if snap.labels_visible
+        && let Some(footer) = view.pane_footer
+    {
+        pane_inner = pane_inner.child(footer);
+    }
     if has_footer {
         pane_inner = pane_inner
             .child(
@@ -2715,28 +3117,46 @@ fn render_left_mode(
         let show_pane_title = snap.labels_visible
             && !(is_minimal && !snap.pane_open)
             && view.pane_title.as_ref().is_some_and(|t| !t.is_empty());
-        stage = stage.child(render_left_toggle_row(
-            id_str,
-            key,
-            NAV_TOGGLE_PAD_X + overlay_btn_w,
-            NAV_TOGGLE_TOP + back_row_h,
-            show_pane_title,
-            view.pane_title,
-            snap.header_opacity,
-            colors,
-            window,
-            cx,
-        ));
+        if view.show_toggle {
+            stage = stage.child(render_left_toggle_row(
+                id_str,
+                key,
+                NAV_TOGGLE_PAD_X + overlay_btn_w,
+                NAV_TOGGLE_TOP + back_row_h,
+                view.toggle_style,
+                show_pane_title,
+                view.pane_title,
+                snap.header_opacity,
+                colors,
+                window,
+                cx,
+            ));
+        }
     }
-
     let mut root = div()
         .id(view.id)
+        .pt(px(
+            if view.title_bar_auto_padding && !view.window_title_bar {
+                crate::system_caption_height(window)
+            } else {
+                0.
+            },
+        ))
         .relative()
         .size_full()
         .flex()
         .flex_col()
         .overflow_hidden()
-        .track_focus(&snap.focus_handle)
+        .tab_stop(true)
+        .track_focus(&snap.focus_handle.clone().tab_stop(true))
+        .on_key_down(nav_keys(
+            key,
+            &view.items,
+            view.selected,
+            view.show_settings,
+            snap,
+            None,
+        ))
         .on_key_down(move |ev: &KeyDownEvent, window, cx| {
             if ev.keystroke.key.as_str() == "escape" {
                 let now = FluentAnimator::global(cx).now();
@@ -2795,8 +3215,165 @@ fn render_left_mode(
     root.into_any_element()
 }
 
+fn toggle_navigation_group(
+    key: u64,
+    id: usize,
+    expanded: bool,
+    flyout: bool,
+    toggle: &Option<IndexCallback>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    if flyout {
+        NavViewStore::with_state(key, cx, |state| {
+            state.flyout_owner = if state.flyout_owner == NavFlyoutOwner::Group(id) {
+                NavFlyoutOwner::None
+            } else {
+                NavFlyoutOwner::Group(id)
+            };
+        });
+    } else if let Some(cb) = toggle {
+        cb(id, window, cx);
+    } else {
+        NavViewStore::with_state(key, cx, |state| {
+            state.local_expanded.insert(id, !expanded);
+        });
+    }
+    window.refresh();
+}
+
+fn nav_keys(
+    key: u64,
+    items: &[NavItem],
+    selected: usize,
+    settings: bool,
+    snap: &NavFrameSnapshot,
+    overflow: Option<&[usize]>,
+) -> impl Fn(&KeyDownEvent, &mut Window, &mut App) + use<> {
+    let activate = snap.activate.clone();
+    let toggle = snap.toggle.clone();
+    let top = overflow.is_some();
+    let flyout = top || !snap.pane_open;
+    let mut ids = Vec::new();
+    let mut footer = Vec::new();
+    let mut parents = HashMap::new();
+    let mut groups = HashMap::new();
+    let mut owner = None;
+    for item in items {
+        match item.kind {
+            NavKind::Item => {
+                owner = None;
+                if !item.visible || overflow.is_some_and(|hidden| hidden.contains(&item.id)) {
+                    continue;
+                }
+                ids.push(item.id);
+                if item.has_children {
+                    let expanded = if flyout {
+                        snap.flyout_owner == NavFlyoutOwner::Group(item.id)
+                    } else {
+                        snap.expand_values
+                            .get(&item.id)
+                            .is_some_and(|(open, _)| *open)
+                    };
+                    groups.insert(item.id, expanded);
+                    if expanded {
+                        owner = Some(item.id);
+                    }
+                }
+            }
+            NavKind::Child => {
+                if let Some(parent) = owner
+                    && (item.visible || flyout)
+                {
+                    ids.push(item.id);
+                    parents.insert(item.id, parent);
+                }
+            }
+            NavKind::Footer if item.visible => {
+                owner = None;
+                footer.push(item.id);
+            }
+            _ => owner = None,
+        }
+    }
+    ids.extend(footer);
+    if settings {
+        ids.push(NAV_SETTINGS_ID);
+    }
+    let overlay = snap.display_mode.is_overlay() && snap.pane_open;
+    if !top && !snap.pane_open && snap.display_mode == NavDisplayMode::Minimal {
+        ids.clear();
+    }
+    let focus = snap.focus_handle.clone();
+    let follow = snap.following;
+    let select = snap.move_selection.clone();
+    move |ev, w, cx| {
+        if ids.is_empty() || !focus.is_focused(w) {
+            return;
+        }
+        let current = NavViewStore::with_state(key, cx, |st| st.focused_item).unwrap_or(selected);
+        let i = ids.iter().position(|id| *id == current).unwrap_or(0);
+        let id = ids[i];
+        let key_name = ev.keystroke.key.as_str();
+        if let Some(&expanded) = groups.get(&id)
+            && (matches!(key_name, "enter" | "space")
+                || (!top
+                    && ((key_name == "right" && !expanded) || (key_name == "left" && expanded))))
+        {
+            NavViewStore::with_state(key, cx, |st| {
+                st.keyboard_focus = true;
+                st.focused_item = Some(id);
+            });
+            toggle_navigation_group(key, id, expanded, flyout, &toggle, w, cx);
+            cx.stop_propagation();
+            return;
+        }
+        let next = match key_name {
+            "left" if !top && parents.contains_key(&id) => {
+                ids.iter().position(|&v| v == parents[&id]).unwrap_or(i)
+            }
+            "right" if !top && ids.get(i + 1).and_then(|n| parents.get(n)) == Some(&id) => i + 1,
+            "home" => 0,
+            "end" => ids.len() - 1,
+            "up" if !top => i.saturating_sub(1),
+            "left" if top => i.saturating_sub(1),
+            "down" if !top => (i + 1).min(ids.len() - 1),
+            "right" if top => (i + 1).min(ids.len() - 1),
+            "enter" | "space" => {
+                let now = FluentAnimator::global(cx).now();
+                let animate = FluentAnimator::global(cx).animations_enabled();
+                NavViewStore::with_state(key, cx, |st| {
+                    st.flyout_owner = NavFlyoutOwner::None;
+                    if overlay {
+                        st.set_pane_open(false, now, animate);
+                    }
+                });
+                if let Some(cb) = &activate {
+                    cb(ids[i], w, cx);
+                }
+                cx.stop_propagation();
+                return;
+            }
+            _ => return,
+        };
+        NavViewStore::with_state(key, cx, |st| {
+            st.focused_item = Some(ids[next]);
+            st.keyboard_focus = true;
+        });
+        if follow
+            && !groups.contains_key(&ids[next])
+            && next != i
+            && let Some(cb) = &select
+        {
+            cb(ids[next], w, cx)
+        }
+        cx.stop_propagation();
+        w.refresh();
+    }
+}
+
 impl RenderOnce for NavigationView {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let colors = cx.fluent_theme().colors.clone();
         let id_str = self.id.to_string();
         let key = anim_key(&self.id);
@@ -2824,10 +3401,33 @@ impl RenderOnce for NavigationView {
         }
 
         let requested_mode = self.mode;
+        let actions = Rc::new(std::mem::take(&mut self.nonselect));
+        let select = self.on_select.take();
+        let move_selection: IndexCallback = Rc::new(move |id, w, cx| {
+            if !actions.contains(&id)
+                && let Some(handler) = &select
+            {
+                handler(id, w, cx)
+            }
+        });
+        let select = move_selection.clone();
+        let invoked = self.item_invoked.take();
+        self.on_select = Some(Rc::new(move |id, w, cx| {
+            if let Some(invoked) = &invoked {
+                invoked(id, w, cx);
+            }
+            select(id, w, cx);
+        }));
+        let handler = self.events.allow_close.clone();
+        let owner =
+            window.use_keyed_state(("nav-guard", key), cx, |_, _| std::cell::RefCell::new(None));
+        owner.read(cx).replace(handler);
+        let closing = self.events.allow_close.as_ref().map(Rc::downgrade);
         let has_external_toggle = self.on_toggle_group.is_some();
 
         let (snap, any_anim_active) = NavViewStore::with_state(key, cx, |st| {
-            let new_display = NavViewState::resolve_mode(requested_mode, st.root_w);
+            let new_display = self.display_mode_at(st.root_w);
+            st.allow_close = closing;
             if !st.initialized {
                 st.initialized = true;
                 st.requested_mode = requested_mode;
@@ -2863,6 +3463,12 @@ impl RenderOnce for NavigationView {
                 }
             }
 
+            if let Some(open) = self.pane_open
+                && st.previous_open != Some(open)
+            {
+                st.set_pane_open(open, now, animate);
+            }
+            st.previous_open = self.pane_open;
             let pane_ease = if st.display_mode.is_overlay() {
                 nav_overlay_ease
             } else {
@@ -2903,6 +3509,14 @@ impl RenderOnce for NavigationView {
             let show_focus = st.focus_handle.is_focused(window) && st.keyboard_focus;
             (
                 NavFrameSnapshot {
+                    item_style: self.item_style.take(),
+                    pane_moving: st.pane_progress.active,
+                    badges: std::mem::take(&mut self.badges),
+                    template: self.template.take(),
+                    activate: self.on_select.clone(),
+                    toggle: self.on_toggle_group.clone(),
+                    move_selection: Some(move_selection),
+                    following: self.selection_follows_focus,
                     display_mode: st.display_mode,
                     root_w: st.root_w,
                     pane_open: st.pane_open,
@@ -2924,6 +3538,69 @@ impl RenderOnce for NavigationView {
             FluentAnimator::schedule_frame(window, cx);
         }
 
+        if let Some(handle) = &self.handle {
+            handle.bind(key, &self, &snap, &children_map, window, cx);
+        }
+        let open = snap.pane_open;
+        let display = snap.display_mode;
+        let selected = self.selected;
+        self.events.observe(key, open, snap.pane_moving, window, cx);
+        let history = window.use_keyed_state(("nav-history", key), cx, |_, _| {
+            std::cell::Cell::new((selected, display, open))
+        });
+        let (prev, old_mode, old_open) = history.read(cx).replace((selected, display, open));
+        if prev != selected
+            && let Some(cb) = self.selection_changed.take()
+        {
+            window.defer(cx, move |w, cx| cb(prev, selected, w, cx));
+        }
+        if old_mode != display
+            && let Some(cb) = self.display_changed.take()
+        {
+            window.defer(cx, move |w, cx| cb(display, w, cx));
+        }
+        if old_open != open
+            && let Some(cb) = self.pane_changed.take()
+        {
+            window.defer(cx, move |w, cx| cb(open, w, cx));
+        }
+        if self.expanding.is_some() || self.collapsed.is_some() {
+            let store = window.use_keyed_state(("nav-expanded", key), cx, |_, _| {
+                std::cell::RefCell::new(HashMap::<usize, bool>::new())
+            });
+            let updates: Vec<_> = snap
+                .expand_values
+                .iter()
+                .filter_map(|(&id, &(expanded, _))| {
+                    let old = store.read(cx).borrow_mut().insert(id, expanded)?;
+                    (old != expanded).then_some((id, expanded))
+                })
+                .collect();
+            for (id, expanded) in updates {
+                if let Some(cb) = if expanded {
+                    self.expanding.clone()
+                } else {
+                    self.collapsed.clone()
+                } {
+                    window.defer(cx, move |w, cx| cb(id, w, cx));
+                }
+            }
+        }
+        if !self.pane_visible {
+            self.publish_template_settings(display, false, false, window);
+        }
+        if !self.pane_visible {
+            return div()
+                .size_full()
+                .child(build_content_grid(
+                    self.page_header_slot.is_some(),
+                    false,
+                    0.,
+                    self.page_header_slot,
+                    self.content,
+                ))
+                .into_any_element();
+        }
         if snap.display_mode == NavDisplayMode::Top {
             render_top_mode(
                 self,
@@ -2966,7 +3643,13 @@ mod tests {
     fn expanded_pane_moves_the_page_without_reflowing_it_each_frame() {
         for open in [true, false] {
             for progress in [0.0, 0.5, 1.0] {
-                let geom = NavDisplayMode::Expanded.left_geometry(open, progress, 276.0, 1160.0);
+                let geom = NavDisplayMode::Expanded.left_geometry(
+                    open,
+                    progress,
+                    276.0,
+                    NAV_PANE_COMPACT_W,
+                    1160.0,
+                );
                 assert_eq!(geom.pane_w, 48.0 + progress * 228.0);
                 assert_eq!(geom.content_x + geom.content_tx, geom.pane_w);
                 assert_eq!(geom.content_w, if open { 884.0 } else { 1112.0 });
@@ -2978,14 +3661,26 @@ mod tests {
     fn overlay_panes_leave_the_page_stationary_during_open_and_close() {
         for open in [true, false] {
             for progress in [0.0, 0.5, 1.0] {
-                let compact = NavDisplayMode::Compact.left_geometry(open, progress, 276.0, 900.0);
+                let compact = NavDisplayMode::Compact.left_geometry(
+                    open,
+                    progress,
+                    276.0,
+                    NAV_PANE_COMPACT_W,
+                    900.0,
+                );
                 assert_eq!(
                     (compact.content_x, compact.content_tx, compact.content_w),
                     (48.0, 0.0, 852.0)
                 );
                 assert_eq!(compact.pane_w, 48.0 + progress * 228.0);
 
-                let minimal = NavDisplayMode::Minimal.left_geometry(open, progress, 276.0, 500.0);
+                let minimal = NavDisplayMode::Minimal.left_geometry(
+                    open,
+                    progress,
+                    276.0,
+                    NAV_PANE_COMPACT_W,
+                    500.0,
+                );
                 assert_eq!(
                     (minimal.content_x, minimal.content_tx, minimal.content_w),
                     (0.0, 0.0, 500.0)

@@ -1,19 +1,11 @@
-use std::collections::HashMap;
-use std::rc::Rc;
-
-use gpui::prelude::FluentBuilder;
-use gpui::{
-    AnyElement, App, AppContext, ElementId, Entity, FocusHandle, Focusable, Global,
-    InteractiveElement, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, ParentElement,
-    RenderOnce, SharedString, StatefulInteractiveElement, Styled, Window, div, px,
-};
-
-use crate::controls::combo_box::combo_box;
-use crate::controls::primitives::textbox_chrome_layer;
-use crate::controls::text_input::TextInputState;
-use crate::icon::font_icon;
-use crate::motion::{FluentAnimator, anim_key};
 use crate::theme::{ActiveFluentTheme, metrics};
+use crate::{FluentCommand, anim_key, combo_box, font_icon, number_box};
+use gpui::{
+    AnyElement, App, ElementId, FocusHandle, InteractiveElement, IntoElement, KeyDownEvent,
+    MouseButton, ParentElement, Refineable, RenderOnce, Role, SharedString,
+    StatefulInteractiveElement, StyleRefinement, Styled, Window, div, px,
+};
+use std::{cell::Cell, rc::Rc};
 
 type IndexCallback = Rc<dyn Fn(usize, &mut Window, &mut App)>;
 
@@ -22,7 +14,6 @@ const PAGER_BTN: f32 = 36.0;
 const PAGER_SPACING: f32 = 4.0;
 const PAGER_HEIGHT: f32 = 36.0;
 const PAGER_AUTO_PAGES: usize = 10;
-const PAGER_LARGE_STEP: isize = 5;
 
 /// WinUI 3 `PagerControl` display mode matching `FluxPagerDisplayMode`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -52,7 +43,7 @@ pub(crate) enum PagerNavState {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum PagerCell {
+pub enum PagerCell {
     Page(usize), // 1-based page number
     Ellipsis,
 }
@@ -131,68 +122,81 @@ pub(crate) fn build_pager_cells(count: usize, selected: usize, hide_ends: bool) 
     cells
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PagerIndexChanged {
+    pub previous_page_index: usize,
+    pub new_page_index: usize,
+}
+type IndexChanged = Rc<dyn Fn(PagerIndexChanged, &mut Window, &mut App)>;
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PagerTemplateSettings {
+    /// One-based labels exposed to the ComboBox. Large pagers use a window
+    /// around the selection to avoid allocating one string per possible page.
+    pub pages: std::ops::RangeInclusive<usize>,
+    pub number_panel_items: Vec<PagerCell>,
+    pub selected_page_index: Option<usize>,
+    pub display_mode: PagerDisplayMode,
+    pub unbounded: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Part {
+    Nav(usize),
+    Page(usize),
+}
+impl Part {
+    fn slot(self) -> usize {
+        match self {
+            Self::Nav(slot) => slot,
+            Self::Page(_) => 4,
+        }
+    }
+}
 struct PagerState {
-    combo_open: bool,
-    number_input: Option<Entity<TextInputState>>,
-    last_synced_page: Option<usize>,
-    was_number_focused: bool,
-    focus_handle: FocusHandle,
-    focused_part: usize,
-    was_focused: bool,
-    keyboard_focus: bool,
+    focus: FocusHandle,
+    current: Cell<Option<usize>>,
+    combo_open: Cell<bool>,
+    focused: Cell<Option<Part>>,
+    keyboard_focus: Cell<bool>,
+    was_focused: Cell<bool>,
 }
-
 impl PagerState {
-    fn new(cx: &mut App) -> Self {
-        Self {
-            combo_open: false,
-            number_input: None,
-            last_synced_page: None,
-            was_number_focused: false,
-            focus_handle: cx.focus_handle(),
-            focused_part: 0,
-            was_focused: false,
-            keyboard_focus: false,
+    fn pointer(&self, part: Part, w: &mut Window, cx: &mut App) {
+        self.focused.set(Some(part));
+        self.keyboard_focus.set(false);
+        self.was_focused.set(true);
+        w.focus(&self.focus, cx);
+    }
+}
+
+struct Actions {
+    selected: usize,
+    commands: [Option<FluentCommand>; 5],
+    on_select: Option<IndexCallback>,
+}
+impl Actions {
+    fn can_execute(&self, slot: usize, cx: &App) -> bool {
+        self.commands[slot]
+            .as_ref()
+            .is_none_or(|c| c.can_execute(cx))
+    }
+    fn select(&self, part: Part, page: usize, w: &mut Window, cx: &mut App) {
+        if page == self.selected {
+            return;
+        }
+        if let Some(cmd) = &self.commands[part.slot()]
+            && !cmd.execute(w, cx)
+        {
+            return;
+        }
+        if let Some(cb) = &self.on_select {
+            cb(page, w, cx)
         }
     }
 }
 
-#[derive(Default)]
-struct PagerStore {
-    states: HashMap<u64, PagerState>,
-}
-
-impl Global for PagerStore {}
-
-impl PagerStore {
-    fn with_state<R>(key: u64, cx: &mut App, f: impl FnOnce(&mut PagerState) -> R) -> R {
-        if cx.try_global::<Self>().is_none() {
-            cx.set_global(Self::default());
-        }
-        if !cx.global::<Self>().states.contains_key(&key) {
-            let st = PagerState::new(cx);
-            cx.global_mut::<Self>().states.insert(key, st);
-        }
-        let store = cx.global_mut::<Self>();
-        let st = store.states.get_mut(&key).unwrap();
-        f(st)
-    }
-
-    fn ensure_number_input(key: u64, page_1based: usize, cx: &mut App) -> Entity<TextInputState> {
-        let existing = Self::with_state(key, cx, |st| st.number_input.clone());
-        if let Some(ent) = existing {
-            return ent;
-        }
-        let ent = cx.new(|cx| TextInputState::new(format!("{page_1based}"), cx));
-        Self::with_state(key, cx, |st| {
-            st.number_input = Some(ent.clone());
-            st.last_synced_page = Some(page_1based.saturating_sub(1));
-        });
-        ent
-    }
-}
-
-/// WinUI 3 `PagerControl` ported 1:1 from `vendor/fluxent`:
+/// Controlled WinUI-style pager. on_select requests a page. The separate
+/// index-changed notification observes the value the application renders.
 /// - `ButtonPanel`: `36x36` nav buttons (`First`/`Previous`/`Next`/`Last`) & number cells (`4px` gap)
 ///   with exact 7-cell ellipsis folding (`flux_pager_data.h:107-153`) and `2px` bottom accent indicator
 /// - `NumberBox`: `Prefix` ("Page") + editable numeric box (Up/Down `±1`, PageUp/PageDown `±5`,
@@ -204,6 +208,10 @@ pub struct PagerControl {
     id: ElementId,
     number_of_pages: usize,
     selected_page: usize,
+    unbounded: bool,
+    commands: [Option<FluentCommand>; 5],
+    styles: [Option<Box<StyleRefinement>>; 4],
+    index_changed: Option<IndexChanged>,
     display_mode: PagerDisplayMode,
     first_button: PagerButtonVisibility,
     prev_button: PagerButtonVisibility,
@@ -218,11 +226,14 @@ pub struct PagerControl {
 
 impl PagerControl {
     pub fn new(id: impl Into<ElementId>, number_of_pages: usize, selected_page: usize) -> Self {
-        let total = number_of_pages.max(1);
         Self {
             id: id.into(),
-            number_of_pages: total,
-            selected_page: selected_page.min(total - 1),
+            number_of_pages,
+            selected_page,
+            unbounded: false,
+            commands: Default::default(),
+            styles: Default::default(),
+            index_changed: None,
             display_mode: PagerDisplayMode::Auto,
             first_button: PagerButtonVisibility::Visible,
             prev_button: PagerButtonVisibility::Visible,
@@ -234,6 +245,111 @@ impl PagerControl {
             enabled: true,
             on_select: None,
         }
+    }
+
+    /// A negative count represents a forward stream without a known last page.
+    pub fn number_of_pages(mut self, count: i32) -> Self {
+        self.unbounded = count < 0;
+        self.number_of_pages = count.max(0) as usize;
+        self
+    }
+    pub fn selected_page_index(mut self, index: usize) -> Self {
+        self.selected_page = index;
+        self
+    }
+    pub fn button_panel_always_show_first_last_page_index(self, show: bool) -> Self {
+        self.hide_ends(!show)
+    }
+    pub fn on_selected_index_changed(
+        mut self,
+        f: impl Fn(PagerIndexChanged, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.index_changed = Some(Rc::new(f));
+        self
+    }
+    pub fn template_settings(&self) -> PagerTemplateSettings {
+        let total = self.total();
+        let selected = self.selected_page.min(total.saturating_sub(1));
+        let display_mode = match self.display_mode {
+            PagerDisplayMode::Auto if total < PAGER_AUTO_PAGES => PagerDisplayMode::ComboBox,
+            PagerDisplayMode::Auto => PagerDisplayMode::NumberBox,
+            mode => mode,
+        };
+        let limit = if self.unbounded { 100 } else { total.min(4096) };
+        let first = selected.saturating_sub(limit / 2).min(total - limit);
+        let cells = if display_mode != PagerDisplayMode::ButtonPanel {
+            vec![]
+        } else if !self.unbounded {
+            build_pager_cells(total, selected, self.hide_ends)
+        } else if selected < 3 {
+            (1..=5).map(PagerCell::Page).collect()
+        } else {
+            let mut cells = vec![];
+            if !self.hide_ends {
+                cells.extend([PagerCell::Page(1), PagerCell::Ellipsis]);
+            }
+            cells.extend((selected..=selected + 2).map(PagerCell::Page));
+            cells
+        };
+        PagerTemplateSettings {
+            display_mode,
+            pages: first + 1..=first + limit,
+            number_panel_items: cells,
+            selected_page_index: (total > 0).then_some(selected),
+            unbounded: self.unbounded,
+        }
+    }
+    fn total(&self) -> usize {
+        if self.unbounded {
+            i32::MAX as usize
+        } else {
+            self.number_of_pages.min(i32::MAX as usize)
+        }
+    }
+
+    pub fn first_button_command(mut self, command: FluentCommand) -> Self {
+        self.commands[0] = Some(command);
+        self
+    }
+
+    pub fn first_button_style(mut self, style: StyleRefinement) -> Self {
+        self.styles[0] = Some(Box::new(style));
+        self
+    }
+
+    pub fn previous_button_command(mut self, command: FluentCommand) -> Self {
+        self.commands[1] = Some(command);
+        self
+    }
+
+    pub fn previous_button_style(mut self, style: StyleRefinement) -> Self {
+        self.styles[1] = Some(Box::new(style));
+        self
+    }
+
+    pub fn next_button_command(mut self, command: FluentCommand) -> Self {
+        self.commands[2] = Some(command);
+        self
+    }
+
+    pub fn next_button_style(mut self, style: StyleRefinement) -> Self {
+        self.styles[2] = Some(Box::new(style));
+        self
+    }
+
+    pub fn last_button_command(mut self, command: FluentCommand) -> Self {
+        self.commands[3] = Some(command);
+        self
+    }
+
+    pub fn last_button_style(mut self, style: StyleRefinement) -> Self {
+        self.styles[3] = Some(Box::new(style));
+        self
+    }
+
+    pub fn pager_input_command(mut self, command: FluentCommand) -> Self {
+        self.commands[4] = Some(command);
+        self
     }
 
     pub fn display_mode(mut self, mode: PagerDisplayMode) -> Self {
@@ -262,18 +378,12 @@ impl PagerControl {
     }
 
     pub fn prefix(mut self, prefix: impl Into<SharedString>) -> Self {
-        let s: SharedString = prefix.into();
-        if !s.is_empty() {
-            self.prefix = s;
-        }
+        self.prefix = prefix.into();
         self
     }
 
     pub fn suffix(mut self, suffix: impl Into<SharedString>) -> Self {
-        let s: SharedString = suffix.into();
-        if !s.is_empty() {
-            self.suffix = s;
-        }
+        self.suffix = suffix.into();
         self
     }
 
@@ -313,560 +423,323 @@ fn focus_ring_overlay(colors: &crate::theme::FluentThemeColors) -> AnyElement {
         .into_any_element()
 }
 
-fn parse_page_input(text: &str, total: usize) -> Option<usize> {
-    let trimmed = text.trim();
-    if trimmed.is_empty() {
-        return None;
-    }
-    let parsed: f64 = trimmed.parse().ok()?;
-    if !parsed.is_finite() {
-        return None;
-    }
-    let clamped = parsed.round().clamp(1.0, total as f64) as usize;
-    Some(clamped.saturating_sub(1))
-}
-
 impl RenderOnce for PagerControl {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let colors = cx.fluent_theme().colors.clone();
         let id_str = self.id.to_string();
         let key = anim_key(&self.id);
-        let total = self.number_of_pages;
-        let cur = self.selected_page;
-        let enabled = self.enabled;
-        let on_select = self.on_select;
-
-        let boxed = self.display_mode != PagerDisplayMode::ButtonPanel;
-        let use_combo = match self.display_mode {
-            PagerDisplayMode::Auto => total < PAGER_AUTO_PAGES,
-            PagerDisplayMode::ComboBox => true,
-            PagerDisplayMode::NumberBox | PagerDisplayMode::ButtonPanel => false,
-        };
-
-        let first_st = compute_nav_state(0, self.first_button, cur, total);
-        let prev_st = compute_nav_state(1, self.prev_button, cur, total);
-        let next_st = compute_nav_state(2, self.next_button, cur, total);
-        let last_st = compute_nav_state(3, self.last_button, cur, total);
-
-        let cells = if boxed {
-            Vec::new()
-        } else {
-            build_pager_cells(total, cur, self.hide_ends)
-        };
-
-        // Build list of focusable target actions in Left-to-Right order for keyboard navigation.
-        #[derive(Clone, Copy, PartialEq, Eq)]
-        enum PartId {
-            First,
-            Prev,
-            Cell(usize), // 1-based page
-            Next,
-            Last,
-        }
-        let mut focus_parts: Vec<(PartId, usize)> = Vec::new();
-        if enabled {
-            if first_st == PagerNavState::Enabled {
-                focus_parts.push((PartId::First, 0));
-            }
-            if prev_st == PagerNavState::Enabled {
-                focus_parts.push((PartId::Prev, cur.saturating_sub(1)));
-            }
-            if !boxed {
-                for cell in &cells {
-                    if let PagerCell::Page(p) = *cell {
-                        focus_parts.push((PartId::Cell(p), p - 1));
-                    }
-                }
-            }
-            if next_st == PagerNavState::Enabled {
-                focus_parts.push((PartId::Next, (cur + 1).min(total - 1)));
-            }
-            if last_st == PagerNavState::Enabled {
-                focus_parts.push((PartId::Last, total - 1));
-            }
-        }
-
-        let part_count = focus_parts.len();
-        let (focus_handle, focused_part_idx, show_focus, combo_open) =
-            PagerStore::with_state(key, cx, |st| {
-                if part_count > 0 && st.focused_part >= part_count {
-                    st.focused_part = part_count - 1;
-                }
-                let is_focused = st.focus_handle.is_focused(window);
-                if is_focused && !st.was_focused {
-                    st.keyboard_focus = true;
-                } else if !is_focused {
-                    st.keyboard_focus = false;
-                }
-                st.was_focused = is_focused;
-                (
-                    st.focus_handle.clone(),
-                    st.focused_part,
-                    enabled && is_focused && st.keyboard_focus && part_count > 0,
-                    st.combo_open,
+        let state = window
+            .use_keyed_state(("pager", key), cx, |_, cx| {
+                Rc::new(PagerState {
+                    focus: cx.focus_handle(),
+                    current: Cell::new(None),
+                    combo_open: Cell::new(false),
+                    focused: Cell::new(None),
+                    keyboard_focus: Cell::new(false),
+                    was_focused: Cell::new(false),
+                })
+            })
+            .read(cx)
+            .clone();
+        let settings = self.template_settings();
+        let total = self.total();
+        let cur = settings.selected_page_index.unwrap_or(0);
+        if let Some(previous) = state.current.replace(settings.selected_page_index)
+            && total != 0
+            && previous != cur
+            && let Some(cb) = self.index_changed
+        {
+            window.defer(cx, move |w, cx| {
+                cb(
+                    PagerIndexChanged {
+                        previous_page_index: previous,
+                        new_page_index: cur,
+                    },
+                    w,
+                    cx,
                 )
             });
-
-        let focused_part_id = if show_focus {
-            focus_parts.get(focused_part_idx).map(|(pid, _)| *pid)
-        } else {
-            None
-        };
-
-        let hover_bg = colors.subtle_fill_secondary;
-        let press_bg = colors.subtle_fill_tertiary;
-        let text_primary = colors.text_primary;
-        let text_secondary = colors.text_secondary;
-        let text_disabled = colors.text_disabled;
-        let accent = colors.accent_default;
-
-        let make_nav_btn = |suffix: &str,
-                            glyph: &str,
-                            state: PagerNavState,
-                            target: usize,
-                            part_id: PartId|
-         -> Option<AnyElement> {
-            match state {
-                PagerNavState::Hidden => None,
-                PagerNavState::Invisible => {
-                    Some(div().size(px(PAGER_BTN)).flex_shrink_0().into_any_element())
-                }
-                PagerNavState::Enabled | PagerNavState::Disabled => {
-                    let is_en = enabled && state == PagerNavState::Enabled;
-                    let cb = on_select.clone();
-                    let fh = focus_handle.clone();
-                    let mut b = div()
-                        .id(ElementId::Name(format!("{id_str}-{suffix}").into()))
-                        .relative()
-                        .size(px(PAGER_BTN))
-                        .rounded(px(metrics::CORNER_RADIUS))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .flex_shrink_0()
-                        .child(font_icon(glyph).size(16.0).color(if is_en {
-                            text_primary
-                        } else {
-                            text_disabled
-                        }));
-                    if is_en {
-                        b = b
-                            .hover(move |s| s.bg(hover_bg))
-                            .active(move |s| s.bg(press_bg))
-                            .on_mouse_down(MouseButton::Left, move |_, w, cx| {
-                                PagerStore::with_state(key, cx, |st| {
-                                    st.keyboard_focus = false;
-                                    st.was_focused = true;
-                                });
-                                w.focus(&fh, cx);
-                            });
-                        if let Some(cb) = cb {
-                            b = b.on_click(move |_, w, cx| {
-                                PagerStore::with_state(key, cx, |st| {
-                                    st.keyboard_focus = false;
-                                });
-                                cb(target, w, cx);
-                            });
-                        }
-                    }
-                    if focused_part_id == Some(part_id) {
-                        b = b.child(focus_ring_overlay(&colors));
-                    }
-                    Some(b.into_any_element())
-                }
+        }
+        let enabled = self.enabled && total != 0;
+        let actions = Rc::new(Actions {
+            selected: cur,
+            commands: self.commands,
+            on_select: self.on_select,
+        });
+        let input_enabled = enabled && actions.can_execute(4, cx);
+        let panel = settings.display_mode == PagerDisplayMode::ButtonPanel;
+        let combo = settings.display_mode == PagerDisplayMode::ComboBox;
+        if !combo || !input_enabled {
+            state.combo_open.set(false)
+        }
+        let targets = [
+            0,
+            cur.saturating_sub(1),
+            (cur + 1).min(total.saturating_sub(1)),
+            total.saturating_sub(1),
+        ];
+        let visible = [
+            self.first_button,
+            self.prev_button,
+            self.next_button,
+            if self.unbounded {
+                PagerButtonVisibility::Hidden
+            } else {
+                self.last_button
+            },
+        ];
+        let nav = std::array::from_fn::<_, 4, _>(|i| {
+            let status = compute_nav_state(i, visible[i], cur, total);
+            if status == PagerNavState::Enabled && (!enabled || !actions.can_execute(i, cx)) {
+                PagerNavState::Disabled
+            } else {
+                status
             }
+        });
+        let mut parts = Vec::new();
+        for i in 0..4 {
+            if i == 2 && panel && input_enabled {
+                parts.extend(
+                    settings
+                        .number_panel_items
+                        .iter()
+                        .filter_map(|cell| match cell {
+                            PagerCell::Page(p) => Some((Part::Page(p - 1), p - 1)),
+                            PagerCell::Ellipsis => None,
+                        }),
+                );
+            }
+            if nav[i] == PagerNavState::Enabled {
+                parts.push((Part::Nav(i), targets[i]));
+            }
+        }
+        let focused = state.focus.is_focused(window);
+        if state.was_focused.replace(focused) != focused {
+            state.keyboard_focus.set(focused);
+        }
+        if !parts.iter().any(|(p, _)| Some(*p) == state.focused.get()) {
+            state.focused.set(parts.first().map(|(p, _)| *p));
+        }
+        let focus_on = |p| focused && state.keyboard_focus.get() && state.focused.get() == Some(p);
+        let make_button =
+            |part: Part, target: usize, button: gpui::Stateful<gpui::Div>, active: bool| {
+                let pointer = state.clone();
+                let clicked = state.clone();
+                let cb = actions.clone();
+                let mut b = button.role(Role::Button);
+                if active {
+                    b = b
+                        .hover(move |s| s.bg(colors.subtle_fill_secondary))
+                        .active(move |s| s.bg(colors.subtle_fill_tertiary))
+                        .on_mouse_down(MouseButton::Left, move |_, w, cx| {
+                            pointer.pointer(part, w, cx)
+                        })
+                        .on_click(move |ev, w, cx| {
+                            if matches!(ev, gpui::ClickEvent::Keyboard(_)) {
+                                return;
+                            }
+                            clicked.keyboard_focus.set(false);
+                            cb.select(part, target, w, cx)
+                        });
+                    if focus_on(part) {
+                        b = b.child(focus_ring_overlay(&colors))
+                    }
+                }
+                b
+            };
+        let nav_button = |index: usize| -> Option<AnyElement> {
+            let (suffix, glyph, label) = [
+                ("first", "Previous", "First page"),
+                ("prev", "ChevronLeft", "Previous page"),
+                ("next", "ChevronRight", "Next page"),
+                ("last", "Next", "Last page"),
+            ][index];
+            let status = nav[index];
+            if status == PagerNavState::Hidden {
+                return None;
+            }
+            let mut b = div()
+                .id(ElementId::Name(format!("{id_str}-{suffix}").into()))
+                .relative()
+                .size(px(PAGER_BTN))
+                .rounded(px(metrics::CORNER_RADIUS))
+                .flex()
+                .items_center()
+                .justify_center()
+                .flex_shrink_0();
+            if let Some(style) = &self.styles[index] {
+                b.style().refine(style.as_ref());
+            }
+            if status == PagerNavState::Invisible {
+                return Some(b.invisible().into_any_element());
+            }
+            let active = status == PagerNavState::Enabled;
+            b = b
+                .aria_label(label)
+                .child(font_icon(glyph).size(16.).color(if active {
+                    colors.text_primary
+                } else {
+                    colors.text_disabled
+                }));
+            Some(make_button(Part::Nav(index), targets[index], b, active).into_any_element())
         };
-
         let mut row = div()
             .id(self.id)
-            .h(px(PAGER_HEIGHT))
+            .min_h(px(PAGER_HEIGHT))
             .flex()
             .items_center()
-            .track_focus(&focus_handle)
-            .children(make_nav_btn(
-                "first",
-                "Previous",
-                first_st,
-                0,
-                PartId::First,
-            ))
-            .children(make_nav_btn(
-                "prev",
-                "ChevronLeft",
-                prev_st,
-                cur.saturating_sub(1),
-                PartId::Prev,
-            ));
-
-        if !boxed {
-            let mut panel = div()
+            .track_focus(&state.focus.clone().tab_stop(!parts.is_empty()))
+            .children(nav_button(0))
+            .children(nav_button(1));
+        let label_fg = if input_enabled {
+            colors.text_primary
+        } else {
+            colors.text_disabled
+        };
+        if panel {
+            let mut group = div()
                 .h(px(PAGER_HEIGHT))
                 .flex()
                 .items_center()
                 .gap(px(PAGER_SPACING));
-            for (idx, cell) in cells.iter().enumerate() {
-                match *cell {
+            for cell in settings.number_panel_items {
+                match cell {
                     PagerCell::Ellipsis => {
-                        panel = panel.child(
+                        group = group.child(
                             div()
-                                .id(ElementId::Name(format!("{id_str}-el-{idx}").into()))
                                 .size(px(PAGER_BTN))
                                 .flex()
                                 .items_center()
                                 .justify_center()
                                 .flex_shrink_0()
-                                .child(font_icon("More").size(16.0).color(if enabled {
-                                    text_secondary
+                                .child(font_icon("More").size(16.).color(if enabled {
+                                    colors.text_secondary
                                 } else {
-                                    text_disabled
+                                    colors.text_disabled
                                 })),
-                        );
+                        )
                     }
-                    PagerCell::Page(page_1based) => {
-                        let page0 = page_1based - 1;
-                        let is_selected = page0 == cur;
-                        let cb = on_select.clone();
-                        let fh = focus_handle.clone();
-                        let mut btn = div()
-                            .id(ElementId::Name(format!("{id_str}-p-{page_1based}").into()))
+                    PagerCell::Page(n) => {
+                        let selected = n - 1 == cur;
+                        let mut b = div()
+                            .id(ElementId::Name(format!("{id_str}-p-{n}").into()))
                             .relative()
                             .min_w(px(PAGER_BTN))
                             .h(px(PAGER_HEIGHT))
-                            .px(px(6.0))
+                            .px(px(6.))
                             .rounded(px(metrics::CORNER_RADIUS))
                             .flex()
                             .items_center()
                             .justify_center()
                             .flex_shrink_0()
                             .text_size(px(metrics::FONT_SIZE_DEFAULT))
-                            .text_color(if enabled { text_primary } else { text_disabled })
-                            .child(format!("{page_1based}"));
-
-                        if enabled {
-                            btn = btn
-                                .hover(move |s| s.bg(hover_bg))
-                                .active(move |s| s.bg(press_bg))
-                                .on_mouse_down(MouseButton::Left, move |_, w, cx| {
-                                    PagerStore::with_state(key, cx, |st| {
-                                        st.keyboard_focus = false;
-                                        st.was_focused = true;
-                                    });
-                                    w.focus(&fh, cx);
-                                });
-                            if let Some(cb) = cb {
-                                btn = btn.on_click(move |_, w, cx| {
-                                    PagerStore::with_state(key, cx, |st| {
-                                        st.keyboard_focus = false;
-                                    });
-                                    cb(page0, w, cx);
-                                });
-                            }
-                        }
-
-                        // Exact `flux_pager_record.c:46-48`: 2px bottom accent bar on selected page
-                        if is_selected {
-                            btn = btn.child(
+                            .text_color(label_fg)
+                            .aria_selected(selected)
+                            .child(n.to_string());
+                        if selected {
+                            b = b.child(
                                 div()
                                     .absolute()
                                     .left_0()
                                     .right_0()
                                     .bottom_0()
-                                    .h(px(2.0))
-                                    .rounded(px(1.0))
-                                    .bg(if enabled { accent } else { text_disabled }),
+                                    .h(px(2.))
+                                    .bg(colors.accent_default),
                             );
                         }
-                        if focused_part_id == Some(PartId::Cell(page_1based)) {
-                            btn = btn.child(focus_ring_overlay(&colors));
-                        }
-                        panel = panel.child(btn);
+                        group = group.child(make_button(Part::Page(n - 1), n - 1, b, input_enabled))
                     }
                 }
             }
-            row = row.child(panel);
+            row = row.child(group);
         } else {
-            // Exact `flux_pager.c:481-500` boxed layout:
-            // [prefix (mx=5)] [ComboBox OR NumberBox] [suffix (ml=5)] [total (mx=5)]
-            let label_fg = if enabled { text_primary } else { text_disabled };
-            let prefix_el = div()
-                .mx(px(5.0))
-                .text_size(px(metrics::FONT_SIZE_DEFAULT))
-                .text_color(label_fg)
-                .child(self.prefix);
-            let suffix_el = div()
-                .ml(px(5.0))
-                .text_size(px(metrics::FONT_SIZE_DEFAULT))
-                .text_color(label_fg)
-                .child(self.suffix);
-            let total_el = div()
-                .mx(px(5.0))
-                .text_size(px(metrics::FONT_SIZE_DEFAULT))
-                .text_color(label_fg)
-                .child(format!("{total}"));
-
-            let picker_el: AnyElement = if use_combo {
-                let items: Vec<String> = (1..=total).map(|i| i.to_string()).collect();
-                let cb = on_select.clone();
-                combo_box(ElementId::Name(format!("{id_str}-combo").into()), items)
-                    .selected(Some(cur))
-                    .open(combo_open && enabled)
-                    .enabled(enabled)
-                    .width(80.0)
-                    .on_toggle(move |open, w, cx| {
-                        PagerStore::with_state(key, cx, |st| {
-                            st.combo_open = open;
-                        });
-                        w.refresh();
-                    })
-                    .on_select(move |idx, w, cx| {
-                        PagerStore::with_state(key, cx, |st| {
-                            st.combo_open = false;
-                        });
-                        if let Some(ref cb) = cb {
-                            cb(idx, w, cx);
-                        }
-                        w.refresh();
-                    })
-                    .into_any_element()
+            let cb = actions.clone();
+            let picker = if combo {
+                let first = *settings.pages.start() - 1;
+                let open = state.clone();
+                let chosen = state.clone();
+                combo_box(
+                    ElementId::Name(format!("{id_str}-combo").into()),
+                    settings.pages.map(|n| n.to_string()),
+                )
+                .selected(settings.selected_page_index.map(|idx| idx - first))
+                .open(state.combo_open.get())
+                .enabled(input_enabled)
+                .width(80.)
+                .on_toggle(move |v, w, _| {
+                    open.combo_open.set(v);
+                    w.refresh()
+                })
+                .on_select(move |i, w, cx| {
+                    chosen.combo_open.set(false);
+                    cb.select(Part::Page(i + first), i + first, w, cx);
+                    w.refresh();
+                })
+                .into_any_element()
             } else {
-                // Editable NumberBox with spin buttons disabled (`flux_pager.c:455-464`).
-                let input_ent = PagerStore::ensure_number_input(key, cur + 1, cx);
-                let num_fh = input_ent.read(cx).focus_handle(cx);
-                let num_focused = enabled && num_fh.is_focused(window);
-
-                // Commit on blur or sync when `selected_page` changes externally.
-                let (was_focused, last_synced) = PagerStore::with_state(key, cx, |st| {
-                    let prev_f = st.was_number_focused;
-                    let prev_p = st.last_synced_page;
-                    st.was_number_focused = num_focused;
-                    (prev_f, prev_p)
-                });
-
-                if was_focused && !num_focused {
-                    let text_now = input_ent.read(cx).text().to_string();
-                    if let Some(parsed_idx) = parse_page_input(&text_now, total) {
-                        let canonical = format!("{}", parsed_idx + 1);
-                        if text_now != canonical {
-                            input_ent.update(cx, |s, cx| s.set_text(canonical, cx));
-                        }
-                        if parsed_idx != cur {
-                            if let Some(ref cb) = on_select {
-                                cb(parsed_idx, window, cx);
-                            }
-                        }
-                    } else {
-                        input_ent.update(cx, |s, cx| s.set_text(format!("{}", cur + 1), cx));
+                number_box(
+                    ElementId::Name(format!("{id_str}-numbox").into()),
+                    (cur + 1).min(total) as f64,
+                )
+                .range(if total == 0 { 0. } else { 1. }, total as f64)
+                .precision(0)
+                .large_change(5.)
+                .enabled(input_enabled)
+                .width(68.)
+                .on_change(move |v, w, cx| {
+                    if v.is_finite() {
+                        let page = (v.round() as usize).saturating_sub(1);
+                        cb.select(Part::Page(page), page, w, cx)
                     }
-                    PagerStore::with_state(key, cx, |st| st.last_synced_page = Some(cur));
-                } else if !num_focused && last_synced != Some(cur) {
-                    input_ent.update(cx, |s, cx| s.set_text(format!("{}", cur + 1), cx));
-                    PagerStore::with_state(key, cx, |st| st.last_synced_page = Some(cur));
-                }
-
-                let num_key = anim_key(&ElementId::Name(format!("{id_str}-num").into()));
-                let num_hovered = FluentAnimator::global(cx)
-                    .controls
-                    .get(&num_key)
-                    .map(|c| c.hovered)
-                    .unwrap_or(false);
-                let num_bg = if !enabled {
-                    colors.ctrl_fill_disabled
-                } else if num_focused {
-                    colors.ctrl_fill_input_active
-                } else if num_hovered {
-                    colors.ctrl_fill_secondary
-                } else {
-                    colors.ctrl_fill_default
-                };
-
-                let text_snapshot = input_ent.read(cx).text().to_string();
-                let cursor_idx = input_ent.read(cx).cursor().min(text_snapshot.len());
-                let (before, after) = text_snapshot.split_at(cursor_idx);
-                let caret_visible = num_focused
-                    && window.is_window_active()
-                    && FluentAnimator::step_caret_blink(num_key, true, cursor_idx, window, cx);
-
-                let ent_key = input_ent.clone();
-                let cb_key = on_select.clone();
-                let fh_click = num_fh.clone();
-
-                let mut box_el = div()
-                    .id(ElementId::Name(format!("{id_str}-numbox").into()))
-                    .relative()
-                    .w(px(68.0))
-                    .h(px(32.0))
-                    .px(px(10.0))
-                    .rounded(px(metrics::CORNER_RADIUS))
-                    .flex()
-                    .items_center()
-                    .overflow_hidden()
-                    .track_focus(&num_fh)
-                    .child(textbox_chrome_layer(
-                        num_bg,
-                        metrics::CORNER_RADIUS,
-                        enabled,
-                        num_focused,
-                        colors.clone(),
-                    ))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .text_size(px(metrics::FONT_SIZE_DEFAULT))
-                            .text_color(label_fg)
-                            .child(before.to_string())
-                            .when(num_focused && caret_visible, |el| {
-                                el.child(
-                                    div()
-                                        .w(px(1.5))
-                                        .h(px(16.0))
-                                        .bg(colors.text_primary)
-                                        .flex_shrink_0(),
-                                )
-                            })
-                            .child(after.to_string()),
-                    );
-
-                if enabled {
-                    box_el = box_el
-                        .on_hover(move |h, w, cx| FluentAnimator::set_hovered(num_key, *h, w, cx))
-                        .on_mouse_down(MouseButton::Left, move |_: &MouseDownEvent, w, cx| {
-                            cx.stop_propagation();
-                            w.focus(&fh_click, cx);
-                            w.refresh();
-                        })
-                        .on_key_down(move |ev: &KeyDownEvent, w, cx| {
-                            let k = ev.keystroke.key.as_str();
-                            let step: Option<isize> = match k {
-                                "up" => Some(1),
-                                "down" => Some(-1),
-                                "pageup" => Some(PAGER_LARGE_STEP),
-                                "pagedown" => Some(-PAGER_LARGE_STEP),
-                                _ => None,
-                            };
-                            if let Some(delta) = step {
-                                cx.stop_propagation();
-                                let cur_val =
-                                    parse_page_input(ent_key.read(cx).text(), total).unwrap_or(cur);
-                                let next_idx = ((cur_val as isize) + delta)
-                                    .clamp(0, (total - 1) as isize)
-                                    as usize;
-                                ent_key.update(cx, |s, cx| {
-                                    s.set_text(format!("{}", next_idx + 1), cx);
-                                });
-                                PagerStore::with_state(key, cx, |st| {
-                                    st.last_synced_page = Some(next_idx);
-                                });
-                                if let Some(ref cb) = cb_key {
-                                    cb(next_idx, w, cx);
-                                }
-                                w.refresh();
-                                return;
-                            }
-                            if k == "enter" {
-                                cx.stop_propagation();
-                                let text_now = ent_key.read(cx).text().to_string();
-                                let next_idx = parse_page_input(&text_now, total).unwrap_or(cur);
-                                ent_key.update(cx, |s, cx| {
-                                    s.set_text(format!("{}", next_idx + 1), cx);
-                                });
-                                PagerStore::with_state(key, cx, |st| {
-                                    st.last_synced_page = Some(next_idx);
-                                });
-                                if let Some(ref cb) = cb_key {
-                                    cb(next_idx, w, cx);
-                                }
-                                w.refresh();
-                                return;
-                            }
-                            if k == "escape" {
-                                cx.stop_propagation();
-                                ent_key.update(cx, |s, cx| {
-                                    s.set_text(format!("{}", cur + 1), cx);
-                                });
-                                w.refresh();
-                                return;
-                            }
-                            cx.stop_propagation();
-                            ent_key.update(cx, |s, cx| s.handle_key_down(ev, w, cx));
-                            w.refresh();
-                        });
-                }
-
-                box_el.into_any_element()
+                })
+                .into_any_element()
             };
-
-            row = row.child(
+            let label = |s: SharedString| {
                 div()
-                    .h(px(PAGER_HEIGHT))
-                    .flex()
-                    .items_center()
-                    .child(prefix_el)
-                    .child(picker_el)
-                    .child(suffix_el)
-                    .child(total_el),
-            );
-        }
-
-        row = row
-            .children(make_nav_btn(
-                "next",
-                "ChevronRight",
-                next_st,
-                (cur + 1).min(total - 1),
-                PartId::Next,
-            ))
-            .children(make_nav_btn(
-                "last",
-                "Next",
-                last_st,
-                total - 1,
-                PartId::Last,
-            ));
-
-        if enabled && part_count > 0 {
-            let targets: Vec<usize> = focus_parts.iter().map(|(_, t)| *t).collect();
-            let cb_nav = on_select;
-            row = row.on_key_down(move |ev: &KeyDownEvent, w, cx| {
-                let k = ev.keystroke.key.as_str();
-                match k {
-                    "left" => {
-                        cx.stop_propagation();
-                        PagerStore::with_state(key, cx, |st| {
-                            st.keyboard_focus = true;
-                            if st.focused_part > 0 {
-                                st.focused_part -= 1;
-                            }
-                        });
-                        w.refresh();
-                    }
-                    "right" => {
-                        cx.stop_propagation();
-                        PagerStore::with_state(key, cx, |st| {
-                            st.keyboard_focus = true;
-                            if st.focused_part + 1 < targets.len() {
-                                st.focused_part += 1;
-                            }
-                        });
-                        w.refresh();
-                    }
-                    "enter" | "space" => {
-                        cx.stop_propagation();
-                        let idx = PagerStore::with_state(key, cx, |st| {
-                            st.keyboard_focus = true;
-                            st.focused_part
-                        });
-                        if let Some(&target) = targets.get(idx) {
-                            if let Some(ref cb) = cb_nav {
-                                cb(target, w, cx);
-                            }
-                        }
-                    }
-                    _ => {}
+                    .mx(px(5.))
+                    .text_size(px(metrics::FONT_SIZE_DEFAULT))
+                    .text_color(label_fg)
+                    .child(s)
+            };
+            if !self.prefix.is_empty() {
+                row = row.child(label(self.prefix));
+            }
+            row = row.child(picker);
+            if !self.unbounded {
+                if !self.suffix.is_empty() {
+                    row = row.child(label(self.suffix));
                 }
+                row = row.child(label(total.to_string().into()));
+            }
+        }
+        row = row.children(nav_button(2)).children(nav_button(3));
+        if enabled && !parts.is_empty() {
+            row = row.on_key_down(move |ev: &KeyDownEvent, w, cx| {
+                if !state.focus.is_focused(w) {
+                    return;
+                }
+                let i = parts
+                    .iter()
+                    .position(|(p, _)| Some(*p) == state.focused.get())
+                    .unwrap_or(0);
+                let last = parts.len() - 1;
+                let index = match ev.keystroke.key.as_str() {
+                    "home" => 0,
+                    "end" => last,
+                    "left" => i.saturating_sub(1),
+                    "right" => (i + 1).min(last),
+                    "enter" | "space" => {
+                        actions.select(parts[i].0, parts[i].1, w, cx);
+                        i
+                    }
+                    _ => return,
+                };
+                state.focused.set(Some(parts[index].0));
+                state.keyboard_focus.set(true);
+                cx.stop_propagation();
+                w.refresh();
             });
         }
-
         row
     }
 }

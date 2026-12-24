@@ -17,6 +17,12 @@ pub struct GalleryApp {
     pub nav_is_back: bool,
     pub history: Vec<Page>,
     pub nav_mode: NavPaneMode,
+    #[cfg(test)]
+    pub nav_probe: fluent_gpui_components::NavigationViewHandle,
+    #[cfg(test)]
+    pub tip_probe: fluent_gpui_components::TemplateSettingsHandle<
+        fluent_gpui_components::ToolTipTemplateSettings,
+    >,
     pub settings_theme_open: bool,
     pub settings_backdrop_open: bool,
     pub segmented: crate::pages::segmented::SegmentedDemo,
@@ -65,18 +71,19 @@ pub struct GalleryApp {
     pub grid_sel: Option<usize>,
     pub items_invoked: Option<usize>,
     pub listview_sel: Option<usize>,
-    pub listview_multi_lead: Option<usize>,
+    pub listview_multi_indices: Vec<usize>,
     pub listview_custom_sel: Option<usize>,
     pub listbox_sel: Option<usize>,
     pub listbox_custom_sel: Option<usize>,
     pub refresh_count: usize,
     pub refresh_busy: bool,
+    pub table: fluent_gpui_components::TableViewHandle,
     pub details_sort_col: usize,
     pub details_sort_dir: SortDir,
     pub details_order: [usize; 4],
     pub details_widths: [f32; 4],
     pub tree_nodes: Vec<TreeNode>,
-    pub tree_sel: Option<usize>,
+    pub tree_sel: Option<Vec<usize>>,
     pub tree_invoke: Option<usize>,
     pub tree_multi_nodes: Vec<TreeNode>,
 
@@ -90,6 +97,8 @@ pub struct GalleryApp {
 
     // Layout & scrolling (1:1 port of vendor/fluxent gallery_model.c)
     pub exp_open: bool,
+    pub panel_narrow: bool,
+    pub panel_clicks: usize,
     pub split_view_open: bool,
     pub split_view_mode: SplitViewDisplayMode,
     pub split_view_mode_open: bool,
@@ -98,6 +107,7 @@ pub struct GalleryApp {
     pub split_view_compact_len: f32,
     pub split_view_nav: Option<usize>,
     pub pager_page: usize,
+    pub document_scroll: fluent_gpui_components::ScrollPresenter,
     pub scroll_h: f64,
     pub scroll_v: f64,
 
@@ -118,13 +128,22 @@ pub struct GalleryApp {
 
     // Menus, dialogs & flyouts (1:1 port of vendor/fluxent gallery_model.c)
     pub cmd_last: Option<usize>,
+    pub flyout_action: Option<&'static str>,
+    pub flyout_expanded: bool,
+    pub editor_menu: fluent_gpui_components::FlyoutHandle,
     pub cmd_open: bool,
+    pub save_enabled: bool,
+    pub save_count: usize,
     pub cmd_fav: bool,
     pub cmd_bold: bool,
     pub menu_choice: usize,
     pub menu_repeats: i32,
     pub dialog_open: bool,
     pub dialog_result: Option<DialogResult>,
+    pub review_dialog: fluent_gpui_components::ContentDialogHandle,
+    pub review_checked: bool,
+    pub review_feedback: String,
+    pub review_result: Option<DialogResult>,
     pub task_dlg_last_result: String,
     pub task_dlg_progress_handle: Option<TaskDialogHandle>,
     pub task_dlg_progress_val: f32,
@@ -144,6 +163,17 @@ pub struct GalleryApp {
     pub nav_demo_hide_header: bool,
     pub nav_demo_search: Entity<TextInputState>,
     pub selector_idx: usize,
+    pub pivot_idx: usize,
+    pub sample_frame: std::cell::RefCell<fluent_gpui_components::Frame<&'static str, &'static str>>,
+    pub directory_zoom: fluent_gpui_components::SemanticZoomHandle,
+    pub map: fluent_gpui_components::MapControlHandle,
+    pub map_place: Option<gpui::SharedString>,
+    pub media: fluent_gpui_components::MediaPlayerHandle,
+    pub ink: fluent_gpui_components::InkPresenter,
+    pub palette_item: fluent_gpui_components::CurrentItem,
+    pub palette_reversed: bool,
+    pub palette_opacity: f64,
+    pub directory_scroll: fluent_gpui_components::ScrollPresenter,
     pub tab_ids: Vec<usize>,
     pub tab_sel: usize,
     pub next_tab_id: usize,
@@ -158,7 +188,11 @@ pub struct GalleryApp {
     pub suggest_input: Entity<TextInputState>,
     pub suggest_query: Option<String>,
     pub quantity: f64,
+    pub notes_input: Entity<TextInputState>,
     pub textbox_input: Entity<TextInputState>,
+    pub proofing_input: Entity<TextInputState>,
+    pub preview_candidates: bool,
+    pub terms: fluent_gpui_components::TextDictionary,
     pub password_input: Entity<TextInputState>,
 
     // Windowing & system (1:1 port of vendor/fluxent gallery_model.c)
@@ -216,7 +250,23 @@ impl GalleryApp {
 
         let search_input = cx.new(|cx| TextInputState::new("", cx));
         let suggest_input = cx.new(|cx| TextInputState::new("", cx));
+        let notes_input = cx.new(|cx| {
+            TextInputState::new(
+                "上海 · Fluent Design\nSelect a line or press Enter to add another.",
+                cx,
+            )
+        });
         let textbox_input = cx.new(|cx| TextInputState::new("", cx));
+        let proofing_input = cx.new(|cx| TextInputState::new("Hello wrold", cx));
+        let terms = fluent_gpui_components::TextDictionary::new([
+            "Hello", "world", "Fluent", "Design", "Gallery", "Windows", "Rust", "GPUI",
+        ]);
+        notes_input.update(cx, |s, cx| {
+            s.select(5, 13, cx);
+            s.format_selection(fluent_gpui_components::TextFormat::default().bold(), cx);
+            s.clear_undo_redo_history();
+            s.collapse_selection_to_cursor(cx);
+        });
         let password_input = cx.new(|cx| TextInputState::new("", cx));
         let combo_edit_input = cx.new(|cx| TextInputState::new("", cx));
         let nav_demo_search = cx.new(|cx| TextInputState::new("", cx));
@@ -303,6 +353,10 @@ impl GalleryApp {
             nav_is_back: false,
             history: Vec::new(),
             nav_mode: NavPaneMode::Auto,
+            #[cfg(test)]
+            nav_probe: Default::default(),
+            #[cfg(test)]
+            tip_probe: Default::default(),
             settings_theme_open: false,
             settings_backdrop_open: false,
             segmented: Default::default(),
@@ -349,12 +403,13 @@ impl GalleryApp {
             grid_sel: None,
             items_invoked: None,
             listview_sel: None,
-            listview_multi_lead: None,
+            listview_multi_indices: Vec::new(),
             listview_custom_sel: Some(0),
             listbox_sel: Some(0),
             listbox_custom_sel: Some(1),
             refresh_count: 0,
             refresh_busy: false,
+            table: Default::default(),
             details_sort_col: 0,
             details_sort_dir: SortDir::Ascending,
             details_order: [0, 1, 2, 3],
@@ -372,6 +427,8 @@ impl GalleryApp {
             looping_idx: 3,
 
             exp_open: false,
+            panel_narrow: false,
+            panel_clicks: 0,
             split_view_open: true,
             split_view_mode: SplitViewDisplayMode::Inline,
             split_view_mode_open: false,
@@ -380,6 +437,7 @@ impl GalleryApp {
             split_view_compact_len: 48.0,
             split_view_nav: None,
             pager_page: 0,
+            document_scroll: Default::default(),
             scroll_h: 0.0,
             scroll_v: 200.0,
 
@@ -398,13 +456,22 @@ impl GalleryApp {
             reduced_override: ReducedMotionOverride::System,
 
             cmd_last: None,
+            flyout_action: None,
+            flyout_expanded: false,
+            editor_menu: Default::default(),
             cmd_open: false,
+            save_enabled: true,
+            save_count: 0,
             cmd_fav: false,
             cmd_bold: false,
             menu_choice: 0,
             menu_repeats: 0,
             dialog_open: false,
             dialog_result: None,
+            review_dialog: Default::default(),
+            review_checked: false,
+            review_feedback: String::new(),
+            review_result: None,
             task_dlg_last_result: "(none yet)".into(),
             task_dlg_progress_handle: None,
             task_dlg_progress_val: 0.35,
@@ -423,6 +490,20 @@ impl GalleryApp {
             nav_demo_hide_header: false,
             nav_demo_search,
             selector_idx: 0,
+            pivot_idx: 0,
+            sample_frame: std::cell::RefCell::new(fluent_gpui_components::Frame::new(
+                "editor",
+                "Release notes",
+            )),
+            directory_zoom: Default::default(),
+            map: Default::default(),
+            map_place: None,
+            media: crate::pages::player::sample(),
+            ink: crate::pages::ink::sample(),
+            palette_item: fluent_gpui_components::CurrentItem::from_key("lake"),
+            palette_reversed: false,
+            palette_opacity: 90.,
+            directory_scroll: Default::default(),
             tab_ids: vec![1, 2, 3],
             tab_sel: 0,
             next_tab_id: 4,
@@ -435,7 +516,11 @@ impl GalleryApp {
             suggest_input,
             suggest_query: None,
             quantity: 1.0,
+            notes_input,
             textbox_input,
+            proofing_input,
+            preview_candidates: false,
+            terms,
             password_input,
 
             tb_back_clicks: 0,

@@ -187,44 +187,40 @@ pub fn render_items_view(
         None => "Tap a cell to invoke.".to_string(),
     };
 
-    let mut flow = div().w_full().flex().flex_wrap().gap(px(8.0));
-    for i in 0..24usize {
-        let v_inv = cx.entity().clone();
-        flow = flow.child(
-            div()
-                .id(ElementId::Name(format!("items-view-cell-{i}").into()))
-                .w(px(140.0))
-                .h(px(96.0))
-                .p(px(12.0))
-                .rounded(px(metrics::CARD_CORNER_RADIUS))
-                .bg(card_bg)
-                .border_1()
-                .border_color(card_stroke)
-                .hover(move |s| s.bg(hover_bg))
-                .active(move |s| s.bg(press_bg))
-                .flex()
-                .flex_col()
-                .items_center()
-                .justify_center()
-                .gap(px(4.0))
-                .on_click(move |_, _, cx| {
-                    v_inv.update(cx, |a, cx| {
-                        a.items_invoked = Some(i);
-                        cx.notify();
-                    });
-                })
-                .child(
-                    fluent_text(format!("Item {i}"))
-                        .size(14.0)
-                        .weight(FontWeight::SEMIBOLD),
-                )
-                .child(
-                    fluent_text("Tap to invoke")
-                        .size(11.0)
-                        .color(text_secondary),
-                ),
-        );
-    }
+    let owner = cx.entity().clone();
+    let flow = fluent_gpui_components::items_view("items-view-scroll", 10000, move |i| {
+        div()
+            .id(ElementId::Name(format!("item-{i}").into()))
+            .size_full()
+            .p(px(12.))
+            .rounded(px(metrics::CARD_CORNER_RADIUS))
+            .bg(card_bg)
+            .border_1()
+            .border_color(card_stroke)
+            .hover(move |s| s.bg(hover_bg))
+            .active(move |s| s.bg(press_bg))
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .gap(px(4.))
+            .child(
+                fluent_text(format!("Item {i}"))
+                    .size(14.)
+                    .weight(FontWeight::SEMIBOLD),
+            )
+            .child(fluent_text("Tap to invoke").size(11.).color(text_secondary))
+    })
+    .height(360.)
+    .item_size(140., 96.)
+    .gap(8.)
+    .selection_mode(ListSelectionMode::Extended)
+    .on_item_invoked(move |i, _, cx| {
+        owner.update(cx, |a, cx| {
+            a.items_invoked = Some(i);
+            cx.notify();
+        })
+    });
 
     div()
         .w_full()
@@ -233,23 +229,16 @@ pub fn render_items_view(
         .gap(px(20.0))
         .child(page_header(
             "ItemsView",
-            "ItemsRepeater + layout + ItemContainer chrome. Here: a wrapping flow of 24 cards.",
+            "Browse 10,000 virtualized cards. Use Ctrl or Shift to select multiple items.",
         ))
         .child(example_section(
-            "Flow layout with ItemInvoked (no selection chrome).",
+            "ItemsRepeater with responsive columns and keyboard navigation.",
             div()
                 .w_full()
                 .flex()
                 .flex_col()
                 .gap(px(12.0))
-                .child(
-                    div()
-                        .id("items-view-scroll")
-                        .w_full()
-                        .h(px(360.0))
-                        .overflow_y_scroll()
-                        .child(flow),
-                )
+                .child(flow)
                 .child(fluent_text(inv).size(13.0)),
             None,
         ))
@@ -388,10 +377,11 @@ pub fn render_listview(
         Some(i) => format!("Selected row: {i}"),
         None => "Nothing selected yet.".to_string(),
     };
-    let multi_status = match app.listview_multi_lead {
-        Some(i) => format!("Lead selection: row {i}"),
-        None => "Selection is control-retained; the lead index posts here.".to_string(),
-    };
+    let multi_status = format!(
+        "{} selected · {:?}",
+        app.listview_multi_indices.len(),
+        app.listview_multi_indices
+    );
 
     const WINDOWS: [(&str, &str, bool); 8] = [
         ("Design Spec - Fluent GPUI", "code.exe · PID 4812", false),
@@ -618,9 +608,10 @@ pub fn render_listview(
                         .item_height(40.0)
                         .selection_mode(ListSelectionMode::Extended)
                         .rect_select(true)
-                        .on_select(move |lead, _, cx| {
+                        .selected_indices(app.listview_multi_indices.iter().copied())
+                        .on_selection_changed(move |change, _, cx| {
                             v_multi.update(cx, |a, cx| {
-                                a.listview_multi_lead = lead;
+                                a.listview_multi_indices = change.selected;
                                 cx.notify();
                             });
                         }),
@@ -823,6 +814,9 @@ pub fn render_pull_refresh(
                         .gap(px(12.0))
                         .child(
                             refresh_container("ptr")
+                                .refresh_visualizer(fluent_gpui_components::refresh_visualizer(
+                                    "ptr-indicator",
+                                ))
                                 .height(360.0)
                                 .refreshing(app.refresh_busy)
                                 .scroll_list("ptr-rows")
@@ -1066,10 +1060,12 @@ pub fn render_tree_view(
     let v_inv = cx.entity().clone();
     let v_multi_tog = cx.entity().clone();
 
-    let sel = match app.tree_sel {
-        Some(i) => format!("Selected flat row: {i}"),
-        None => "Nothing selected.".to_string(),
-    };
+    let sel = app
+        .tree_sel
+        .as_ref()
+        .and_then(|path| fluent_gpui_components::TreeNode::at_path(&app.tree_nodes, path))
+        .map(|node| format!("Selected item   ·   {}", node.text))
+        .unwrap_or_else(|| "Nothing selected.".into());
     let inv = match app.tree_invoke {
         Some(i) => format!("Last invoked: {i}"),
         None => "Click a row to invoke.".to_string(),
@@ -1094,16 +1090,16 @@ pub fn render_tree_view(
                 .child(
                     tree_view("tv-main", app.tree_nodes.clone())
                         .height(280.0)
-                        .selected_flat(app.tree_sel)
+                        .accessible_name("Folders").selected_path(app.tree_sel.clone())
                         .on_toggle(move |path, _, cx| {
                             v_tog.update(cx, |a, cx| {
                                 TreeNode::toggle_at_path(&mut a.tree_nodes, &path);
                                 cx.notify();
                             });
                         })
-                        .on_select_flat(move |flat, _selected, _, cx| {
+                        .on_select(move |path,_,cx|{
                             v_sel.update(cx, |a, cx| {
-                                a.tree_sel = Some(flat);
+                                a.tree_sel=Some(path);
                                 cx.notify();
                             });
                         })
@@ -1120,7 +1116,7 @@ pub fn render_tree_view(
         ))
         .child(example_plain(
             "Multiple selection with cascading tri-state checkboxes.",
-            tree_view("tv-multi", app.tree_multi_nodes.clone())
+            tree_view("tv-multi",app.tree_multi_nodes.clone()).accessible_name("Work files")
                 .height(260.0)
                 .selection_mode(TreeSelectionMode::Multiple)
                 .on_toggle(move |path, _, cx| {
@@ -1131,5 +1127,137 @@ pub fn render_tree_view(
                 }),
             None,
         ))
+        .into_any_element()
+}
+
+pub fn render_table(
+    app: &GalleryApp,
+    window: &mut Window,
+    cx: &mut Context<GalleryApp>,
+) -> AnyElement {
+    use fluent_gpui_components::{
+        ActiveFluentTheme, DetailsAlign, ItemsSourceView, TableViewColumn,
+        TableViewGridLinesVisibility, TableViewSortCycle, anchor_bounds_tracker, anim_key, button,
+        table_view,
+    };
+    use std::rc::Rc;
+    struct Document {
+        name: &'static str,
+        team: &'static str,
+        kind: &'static str,
+        kb: u32,
+    }
+    let files = window
+        .use_keyed_state("table-files", cx, |_, _| {
+            let docs = [
+                ("Walkthrough", "Design", "Video", 6800),
+                ("Type scale", "Design", "Document", 85),
+                ("Layouts", "Design", "Presentation", 1200),
+                ("Feedback", "Research", "Workbook", 510),
+                ("Survey", "Research", "Document", 34),
+                ("Contact sheet", "Research", "Image", 2480),
+                ("Schedule", "Planning", "Workbook", 64),
+                ("Milestones", "Planning", "Document", 86),
+            ]
+            .map(|(name, team, kind, kb)| Document {
+                name,
+                team,
+                kind,
+                kb,
+            });
+            Rc::new(ItemsSourceView::new(docs, |d| d.name).unwrap())
+        })
+        .read(cx)
+        .clone();
+    let h = app.table.clone();
+    let selected = h
+        .selected_item(&files)
+        .map_or("No selection", |item| item.name);
+    let position = h
+        .selected_view_index()
+        .map(|i| format!("    ·    Visible row {}", i + 1))
+        .unwrap_or_default();
+    let clear = h.clone();
+    let ink = cx.fluent_theme().colors.accent_text_primary;
+    let muted = cx.fluent_theme().colors.subtle_fill_secondary;
+    let table = table_view("project-files", files)
+        .height(366.)
+        .accessible_name("Project files")
+        .handle(h.clone())
+        .can_user_reorder_columns(true)
+        .grid_lines_visibility(TableViewGridLinesVisibility::Horizontal)
+        .alternating_row_background(muted)
+        .column(
+            TableViewColumn::new("file", "File", |item: &Document| item.name.into())
+                .width(214.)
+                .min_width(120.)
+                .cell_template(move |item| {
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(10.))
+                        .child(
+                            fluent_gpui_components::font_icon("Document")
+                                .color(ink)
+                                .size(16.),
+                        )
+                        .child(fluent_text(item.name))
+                }),
+        )
+        .column(
+            TableViewColumn::new("team", "Team", |item: &Document| item.team.into()).width(126.),
+        )
+        .column(
+            TableViewColumn::new("kind", "Type", |item: &Document| item.kind.into()).width(140.),
+        )
+        .column(
+            TableViewColumn::new("size", "Size", |item: &Document| {
+                format!("{} KB", item.kb).into()
+            })
+            .min_width(110.)
+            .align(DetailsAlign::Right)
+            .sort_cycle(TableViewSortCycle::AscendingDescendingNone)
+            .compare(|a, b| a.kb.cmp(&b.kb)),
+        )
+        .on_sorted(|_, w, _| w.refresh())
+        .on_selection_changed(|_, w, _| w.refresh());
+    let sort = h
+        .sort()
+        .map(|s| format!("{} · {:?}", s.column, s.direction))
+        .unwrap_or("Original order".into());
+    div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap(px(16.))
+        .child(page_header(
+            "TableView",
+            "Preview. Sort by Size, drag a divider to resize, or move a header to reorder columns.",
+        ))
+        .child(example_section(
+            "Project files",
+            div()
+                .flex()
+                .items_center()
+                .flex_wrap()
+                .gap(px(18.))
+                .child(
+                    button("reset-file-sort", "Clear sort")
+                        .enabled(h.sort().is_some())
+                        .on_click(move |w, _| {
+                            clear.clear_sort(w);
+                        }),
+                )
+                .child(fluent_text(sort).secondary()),
+            Some(format!("{selected}{position}")),
+        ))
+        .child(
+            div()
+                .relative()
+                .w_full()
+                .h(px(366.))
+                .child(table)
+                .child(anchor_bounds_tracker(anim_key(&"project-table".into()))),
+        )
         .into_any_element()
 }

@@ -1,8 +1,8 @@
-use std::collections::HashMap;
+use std::cell::RefCell;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, BorderStyle, Bounds, Corners, Edges, ElementId, FocusHandle, Global,
+    AnyElement, App, BorderStyle, Bounds, Corners, Edges, ElementId, FocusHandle,
     InteractiveElement, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, ParentElement,
     RenderOnce, Styled, Window, canvas, div, point, px, quad,
 };
@@ -67,6 +67,8 @@ struct SplitViewState {
     anim_t: f32,
     measured_w: f32,
     focus_handle: FocusHandle,
+    dismiss_active: bool,
+    restore: Option<FocusHandle>,
 }
 
 impl SplitViewState {
@@ -80,29 +82,9 @@ impl SplitViewState {
             anim_t: 1.0,
             measured_w: 400.0,
             focus_handle: cx.focus_handle(),
+            dismiss_active: false,
+            restore: None,
         }
-    }
-}
-
-#[derive(Default)]
-struct SplitViewStore {
-    states: HashMap<u64, SplitViewState>,
-}
-
-impl Global for SplitViewStore {}
-
-impl SplitViewStore {
-    fn with_state<R>(key: u64, cx: &mut App, f: impl FnOnce(&mut SplitViewState) -> R) -> R {
-        if cx.try_global::<Self>().is_none() {
-            cx.set_global(Self::default());
-        }
-        if !cx.global::<Self>().states.contains_key(&key) {
-            let st = SplitViewState::new(cx);
-            cx.global_mut::<Self>().states.insert(key, st);
-        }
-        let store = cx.global_mut::<Self>();
-        let st = store.states.get_mut(&key).unwrap();
-        f(st)
     }
 }
 
@@ -216,6 +198,23 @@ pub(crate) fn eval_split_anim(
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SplitViewTemplateSettings {
+    pub open_pane_length: f32,
+    pub compact_pane_length: f32,
+    pub open_pane_length_minus_compact_length: f32,
+    pub visible_pane_width: f32,
+    pub content_width: f32,
+    pub content_offset: f32,
+}
+impl SplitViewTemplateSettings {
+    pub fn negative_open_pane_length(self) -> f32 {
+        -self.open_pane_length
+    }
+    pub fn negative_open_pane_length_minus_compact_length(self) -> f32 {
+        -self.open_pane_length_minus_compact_length
+    }
+}
 /// WinUI 3 `SplitView` ported 1:1 from `vendor/fluxent/src/controls/behavior/flux_split_view.c`
 /// and `flux_container_record.c:94-125`:
 /// - Overlay / CompactOverlay: `350ms` open / `120ms` close, `cubic-bezier(0.1, 0.9, 0.2, 1.0)`
@@ -225,6 +224,7 @@ pub(crate) fn eval_split_anim(
 /// - Overlay `solid_background` + `8px` edge gradient shadow; Inline `layer_default` + `1px` divider
 #[derive(IntoElement)]
 pub struct SplitView {
+    settings: Option<crate::TemplateSettingsHandle<SplitViewTemplateSettings>>,
     id: ElementId,
     pane_open: bool,
     display_mode: SplitViewDisplayMode,
@@ -236,11 +236,24 @@ pub struct SplitView {
     pane: Option<AnyElement>,
     content: Option<AnyElement>,
     on_open: Option<BoolCallback>,
+    events: crate::controls::pane::PaneEvents,
+    background: Option<gpui::Hsla>,
+    dim: bool,
 }
 
 impl SplitView {
+    /// Publish the computed template values for the mounted control.
+    pub fn template_settings(
+        mut self,
+        handle: crate::TemplateSettingsHandle<SplitViewTemplateSettings>,
+    ) -> Self {
+        self.settings = Some(handle);
+        self
+    }
+
     pub fn new(id: impl Into<ElementId>) -> Self {
         Self {
+            settings: None,
             id: id.into(),
             pane_open: true,
             display_mode: SplitViewDisplayMode::Inline,
@@ -252,9 +265,41 @@ impl SplitView {
             pane: None,
             content: None,
             on_open: None,
+            events: Default::default(),
+            background: None,
+            dim: false,
         }
     }
 
+    /// Return false to reject a user-initiated close.
+    pub fn before_pane_closing(mut self, f: impl Fn() -> bool + 'static) -> Self {
+        self.events.allow_close = Some(Rc::new(f));
+        self
+    }
+    pub fn on_pane_opening(mut self, f: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.events.opening = Some(Rc::new(f));
+        self
+    }
+    pub fn on_pane_opened(mut self, f: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.events.opened = Some(Rc::new(f));
+        self
+    }
+    pub fn on_pane_closing(mut self, f: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.events.closing = Some(Rc::new(f));
+        self
+    }
+    pub fn on_pane_closed(mut self, f: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.events.closed = Some(Rc::new(f));
+        self
+    }
+    pub fn pane_background(mut self, color: gpui::Hsla) -> Self {
+        self.background = Some(color);
+        self
+    }
+    pub fn light_dismiss_overlay(mut self, show: bool) -> Self {
+        self.dim = show;
+        self
+    }
     pub fn pane_open(mut self, open: bool) -> Self {
         self.pane_open = open;
         self
@@ -323,48 +368,51 @@ impl RenderOnce for SplitView {
         let overlay = mode.is_overlay();
         let right = placement == SplitViewPlacement::Right;
 
-        let (focus_handle, anim_active, anim_opening, anim_t, measured_w, needs_frame) =
-            SplitViewStore::with_state(key, cx, |st| {
-                if !st.initialized {
-                    st.initialized = true;
-                    st.pane_open = self.pane_open;
-                    st.anim_active = false;
+        let state = window.use_keyed_state(("split-view", key), cx, |_, cx| {
+            RefCell::new(SplitViewState::new(cx))
+        });
+        let (focus_handle, anim_active, anim_opening, anim_t, measured_w, needs_frame) = {
+            let mut st = state.read(cx).borrow_mut();
+            if !st.initialized {
+                st.initialized = true;
+                st.pane_open = self.pane_open;
+                st.anim_active = false;
+                st.anim_opening = self.pane_open;
+                st.anim_t = if self.pane_open { 1.0 } else { 0.0 };
+            } else if st.pane_open != self.pane_open {
+                st.pane_open = self.pane_open;
+                if animate {
+                    st.anim_active = true;
                     st.anim_opening = self.pane_open;
-                    st.anim_t = if self.pane_open { 1.0 } else { 0.0 };
-                } else if st.pane_open != self.pane_open {
-                    st.pane_open = self.pane_open;
-                    if animate {
-                        st.anim_active = true;
-                        st.anim_opening = self.pane_open;
-                        st.anim_start = now;
-                        st.anim_t = if self.pane_open { 0.0 } else { 1.0 };
-                    } else {
-                        st.anim_active = false;
-                        st.anim_t = if self.pane_open { 1.0 } else { 0.0 };
-                    }
-                }
-
-                let still_active = if st.anim_active {
-                    let elapsed = (now - st.anim_start).max(0.0);
-                    let (t, active) = eval_split_anim(elapsed, mode, st.anim_opening);
-                    st.anim_t = t;
-                    if !active {
-                        st.anim_active = false;
-                    }
-                    active
+                    st.anim_start = now;
+                    st.anim_t = if self.pane_open { 0.0 } else { 1.0 };
                 } else {
-                    false
-                };
+                    st.anim_active = false;
+                    st.anim_t = if self.pane_open { 1.0 } else { 0.0 };
+                }
+            }
 
-                (
-                    st.focus_handle.clone(),
-                    st.anim_active,
-                    st.anim_opening,
-                    st.anim_t,
-                    st.measured_w,
-                    still_active,
-                )
-            });
+            let still_active = if st.anim_active {
+                let elapsed = (now - st.anim_start).max(0.0);
+                let (t, active) = eval_split_anim(elapsed, mode, st.anim_opening);
+                st.anim_t = t;
+                if !active {
+                    st.anim_active = false;
+                }
+                active
+            } else {
+                false
+            };
+
+            (
+                st.focus_handle.clone(),
+                st.anim_active,
+                st.anim_opening,
+                st.anim_t,
+                st.measured_w,
+                still_active,
+            )
+        };
 
         if needs_frame {
             FluentAnimator::schedule_frame(window, cx);
@@ -383,9 +431,48 @@ impl RenderOnce for SplitView {
             width,
         );
 
+        if let Some(settings) = self.settings {
+            settings.publish(
+                key,
+                SplitViewTemplateSettings {
+                    open_pane_length: self.open_pane_length,
+                    compact_pane_length: self.compact_pane_length,
+                    open_pane_length_minus_compact_length: self.open_pane_length
+                        - self.compact_pane_length,
+                    visible_pane_width: geom.pane_w,
+                    content_width: geom.content_w,
+                    content_offset: geom.content_x + geom.content_tx,
+                },
+                window,
+            );
+        }
         let light_dismiss_active = overlay && self.pane_open && geom.pane_w > 0.5;
-        let on_dismiss_click = self.on_open.clone();
-        let on_dismiss_key = self.on_open;
+        {
+            let mut st = state.read(cx).borrow_mut();
+            if light_dismiss_active != st.dismiss_active {
+                st.dismiss_active = light_dismiss_active;
+                if light_dismiss_active {
+                    st.restore = window.focused(cx);
+                    drop(st);
+                    window.focus(&focus_handle, cx);
+                } else if let Some(prev) = st.restore.take()
+                    && focus_handle.contains_focused(window, cx)
+                {
+                    drop(st);
+                    window.focus(&prev, cx);
+                }
+            }
+        }
+        self.events
+            .observe(key, self.pane_open, anim_active, window, cx);
+        let on_dismiss_key: Option<BoolCallback> = self.on_open.map(|handler| {
+            Rc::new(move |open, w: &mut Window, cx: &mut App| {
+                if self.events.allow_close.as_ref().is_none_or(|cb| cb()) {
+                    handler(open, w, cx)
+                }
+            }) as BoolCallback
+        });
+        let on_dismiss_click = on_dismiss_key.clone();
 
         // Content layer (matches `flux_splitbody_init`: positioned at `content_x + content_tx`).
         let mut content_el = div()
@@ -401,16 +488,22 @@ impl RenderOnce for SplitView {
             .children(self.content);
 
         if light_dismiss_active {
-            if let Some(cb) = on_dismiss_click {
-                content_el = content_el.on_mouse_down(
+            let fill = if self.dim {
+                rgba_bytes(0, 0, 0, 0x4d)
+            } else {
+                gpui::transparent_black()
+            };
+            content_el =
+                content_el.child(div().absolute().inset_0().bg(fill).occlude().on_mouse_down(
                     MouseButton::Left,
-                    move |_: &MouseDownEvent, window, cx| {
-                        cb(false, window, cx);
+                    move |_: &MouseDownEvent, w, cx| {
+                        cx.stop_propagation();
+                        if let Some(cb) = &on_dismiss_click {
+                            cb(false, w, cx);
+                        }
                     },
-                );
-            }
+                ));
         }
-
         // Overlay 8px linear gradient shadow outside the pane (`flux_container_record.c:102-111`).
         let shadow_el = (overlay && geom.pane_w > 0.5).then(|| {
             let shadow_x = if right {
@@ -509,7 +602,7 @@ impl RenderOnce for SplitView {
                 .bottom_0()
                 .left(px(geom.pane_x + geom.pane_tx))
                 .w(px(geom.pane_w))
-                .bg(pane_bg)
+                .bg(self.background.unwrap_or(pane_bg))
                 .overflow_hidden()
                 .flex();
             if overlay {
@@ -529,9 +622,7 @@ impl RenderOnce for SplitView {
                 move |bounds: Bounds<gpui::Pixels>, _, cx| {
                     let w = f32::from(bounds.size.width);
                     if w > 0.5 {
-                        SplitViewStore::with_state(key, cx, |st| {
-                            st.measured_w = w;
-                        });
+                        state.read(cx).borrow_mut().measured_w = w;
                     }
                 },
                 |_, _, _, _| {},

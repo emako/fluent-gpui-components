@@ -1,3 +1,4 @@
+use gpui::Refineable;
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -21,6 +22,12 @@ pub enum PipsNavVisibility {
     OnHover,
 }
 
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+pub enum PipsPagerWrapMode {
+    #[default]
+    None,
+    Wrap,
+}
 const PIP_MAIN: f32 = 24.0;
 const PIP_CROSS: f32 = 12.0;
 const PIP_NAV: f32 = 24.0;
@@ -64,24 +71,121 @@ pub struct PipsPager {
     selected: usize,
     max_visible: Option<usize>,
     vertical: bool,
-    nav_visibility: PipsNavVisibility,
+    previous: PipsNavVisibility,
+    next: PipsNavVisibility,
+    wrap: PipsPagerWrapMode,
+    enabled: bool,
+    unbounded: bool,
+    nav_styles: [Option<gpui::StyleRefinement>; 2],
+    pip_template: Option<Rc<dyn Fn(usize, bool) -> gpui::AnyElement>>,
     on_select: Option<IndexCallback>,
+    changed: Option<crate::controls::callbacks::UiEvent<crate::PagerIndexChanged>>,
+    pip_styles: [Option<Box<gpui::StyleRefinement>>; 2],
 }
 
 impl PipsPager {
     pub fn new(id: impl Into<ElementId>, count: usize, selected: usize) -> Self {
-        let n = count.max(1);
+        let n = count;
         Self {
             id: id.into(),
             count: n,
-            selected: selected.min(n - 1),
-            max_visible: None,
+            selected: selected.min(n.saturating_sub(1)),
+            max_visible: Some(5),
             vertical: false,
-            nav_visibility: PipsNavVisibility::OnHover,
+            previous: PipsNavVisibility::Collapsed,
+            next: PipsNavVisibility::Collapsed,
+            wrap: Default::default(),
+            enabled: true,
+            unbounded: false,
+            nav_styles: [None, None],
+            pip_template: None,
             on_select: None,
+            changed: None,
+            pip_styles: Default::default(),
         }
     }
 
+    pub fn unbounded(id: impl Into<ElementId>, selected: usize) -> Self {
+        let mut this = Self::new(id, usize::MAX, selected);
+        this.unbounded = true;
+        this
+    }
+    pub fn enabled(mut self, value: bool) -> Self {
+        self.enabled = value;
+        self
+    }
+    pub fn previous_button_style(mut self, style: gpui::StyleRefinement) -> Self {
+        self.nav_styles[0] = Some(style);
+        self
+    }
+    pub fn next_button_style(mut self, style: gpui::StyleRefinement) -> Self {
+        self.nav_styles[1] = Some(style);
+        self
+    }
+    pub fn previous_button_visibility(mut self, vis: PipsNavVisibility) -> Self {
+        self.previous = vis;
+        self
+    }
+    pub fn next_button_visibility(mut self, vis: PipsNavVisibility) -> Self {
+        self.next = vis;
+        self
+    }
+    pub fn wrap_mode(mut self, value: PipsPagerWrapMode) -> Self {
+        self.wrap = value;
+        self
+    }
+    pub fn normal_pip_style(mut self, style: gpui::StyleRefinement) -> Self {
+        self.pip_styles[0] = Some(Box::new(style));
+        self
+    }
+    pub fn selected_pip_style(mut self, style: gpui::StyleRefinement) -> Self {
+        self.pip_styles[1] = Some(Box::new(style));
+        self
+    }
+    pub fn on_selected_index_changed(
+        mut self,
+        f: impl Fn(crate::PagerIndexChanged, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.changed = Some(Rc::new(f));
+        self
+    }
+    pub fn pip_template<E: IntoElement>(mut self, f: impl Fn(usize, bool) -> E + 'static) -> Self {
+        self.pip_template = Some(Rc::new(move |i, s| f(i, s).into_any_element()));
+        self
+    }
+    pub fn template_settings(&self) -> PipsPagerTemplateSettings {
+        PipsPagerTemplateSettings {
+            visible_pages: self.visible_pages(),
+            number_of_pages: (!self.unbounded).then_some(self.count),
+            selected_page_index: (self.count > 0).then_some(self.selected),
+        }
+    }
+    pub fn visible_pages(&self) -> std::ops::Range<usize> {
+        let visible = self.max_visible.unwrap_or(5).min(self.count);
+        let start = self
+            .selected
+            .saturating_sub(visible / 2)
+            .min(self.count - visible);
+        start..start + visible
+    }
+    pub fn next_page(&self) -> Option<usize> {
+        if self.selected + 1 < self.count {
+            Some(self.selected + 1)
+        } else if !self.unbounded && self.count > 1 && self.wrap == PipsPagerWrapMode::Wrap {
+            Some(0)
+        } else {
+            None
+        }
+    }
+    pub fn previous_page(&self) -> Option<usize> {
+        if self.selected > 0 {
+            Some(self.selected - 1)
+        } else if !self.unbounded && self.count > 1 && self.wrap == PipsPagerWrapMode::Wrap {
+            Some(self.count - 1)
+        } else {
+            None
+        }
+    }
     pub fn max_visible(mut self, max_visible: usize) -> Self {
         self.max_visible = Some(max_visible.max(1));
         self
@@ -93,7 +197,8 @@ impl PipsPager {
     }
 
     pub fn nav_visibility(mut self, vis: PipsNavVisibility) -> Self {
-        self.nav_visibility = vis;
+        self.previous = vis;
+        self.next = vis;
         self
     }
 
@@ -110,14 +215,33 @@ impl RenderOnce for PipsPager {
         let key = anim_key(&self.id);
         let cur = self.selected;
         let n = self.count;
-        let visible = self.max_visible.unwrap_or(n).min(n).max(1);
-        let window_start = cur
-            .saturating_sub(visible / 2)
-            .min(n.saturating_sub(visible));
+        let pages = self.visible_pages();
         let vertical = self.vertical;
-        let nav_vis = self.nav_visibility;
-        let on_select = self.on_select;
-
+        let prev = self.previous_page();
+        let next = self.next_page();
+        let selected = (n != 0).then_some(cur);
+        let previous = window
+            .use_keyed_state(("pips-index", key), cx, |_, _| {
+                std::cell::Cell::new(selected)
+            })
+            .read(cx)
+            .replace(selected);
+        if let (Some(previous), Some(current), Some(cb)) = (previous, selected, self.changed)
+            && previous != current
+        {
+            window.defer(cx, move |w, cx| {
+                cb(
+                    crate::PagerIndexChanged {
+                        previous_page_index: previous,
+                        new_page_index: current,
+                    },
+                    w,
+                    cx,
+                )
+            });
+        }
+        let on_select = self.on_select.filter(|_| self.enabled);
+        let key_cb = on_select.clone();
         PipsPagerStore::ensure(cx);
         let (container_hovered, hover_pip, pressed_pip, hover_nav, pressed_nav) = {
             let st = cx.global::<PipsPagerStore>().states.get(&key);
@@ -133,12 +257,8 @@ impl RenderOnce for PipsPager {
             .unwrap_or((false, None, None, 0, 0))
         };
 
-        let nav_reserved = nav_vis != PipsNavVisibility::Collapsed;
-        let show_nav =
-            nav_reserved && n > 1 && (nav_vis == PipsNavVisibility::Visible || container_hovered);
-        let prev_enabled = cur > 0;
-        let next_enabled = cur + 1 < n;
-
+        let prev_enabled = prev.is_some() && self.enabled;
+        let next_enabled = next.is_some() && self.enabled;
         let scales =
             [(false, prev_enabled, 1), (true, next_enabled, 2)].map(|(next, enabled, id)| {
                 crate::controls::animated_icon::navigation_scale(
@@ -152,6 +272,8 @@ impl RenderOnce for PipsPager {
         let make_nav_btn = |is_next: bool| {
             let nav_id: u8 = if is_next { 2 } else { 1 };
             let enabled = if is_next { next_enabled } else { prev_enabled };
+            let nav_vis = if is_next { self.next } else { self.previous };
+            let show_nav = n > 1 && (nav_vis == PipsNavVisibility::Visible || container_hovered);
             let visible_glyph = show_nav && (enabled || nav_vis == PipsNavVisibility::Visible);
             let hovered = hover_nav == nav_id;
             let pressed = hovered && pressed_nav == nav_id;
@@ -206,11 +328,14 @@ impl RenderOnce for PipsPager {
                     }
                 });
 
+            if let Some(style) = &self.nav_styles[is_next as usize] {
+                btn.style().refine(style);
+            }
             if visible_glyph {
                 if enabled {
                     if let Some(ref cb) = on_select {
                         let cb = cb.clone();
-                        let target = if is_next { cur + 1 } else { cur - 1 };
+                        let target = if is_next { next } else { prev }.unwrap_or(cur);
                         btn = btn.on_click(move |_, w, cx| cb(target, w, cx));
                     }
                 }
@@ -239,12 +364,11 @@ impl RenderOnce for PipsPager {
             root.flex_row().h(px(PIP_MAIN))
         };
 
-        if nav_reserved {
+        if self.previous != PipsNavVisibility::Collapsed && n > 0 {
             root = root.child(make_nav_btn(false));
         }
 
-        for offset in 0..visible {
-            let idx = window_start + offset;
+        for idx in pages {
             let is_sel = idx == cur;
             let is_hov = hover_pip == Some(idx);
             let is_press = is_hov && pressed_pip == Some(idx);
@@ -293,21 +417,75 @@ impl RenderOnce for PipsPager {
                         w.refresh();
                     }
                 })
-                .child(div().size(px(dot_size)).rounded_full().bg(dot_color));
+                .child(if let Some(f) = &self.pip_template {
+                    f(idx, is_sel)
+                } else {
+                    div()
+                        .size(px(dot_size))
+                        .rounded_full()
+                        .bg(dot_color)
+                        .into_any_element()
+                });
 
-            if let Some(ref cb) = on_select {
+            if let Some(style) = &self.pip_styles[is_sel as usize] {
+                slot.style().refine(style.as_ref());
+            }
+            slot = slot
+                .role(gpui::Role::Button)
+                .aria_label(format!("Page {}", idx + 1))
+                .aria_selected(is_sel);
+            if let Some(ref cb) = on_select
+                && !is_sel
+            {
                 let cb = cb.clone();
                 slot = slot.on_click(move |_, w, cx| cb(idx, w, cx));
             }
             root = root.child(slot);
         }
 
-        if nav_reserved {
+        if self.next != PipsNavVisibility::Collapsed && n > 0 {
             root = root.child(make_nav_btn(true));
         }
 
+        let focus = window
+            .use_keyed_state(("pips-focus", key), cx, |_, cx| {
+                cx.focus_handle().tab_stop(true)
+            })
+            .read(cx)
+            .clone();
+        if !self.enabled {
+            return crate::controls::interaction::disabled_scope(root, &focus, window, cx);
+        }
+        if n > 0 {
+            root = crate::controls::interaction::focus_target(root, key, Some(focus), window, cx)
+                .on_key_down(move |ev, w, cx| {
+                    let target = match ev.keystroke.key.as_str() {
+                        "home" => Some(0),
+                        "end" if !self.unbounded => Some(n - 1),
+                        "left" if !vertical => prev,
+                        "up" if vertical => prev,
+                        "right" if !vertical => next,
+                        "down" if vertical => next,
+                        _ => return,
+                    };
+                    if let Some(i) = target
+                        && i != cur
+                        && let Some(cb) = &key_cb
+                    {
+                        cb(i, w, cx)
+                    }
+                    cx.stop_propagation();
+                });
+        }
         root
     }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PipsPagerTemplateSettings {
+    pub visible_pages: std::ops::Range<usize>,
+    pub number_of_pages: Option<usize>,
+    pub selected_page_index: Option<usize>,
 }
 
 pub fn pips_pager(id: impl Into<ElementId>, count: usize, selected: usize) -> PipsPager {

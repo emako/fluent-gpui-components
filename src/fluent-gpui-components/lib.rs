@@ -10,16 +10,23 @@ pub mod theme;
 pub mod typography;
 
 pub use controls::animated_icon::*;
+pub use controls::animated_visual_player::*;
 pub use controls::auto_suggest_box::*;
+pub use controls::border::*;
 pub use controls::breadcrumb_bar::*;
 pub use controls::button::*;
+pub use controls::calendar_date_picker::*;
 pub use controls::calendar_view::*;
+pub use controls::canvas::*;
 pub use controls::card::*;
 pub use controls::checkbox::*;
+pub use controls::closing::{CloseDeferral, CloseRequest};
 pub use controls::color_picker::*;
 pub use controls::combo_box::*;
+pub use controls::command::*;
 pub use controls::command_bar::*;
 pub use controls::content_dialog::*;
+pub use controls::control::*;
 pub use controls::date_picker::*;
 pub use controls::datetime::*;
 pub use controls::details_header::*;
@@ -28,19 +35,32 @@ pub use controls::drag_drop::*;
 pub use controls::dropdown_button::*;
 pub use controls::expander::*;
 pub use controls::flip_view::*;
+pub use controls::flyout::*;
+pub use controls::frame::*;
+pub use controls::grid::*;
 pub use controls::grid_view::*;
 pub use controls::hyperlink_button::*;
+pub use controls::icon_source::*;
 pub use controls::image::store::{
     DecodedPayload, FluentImageSource, FluentImageStore, ImageLoadState,
 };
 pub use controls::image::{
-    FluentImage, ImageStretch, NineGrid, compute_image_dest, fluent_image, measure_image_size,
+    AlphaMask, FluentImage, ImageCastingSource, ImageStretch, NineGrid, compute_image_dest,
+    fluent_image, measure_image_size,
 };
 pub use controls::info_badge::*;
 pub use controls::info_bar::*;
+pub use controls::ink_canvas::*;
+pub use controls::ink_toolbar::*;
+pub use controls::item_drag::DragItemsCompleted;
+pub use controls::items_repeater::*;
+pub use controls::items_view::*;
 pub use controls::list_box::*;
 pub use controls::list_view::*;
 pub use controls::looping_selector::*;
+pub use controls::map_control::*;
+pub use controls::media_player_element::*;
+pub use controls::media_transport_controls::*;
 pub use controls::menu_bar::*;
 pub use controls::menu_flyout::*;
 pub use controls::motion_surface::*;
@@ -50,6 +70,7 @@ pub use controls::pager::*;
 pub use controls::person_picture::*;
 pub use controls::picker_flyout::ClockIdentifier;
 pub use controls::pips_pager::*;
+pub use controls::pivot::*;
 pub use controls::primitives::*;
 pub use controls::progress_bar::*;
 pub use controls::progress_ring::*;
@@ -57,19 +78,27 @@ pub use controls::radio_button::*;
 pub use controls::radio_buttons::*;
 pub use controls::rating_control::*;
 pub use controls::refresh_container::*;
+pub use controls::relative_panel::*;
 pub use controls::repeat_button::*;
+pub use controls::rich_text::*;
 pub use controls::scroll_bar::*;
 pub use controls::scroll_viewer::*;
 pub use controls::segmented::*;
+pub use controls::selection::SelectionChanged;
 pub use controls::selector_bar::*;
+pub use controls::semantic_zoom::*;
 pub use controls::settings_card::*;
 pub use controls::settings_expander::*;
 pub use controls::slider::*;
 pub use controls::split_button::*;
 pub use controls::split_view::*;
+pub use controls::stack_panel::*;
+pub use controls::swipe_control::*;
 pub use controls::tab_view::*;
+pub use controls::table_view::*;
 pub use controls::task_dialog::*;
 pub use controls::teaching_tip::*;
+pub use controls::template_settings::*;
 pub use controls::text_box::*;
 pub use controls::text_input::*;
 pub use controls::theme_ripple::*;
@@ -79,6 +108,10 @@ pub use controls::toggle_button::*;
 pub use controls::toggle_switch::*;
 pub use controls::tooltip::*;
 pub use controls::tree_view::*;
+pub use controls::two_pane_view::*;
+pub use controls::viewbox::*;
+pub use controls::web_view2::*;
+pub use controls::wrap_panel::*;
 pub use icon::{
     FLUENT_FILLED_ICONS, FLUENT_ICONS, FontIcon, ICON_FILLED_FONT_FAMILY, ICON_FONT_FAMILY,
     ICON_OPTICAL_SCALE, font_icon, icon_optical_size, resolve_icon, resolve_icon_glyph,
@@ -98,7 +131,10 @@ pub use theme::{
     ActiveFluentTheme, BACKDROP_SWITCH_DELAY_MS, Backdrop, FlowDirection, FluentTheme,
     FluentThemeColors, SeverityPalette, ThemeMode, metrics, rgb_bytes, rgba_bytes, rgba_u32,
 };
-pub use typography::{FluentText, TypeStyle, UI_FONT_FAMILY, fluent_text};
+pub use typography::{
+    FluentText, FontStretch, LineStackingStrategy, OpticalMarginAlignment, TextLineBounds,
+    TextReadingOrder, TextSelectionHandle, TextTrimming, TypeStyle, UI_FONT_FAMILY, fluent_text,
+};
 
 /// Initialize the global Fluent Design theme, icon font, and animation engine inside a GPUI `App`.
 pub fn init(cx: &mut gpui::App) {
@@ -106,6 +142,7 @@ pub fn init(cx: &mut gpui::App) {
         std::borrow::Cow::Borrowed(include_bytes!("fonts/FluentSystemIcons-Regular.ttf")),
         std::borrow::Cow::Borrowed(include_bytes!("fonts/FluentSystemIcons-Filled.ttf")),
     ]);
+    FontStretch::refresh(cx);
     FluentTheme::init(cx);
     FluentAnimator::init(cx);
     FluentImageStore::init(cx);

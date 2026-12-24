@@ -17,8 +17,13 @@ type BoolCallback = Rc<dyn Fn(bool, &mut Window, &mut App)>;
 /// - Hover grow (`12 -> 14px`) + press horizontal stretch (`14 -> 17px`)!
 #[derive(IntoElement)]
 pub struct ToggleSwitch {
+    settings: Option<crate::TemplateSettingsHandle<ToggleSwitchTemplateSettings>>,
     id: ElementId,
+    header_placement: crate::ControlHeaderPlacement,
     header: Option<SharedString>,
+    header_el: Option<gpui::AnyElement>,
+    on_el: Option<gpui::AnyElement>,
+    off_el: Option<gpui::AnyElement>,
     on_label: SharedString,
     off_label: SharedString,
     label_on_left: bool,
@@ -28,10 +33,24 @@ pub struct ToggleSwitch {
 }
 
 impl ToggleSwitch {
+    /// Publish the computed template values for the mounted control.
+    pub fn template_settings(
+        mut self,
+        handle: crate::TemplateSettingsHandle<ToggleSwitchTemplateSettings>,
+    ) -> Self {
+        self.settings = Some(handle);
+        self
+    }
+
     pub fn new(id: impl Into<ElementId>) -> Self {
         Self {
+            settings: None,
             id: id.into(),
+            header_placement: Default::default(),
             header: None,
+            header_el: None,
+            on_el: None,
+            off_el: None,
             on_label: SharedString::from("On"),
             off_label: SharedString::from("Off"),
             label_on_left: false,
@@ -41,11 +60,28 @@ impl ToggleSwitch {
         }
     }
 
+    pub fn header_placement(mut self, placement: crate::ControlHeaderPlacement) -> Self {
+        self.header_placement = placement;
+        self
+    }
+
     pub fn header(mut self, header: impl Into<SharedString>) -> Self {
         self.header = Some(header.into());
         self
     }
 
+    pub fn header_element(mut self, el: impl IntoElement) -> Self {
+        self.header_el = Some(el.into_any_element());
+        self
+    }
+    pub fn on_content(mut self, el: impl IntoElement) -> Self {
+        self.on_el = Some(el.into_any_element());
+        self
+    }
+    pub fn off_content(mut self, el: impl IntoElement) -> Self {
+        self.off_el = Some(el.into_any_element());
+        self
+    }
     pub fn labels(mut self, off: impl Into<SharedString>, on: impl Into<SharedString>) -> Self {
         self.off_label = off.into();
         self.on_label = on.into();
@@ -147,6 +183,22 @@ impl RenderOnce for ToggleSwitch {
         let knob_left = (thumb_x - knob_w * 0.5).clamp(2.0, track_w - knob_w - 2.0);
         let knob_top = (track_h - knob_h) * 0.5;
 
+        if let Some(settings) = self.settings {
+            settings.publish(
+                key,
+                ToggleSwitchTemplateSettings {
+                    knob_current_to_on_offset: on_x - thumb_x,
+                    knob_current_to_off_offset: off_x - thumb_x,
+                    knob_on_to_off_offset: off_x - on_x,
+                    knob_off_to_on_offset: on_x - off_x,
+                    curtain_current_to_on_offset: track_w * (1. - st.check),
+                    curtain_current_to_off_offset: -track_w * st.check,
+                    curtain_on_to_off_offset: -track_w,
+                    curtain_off_to_on_offset: track_w,
+                },
+                window,
+            );
+        }
         let track = div()
             .relative()
             .w(px(track_w))
@@ -186,10 +238,10 @@ impl RenderOnce for ToggleSwitch {
             .gap(px(12.0))
             .child(track)
             .child(
-                div()
-                    .text_size(px(14.0))
-                    .text_color(label_fg)
-                    .child(state_label),
+                div().text_size(px(14.0)).text_color(label_fg).child(
+                    (if self.is_on { self.on_el } else { self.off_el })
+                        .unwrap_or_else(|| state_label.into_any_element()),
+                ),
             );
 
         if self.label_on_left {
@@ -208,20 +260,34 @@ impl RenderOnce for ToggleSwitch {
             }
         }
 
-        if let Some(header) = self.header {
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(6.0))
-                .child(div().text_size(px(14.0)).text_color(label_fg).child(header))
-                .child(row)
-                .into_any_element()
-        } else {
-            row.into_any_element()
-        }
+        let header = self
+            .header_el
+            .or_else(|| self.header.map(|s| s.into_any_element()))
+            .map(|el| {
+                div()
+                    .text_size(px(14.))
+                    .text_color(label_fg)
+                    .child(el)
+                    .into_any_element()
+            });
+        self.header_placement.wrap(header, row, 6.)
     }
 }
 
 pub fn toggle_switch(id: impl Into<ElementId>) -> ToggleSwitch {
     ToggleSwitch::new(id)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ToggleSwitchTemplateSettings {
+    pub knob_current_to_on_offset: f32,
+    pub knob_current_to_off_offset: f32,
+    pub knob_on_to_off_offset: f32,
+    pub knob_off_to_on_offset: f32,
+    /// The GPUI track fades rather than presenting a separate curtain.
+    /// These offsets express that same transition as a clipped translation.
+    pub curtain_current_to_on_offset: f32,
+    pub curtain_current_to_off_offset: f32,
+    pub curtain_on_to_off_offset: f32,
+    pub curtain_off_to_on_offset: f32,
 }

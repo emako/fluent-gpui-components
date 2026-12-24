@@ -2,7 +2,7 @@
 
 Pure-Rust [Fluent Design](https://learn.microsoft.com/windows/apps/design/) (WinUI 3) components for [GPUI](https://gpui.rs), plus an interactive gallery.
 
-The library is a zero-FFI rewrite of the C and Rust-binding reference trees in [`vendor/fluxent`](https://github.com/Project-Xent/fluxent) and [`vendor/oxent`](https://github.com/Project-Xent/oxent). Widgets, color tokens, metrics, the Segoe Fluent Icons table, and the WinUI 3 motion timings live in Rust and render through GPUI (`gpui-pre` 0.3.12).
+The library implements the controls in Rust using the reference trees in [`vendor/fluxent`](https://github.com/Project-Xent/fluxent) and [`vendor/oxent`](https://github.com/Project-Xent/oxent). Widgets, color tokens, metrics, the bundled Fluent System Icons table, and the WinUI 3 motion timings live in Rust and render through GPUI (`gpui-pre` 0.3.12).
 
 ## Crates
 
@@ -15,7 +15,7 @@ The library is a zero-FFI rewrite of the C and Rust-binding reference trees in [
 
 ## Build
 
-Rust 1.85 or newer (edition 2024). The gallery uses Segoe UI and Segoe Fluent Icons when those fonts are installed.
+The Windows build was verified with Rust 1.96.0 and edition 2024. The gallery uses Segoe UI for text and registers the bundled Fluent System Icons fonts at startup.
 
 `vendor/` is not a Cargo dependency. Clone it only if you want the upstream trees locally.
 
@@ -25,18 +25,29 @@ cargo test --workspace
 cargo run -p fluent-gpui-gallery
 ```
 
-To fetch the reference submodules:
+Fetch the reference submodules with
 
 ```powershell
 git submodule update --init
 ```
 
-Those checkouts are pinned in `.gitmodules`:
+The workspace pins the following reference revisions.
 
 | Submodule | Upstream | Commit |
 | --- | --- | --- |
 | `vendor/fluxent` | https://github.com/Project-Xent/fluxent.git | `330985260e9c735ed247e0198edee0d9d5a704de` |
 | `vendor/oxent` | https://github.com/Project-Xent/oxent.git | `48ba926ac749d5b2f8b49e89b4122c69305c81db` |
+| `vendor/microsoft-ui-xaml` | https://github.com/microsoft/microsoft-ui-xaml.git | `e07a84fb6b69dd1fb674470dcc767889a8137159` |
+
+## Gallery visual tests
+
+The [gallery visual test](src/fluent-gpui-gallery/visual_tests.rs) captures both themes and checks interactions. It requires an interactive Windows session with DirectX, so the default test run skips it. Run it explicitly with
+
+```powershell
+cargo test -p fluent-gpui-gallery visual_tests::render_gallery_evidence -- --ignored --exact
+```
+
+Captures go to `target/acceptance/` by default. Set `FLUENT_ACCEPTANCE_DIR` to choose another directory. To include the optional Windows media or WebView2 checks, set `FLUENT_TEST_MEDIA` or `FLUENT_TEST_WEBVIEW2` to `1` before running the test.
 
 ## Gallery releases
 

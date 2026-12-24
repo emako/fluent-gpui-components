@@ -1,10 +1,12 @@
-use std::collections::HashMap;
+use crate::controls::callbacks::UiEvent;
+use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{
-    App, DispatchPhase, ElementId, FocusHandle, FontWeight, Global, HitboxBehavior,
-    InteractiveElement, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, ParentElement, RenderOnce, SharedString, Styled, Window, canvas, div, px,
+    App, DispatchPhase, ElementId, FocusHandle, FontWeight, HitboxBehavior, InteractiveElement,
+    IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
+    ParentElement, RenderOnce, SharedString, StatefulInteractiveElement, Styled, Window, canvas,
+    div, px,
 };
 
 use crate::icon::{icon_optical_size, resolve_icon};
@@ -13,46 +15,17 @@ use crate::theme::ActiveFluentTheme;
 
 const FLUX_RATING_CAPTION_GAP: f32 = 12.0;
 
-#[derive(Default)]
+// A press belongs to one mounted control in one window. Never keep the old
+// model or its callback in a process-wide drag record.
 struct RatingPointer {
-    hovered: HashMap<u64, (f64, f32)>,
-    pressed: Option<RatingPress>,
-    focus_handles: HashMap<u64, FocusHandle>,
+    focus: FocusHandle,
+    hovered: Cell<Option<(f64, f32)>>,
+    pressed: Cell<bool>,
 }
-
-struct RatingPress {
-    key: u64,
-    hover_value: f64,
-    strip_left: f32,
-    strip_w: f32,
-    max_rating: i32,
-    old_value: f64,
-    is_clear_enabled: bool,
-    on_change: Option<Rc<dyn Fn(f64, &mut Window, &mut App)>>,
-}
-
-impl Global for RatingPointer {}
-
 impl RatingPointer {
-    fn global_mut(cx: &mut App) -> &mut Self {
-        if !cx.has_global::<Self>() {
-            cx.set_global(Self::default());
-        }
-        cx.global_mut::<Self>()
-    }
-
-    fn focus_handle(key: u64, cx: &mut App) -> FocusHandle {
-        if let Some(handle) = cx
-            .try_global::<Self>()
-            .and_then(|s| s.focus_handles.get(&key).cloned())
-        {
-            return handle;
-        }
-        let handle = cx.focus_handle();
-        Self::global_mut(cx)
-            .focus_handles
-            .insert(key, handle.clone());
-        handle
+    fn reset(&self) {
+        self.pressed.set(false);
+        self.hovered.set(None);
     }
 }
 
@@ -147,6 +120,18 @@ fn rating_next_for_delta(
     rating_next_for_set(next, old, max_rating, is_clear_enabled, false)
 }
 
+/// One rating item renderer is used for filled, placeholder, hover and
+/// disabled states. The control clips partial coverage to a fractional star.
+#[derive(Clone, Copy, Debug)]
+pub struct RatingItemInfo {
+    pub index: usize,
+    pub size: f32,
+    pub filled: bool,
+    pub placeholder: bool,
+    pub hovered: bool,
+    pub enabled: bool,
+    pub color: gpui::Hsla,
+}
 /// WinUI 3 `RatingControl` ported 1-to-1 from `vendor/fluxent/src/controls/behavior/flux_rating.c`
 /// and `vendor/fluxent/src/controls/draw/flux_value_record.c`.
 #[derive(IntoElement)]
@@ -162,9 +147,10 @@ pub struct RatingControl {
     enabled: bool,
     item_spacing: f32,
     star_size: f32,
+    template: Option<Rc<dyn Fn(RatingItemInfo) -> gpui::AnyElement>>,
     set_glyph: SharedString,
     unset_glyph: SharedString,
-    on_change: Option<Rc<dyn Fn(f64, &mut Window, &mut App)>>,
+    on_change: Option<UiEvent<f64>>,
 }
 
 impl RatingControl {
@@ -177,7 +163,8 @@ impl RatingControl {
             initial_set_value: 1,
             caption: None,
             read_only: false,
-            clearable: false,
+            clearable: true,
+            template: None,
             enabled: true,
             item_spacing: 8.0,
             star_size: 16.0,
@@ -241,6 +228,10 @@ impl RatingControl {
         self
     }
 
+    pub fn item_info<E: IntoElement>(mut self, f: impl Fn(RatingItemInfo) -> E + 'static) -> Self {
+        self.template = Some(Rc::new(move |info| f(info).into_any_element()));
+        self
+    }
     pub fn set_glyph(mut self, glyph: impl Into<SharedString>) -> Self {
         self.set_glyph = glyph.into();
         self
@@ -258,7 +249,7 @@ impl RatingControl {
 }
 
 impl RenderOnce for RatingControl {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let colors = cx.fluent_theme().colors.clone();
         let max_rating = self.max.max(1);
         let star_size = self.star_size;
@@ -280,10 +271,20 @@ impl RenderOnce for RatingControl {
         let read_only = self.read_only;
         let is_clear_enabled = self.clearable;
         let initial_set_value = self.initial_set_value;
-        let preview = cx
-            .try_global::<RatingPointer>()
-            .and_then(|state| state.hovered.get(&key).copied())
-            .filter(|_| enabled && !read_only);
+        let pointer = window
+            .use_keyed_state(("rating", key), cx, |_, cx| {
+                Rc::new(RatingPointer {
+                    focus: cx.focus_handle().tab_stop(true),
+                    hovered: Cell::new(None),
+                    pressed: Cell::new(false),
+                })
+            })
+            .read(cx)
+            .clone();
+        if !enabled || read_only {
+            pointer.reset();
+        }
+        let preview = pointer.hovered.get();
         let hover_v = preview.map_or(-1.0, |p| p.0);
         let focal = preview
             .map(|p| p.1)
@@ -316,12 +317,7 @@ impl RenderOnce for RatingControl {
         let (set_glyph, set_family) = resolve_icon(&self.set_glyph);
         let (unset_glyph, unset_family) = resolve_icon(&self.unset_glyph);
         let on_change = self.on_change;
-        let focus_handle = if !read_only && enabled {
-            Some(RatingPointer::focus_handle(key, cx))
-        } else {
-            None
-        };
-
+        let focus_handle = (enabled && !read_only).then(|| pointer.focus.clone());
         let mut stars_row = div()
             .flex()
             .items_center()
@@ -332,6 +328,23 @@ impl RenderOnce for RatingControl {
         for i in 0..max_rating {
             let center = star_size * 0.5 + i as f32 * (star_size + gap);
             let ink = icon_optical_size(star_size * star_scale(center, focal));
+            let glyph = |filled| {
+                if let Some(f) = &self.template {
+                    f(RatingItemInfo {
+                        index: i as usize,
+                        size: star_size,
+                        filled,
+                        placeholder: !has_value && !hovering,
+                        hovered: hovering,
+                        enabled,
+                        color: if filled { fill_color } else { unselected_color },
+                    })
+                } else if filled {
+                    set_glyph.clone().into_any_element()
+                } else {
+                    unset_glyph.clone().into_any_element()
+                }
+            };
             let mut star_box = div()
                 .relative()
                 .w(px(star_size))
@@ -348,7 +361,7 @@ impl RenderOnce for RatingControl {
                         .text_size(px(ink))
                         .line_height(px(ink))
                         .text_color(unselected_color)
-                        .child(unset_glyph.clone()),
+                        .child(glyph(false)),
                 );
 
             let idx = i as f64;
@@ -365,7 +378,7 @@ impl RenderOnce for RatingControl {
                             .text_size(px(ink))
                             .line_height(px(ink))
                             .text_color(fill_color)
-                            .child(set_glyph.clone()),
+                            .child(glyph(true)),
                     );
                 } else {
                     let frac = (fill_v - fill_v.floor()) as f32;
@@ -388,7 +401,7 @@ impl RenderOnce for RatingControl {
                                     .text_size(px(ink))
                                     .line_height(px(ink))
                                     .text_color(fill_color)
-                                    .child(set_glyph.clone()),
+                                    .child(glyph(true)),
                             ),
                     );
                 }
@@ -406,114 +419,73 @@ impl RenderOnce for RatingControl {
 
         if enabled && !read_only {
             let on_change_ptr = on_change.clone();
-            let focus_ptr = focus_handle.clone();
             let pointer_layer = canvas(
-                |bounds, window, _cx| window.insert_hitbox(bounds, HitboxBehavior::Normal),
-                move |bounds, hitbox, window, _cx| {
-                    let strip_left = f32::from(bounds.origin.x);
-                    window.on_mouse_event({
-                        let hitbox = hitbox.clone();
-                        move |event: &MouseMoveEvent, phase, window, cx| {
+                |bounds, w, _| w.insert_hitbox(bounds, HitboxBehavior::Normal),
+                move |bounds, hit, w, _| {
+                    let at = move |point: gpui::Point<gpui::Pixels>, dragging| {
+                        let x = f32::from(point.x - bounds.left());
+                        (rating_value_at(x, strip_w, max_rating, dragging), x)
+                    };
+                    w.on_mouse_event({
+                        let hit = hit.clone();
+                        let pointer = pointer.clone();
+                        move |event: &MouseMoveEvent, phase, w, _| {
                             if phase != DispatchPhase::Bubble {
                                 return;
                             }
-                            let state = RatingPointer::global_mut(cx);
-                            if let Some(press) = state.pressed.as_mut().filter(|p| p.key == key) {
-                                let local_x = f32::from(event.position.x) - press.strip_left;
-                                let next_v =
-                                    rating_value_at(local_x, press.strip_w, press.max_rating, true);
-                                press.hover_value = next_v;
-                                if state.hovered.insert(key, (next_v, local_x))
-                                    != Some((next_v, local_x))
-                                {
-                                    window.refresh();
+                            if !hit.is_hovered(w) {
+                                let old = pointer.hovered.take();
+                                pointer.reset();
+                                if old.is_some() {
+                                    w.refresh()
                                 }
                                 return;
                             }
-                            if hitbox.is_hovered(window) {
-                                let local_x = f32::from(event.position.x) - strip_left;
-                                let next_v = rating_value_at(local_x, strip_w, max_rating, false);
-                                if next_v >= 0.0 {
-                                    if state.hovered.insert(key, (next_v, local_x))
-                                        != Some((next_v, local_x))
-                                    {
-                                        window.refresh();
-                                    }
-                                } else if state.hovered.remove(&key).is_some() {
-                                    window.refresh();
-                                }
-                            } else if state.hovered.remove(&key).is_some() {
-                                window.refresh();
+                            let value = at(event.position, pointer.pressed.get());
+                            if pointer.hovered.replace(Some(value)) != Some(value) {
+                                w.refresh()
                             }
                         }
                     });
-                    window.on_mouse_event({
-                        let hitbox = hitbox.clone();
-                        let on_change = on_change_ptr.clone();
-                        let focus_ptr = focus_ptr.clone();
-                        move |event: &MouseDownEvent, phase, window, cx| {
+                    w.on_mouse_event({
+                        let hit = hit.clone();
+                        let pointer = pointer.clone();
+                        move |event: &MouseDownEvent, phase, w, cx| {
                             if phase != DispatchPhase::Bubble
                                 || event.button != MouseButton::Left
-                                || !hitbox.is_hovered(window)
+                                || !hit.is_hovered(w)
                             {
                                 return;
                             }
+                            w.focus(&pointer.focus, cx);
+                            pointer.hovered.set(Some(at(event.position, true)));
+                            pointer.pressed.set(true);
                             cx.stop_propagation();
-                            if let Some(fh) = focus_ptr.as_ref() {
-                                window.focus(fh, cx);
-                            }
-                            let local_x = f32::from(event.position.x) - strip_left;
-                            let v = rating_value_at(local_x, strip_w, max_rating, true);
-                            let state = RatingPointer::global_mut(cx);
-                            state.hovered.insert(key, (v, local_x));
-                            state.pressed = Some(RatingPress {
-                                key,
-                                hover_value: v,
-                                strip_left,
-                                strip_w,
-                                max_rating,
-                                old_value: value,
-                                is_clear_enabled,
-                                on_change: on_change.clone(),
-                            });
-                            window.refresh();
+                            w.refresh();
                         }
                     });
-                    window.on_mouse_event({
-                        let hitbox = hitbox.clone();
-                        move |event: &MouseUpEvent, phase, window, cx| {
-                            if phase != DispatchPhase::Bubble || event.button != MouseButton::Left {
-                                return;
-                            }
-                            let taken = {
-                                let state = RatingPointer::global_mut(cx);
-                                if state.pressed.as_ref().is_some_and(|p| p.key == key) {
-                                    let press = state.pressed.take();
-                                    if !hitbox.is_hovered(window) {
-                                        state.hovered.remove(&key);
-                                    }
-                                    press
-                                } else {
-                                    None
-                                }
-                            };
-                            if let Some(press) = taken {
-                                if press.hover_value >= 0.0 {
-                                    if let Some(next) = rating_next_for_set(
-                                        press.hover_value,
-                                        press.old_value,
-                                        press.max_rating,
-                                        press.is_clear_enabled,
-                                        true,
-                                    ) {
-                                        if let Some(cb) = press.on_change {
-                                            cb(next, window, cx);
-                                        }
-                                    }
-                                }
-                                window.refresh();
-                            }
+                    w.on_mouse_event(move |event: &MouseUpEvent, phase, w, cx| {
+                        if event.button != MouseButton::Left || !pointer.pressed.get() {
+                            return;
                         }
+                        if !hit.is_hovered(w) {
+                            pointer.reset();
+                            w.refresh();
+                            return;
+                        }
+                        if phase != DispatchPhase::Bubble {
+                            return;
+                        }
+                        pointer.pressed.set(false);
+                        let (v, _) = at(event.position, true);
+                        if let Some(next) =
+                            rating_next_for_set(v, value, max_rating, is_clear_enabled, true)
+                            && next != value
+                            && let Some(cb) = &on_change_ptr
+                        {
+                            cb(next, w, cx);
+                        }
+                        w.refresh();
                     });
                 },
             )
@@ -529,10 +501,15 @@ impl RenderOnce for RatingControl {
             .items_center()
             .child(strip);
 
+        row = row
+            .role(gpui::Role::Slider)
+            .aria_min_numeric_value(0.)
+            .aria_max_numeric_value(max_rating as f64)
+            .aria_numeric_value(value.max(0.))
+            .aria_numeric_value_step(1.);
         if let Some(fh) = focus_handle {
             let on_change_key = on_change.clone();
-            row = row
-                .track_focus(&fh)
+            row = crate::controls::interaction::focus_target(row, key, Some(fh), window, cx)
                 .on_key_down(move |ev: &KeyDownEvent, w, cx| {
                     let next = match ev.keystroke.key.as_str() {
                         "left" | "down" => rating_next_for_delta(
@@ -562,7 +539,9 @@ impl RenderOnce for RatingControl {
                         _ => return,
                     };
                     cx.stop_propagation();
-                    if let (Some(next), Some(cb)) = (next, on_change_key.as_ref()) {
+                    if let (Some(next), Some(cb)) = (next, on_change_key.as_ref())
+                        && next != value
+                    {
                         cb(next, w, cx);
                     }
                 });

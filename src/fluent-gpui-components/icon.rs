@@ -3017,7 +3017,7 @@ pub fn resolve_icon(name_or_glyph: &str) -> (SharedString, &'static str) {
 }
 
 /// WinUI 3 `FontIcon` element ported from `flux_font_icon_data.h` / `oxent::fonticon`.
-#[derive(IntoElement)]
+#[derive(IntoElement, Clone)]
 pub struct FontIcon {
     glyph: SharedString,
     font_family: Option<SharedString>,
@@ -3025,6 +3025,9 @@ pub struct FontIcon {
     weight: FontWeight,
     color: Option<Hsla>,
     mirror_rtl: bool,
+    direction: crate::FlowDirection,
+    italic: bool,
+    scale: Option<f32>,
     enabled: bool,
 }
 
@@ -3037,6 +3040,9 @@ impl FontIcon {
             weight: FontWeight::NORMAL,
             color: None,
             mirror_rtl: false,
+            direction: crate::FlowDirection::Ltr,
+            italic: false,
+            scale: None,
             enabled: true,
         }
     }
@@ -3061,6 +3067,65 @@ impl FontIcon {
         self
     }
 
+    pub fn flow_direction(mut self, direction: crate::FlowDirection) -> Self {
+        self.direction = direction;
+        self
+    }
+    pub fn font_style(mut self, style: gpui::FontStyle) -> Self {
+        self.italic = style != gpui::FontStyle::Normal;
+        self
+    }
+    pub fn text_scale_factor(mut self, scale: f32) -> Self {
+        self.scale = Some(scale.max(0.1));
+        self
+    }
+    fn name(&self) -> SharedString {
+        if !self.mirror_rtl
+            || self.direction != crate::FlowDirection::Rtl
+            || self.font_family.is_some()
+        {
+            return self.glyph.clone();
+        }
+        let name = self.glyph.as_ref();
+        for (a, b) in [
+            ("Back", "Forward"),
+            ("Next", "Previous"),
+            ("next", "previous"),
+            ("arrow_undo", "arrow_redo"),
+            ("ArrowUndo", "ArrowRedo"),
+        ] {
+            if name == a {
+                return b.into();
+            }
+            if name == b {
+                return a.into();
+            }
+        }
+        for (from, to) in [
+            ("Left", "Right"),
+            ("Right", "Left"),
+            ("_left", "_right"),
+            ("_right", "_left"),
+        ] {
+            if name.contains(from) {
+                let other = name.replacen(from, to, 1);
+                if FLUENT_ICONS
+                    .binary_search_by_key(&other.as_str(), |&(n, _)| n)
+                    .is_ok()
+                {
+                    return other.into();
+                }
+            }
+        }
+        self.glyph.clone()
+    }
+    pub fn resolved_glyph(&self) -> SharedString {
+        if self.font_family.is_some() {
+            self.glyph.clone()
+        } else {
+            resolve_icon(&self.name()).0
+        }
+    }
     pub fn mirror_rtl(mut self, mirror: bool) -> Self {
         self.mirror_rtl = mirror;
         self
@@ -3121,14 +3186,16 @@ fn icon_optical_size_for(name_or_glyph: &str, size: f32) -> f32 {
 impl RenderOnce for FontIcon {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = cx.fluent_theme();
+        let glyph = self.name();
         let use_default_font = self.font_family.is_none();
         let render_size = if use_default_font {
-            icon_optical_size_for(&self.glyph, self.size)
+            icon_optical_size_for(&glyph, self.size)
         } else {
             self.size
         };
+        let render_size = render_size * self.scale.unwrap_or(1.);
         // `ic_fluent_caret_right_16_filled` (U+F268) sits at x-center `0.563em` instead of `0.500em`.
-        let x_nudge = if use_default_font && self.glyph.as_ref() == "CaretSolidRight" {
+        let x_nudge = if use_default_font && glyph.as_ref() == "CaretSolidRight" {
             -0.063 * render_size
         } else {
             0.0
@@ -3136,7 +3203,7 @@ impl RenderOnce for FontIcon {
         let (resolved, family) = if let Some(custom_family) = self.font_family {
             (self.glyph, custom_family)
         } else {
-            let (glyph, default_family) = resolve_icon(&self.glyph);
+            let (glyph, default_family) = resolve_icon(&glyph);
             (glyph, SharedString::from(default_family))
         };
         let fg = if !self.enabled {
@@ -3156,6 +3223,9 @@ impl RenderOnce for FontIcon {
             .line_height(px(render_size))
             .text_color(fg)
             .child(resolved);
+        if self.italic {
+            el = el.italic();
+        }
         if x_nudge != 0.0 {
             el = el.relative().left(px(x_nudge));
         }

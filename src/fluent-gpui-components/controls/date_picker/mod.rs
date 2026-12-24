@@ -1,3 +1,4 @@
+use crate::controls::callbacks::{UiAction, UiEvent, UiPair};
 use std::rc::Rc;
 
 use gpui::{
@@ -6,7 +7,7 @@ use gpui::{
     deferred, div, point, px,
 };
 
-use crate::controls::datetime::{CalendarDate, MONTH_NAMES, days_in_month};
+use crate::controls::datetime::{CalendarDate, CalendarIdentifier};
 use crate::controls::looping_selector::{
     KeyInterceptCallback, LoopingSelector, looping_focus_handle, looping_reset_wheel,
     looping_set_keyboard_focus, looping_target_index,
@@ -25,17 +26,46 @@ type BoolCallback = Rc<dyn Fn(bool, &mut Window, &mut App)>;
 // DatePicker
 // ============================================================================
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum DateOrder {
+    #[default]
+    MonthDayYear,
+    DayMonthYear,
+    YearMonthDay,
+}
+
 /// WinUI 3 `DatePicker` segmented button + 3-wheel `PickerFlyout`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum DatePickerOrientation {
+    #[default]
+    Horizontal,
+    Vertical,
+}
+
 #[derive(IntoElement)]
 pub struct DatePicker {
+    calendar: CalendarIdentifier,
+    orientation: DatePickerOrientation,
     id: ElementId,
+    header_placement: crate::ControlHeaderPlacement,
     header: Option<SharedString>,
+    custom_header: Option<gpui::AnyElement>,
+    selected_changed: Option<UiPair<Option<CalendarDate>, Option<CalendarDate>>>,
+    opened: Option<UiAction>,
+    closed: Option<UiAction>,
     date: Option<Option<CalendarDate>>,
+    order: DateOrder,
+    visible: [bool; 3],
+    day_format: Rc<dyn Fn(u32) -> String>,
+    month_format: Option<Rc<dyn Fn(u32) -> String>>,
+    year_format: Option<Rc<dyn Fn(i32) -> String>>,
+    placeholders: [String; 3],
     min_year: Option<i32>,
     max_year: Option<i32>,
     width: f32,
     enabled: bool,
     controlled_open: Option<bool>,
+    overlay: bool,
     on_toggle: Option<BoolCallback>,
     on_change: Option<DateCallback>,
 }
@@ -44,16 +74,54 @@ impl DatePicker {
     pub fn new(id: impl Into<ElementId>) -> Self {
         Self {
             id: id.into(),
+            header_placement: Default::default(),
             header: None,
+            custom_header: None,
+            selected_changed: None,
+            opened: None,
+            closed: None,
             date: None,
+            calendar: Default::default(),
+            orientation: Default::default(),
+            order: DateOrder::default(),
+            visible: [true; 3],
+            day_format: Rc::new(|d| d.to_string()),
+            year_format: None,
+            month_format: None,
+            placeholders: ["month".into(), "day".into(), "year".into()],
             min_year: None,
             max_year: None,
             width: FLUX_DATE_PICKER_W,
             enabled: true,
             controlled_open: None,
+            overlay: false,
             on_toggle: None,
             on_change: None,
         }
+    }
+
+    pub fn header_element(mut self, header: impl IntoElement) -> Self {
+        self.custom_header = Some(header.into_any_element());
+        self
+    }
+    pub fn on_opened(mut self, f: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.opened = Some(Rc::new(f));
+        self
+    }
+    pub fn on_closed(mut self, f: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.closed = Some(Rc::new(f));
+        self
+    }
+    pub fn on_selected_date_changed(
+        mut self,
+        f: impl Fn(Option<CalendarDate>, Option<CalendarDate>, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.selected_changed = Some(Rc::new(f));
+        self
+    }
+    pub fn header_placement(mut self, placement: crate::ControlHeaderPlacement) -> Self {
+        self.header_placement = placement;
+        self
     }
 
     pub fn header(mut self, header: impl Into<SharedString>) -> Self {
@@ -67,13 +135,89 @@ impl DatePicker {
         self
     }
 
+    pub fn calendar_identifier(mut self, calendar: CalendarIdentifier) -> Self {
+        self.calendar = calendar;
+        self
+    }
+    pub fn orientation(mut self, orientation: DatePickerOrientation) -> Self {
+        self.orientation = orientation;
+        self
+    }
+    pub fn date_order(mut self, order: DateOrder) -> Self {
+        self.order = order;
+        self
+    }
+    pub fn day_visible(mut self, yes: bool) -> Self {
+        self.visible[1] = yes;
+        self
+    }
+    pub fn month_visible(mut self, yes: bool) -> Self {
+        self.visible[0] = yes;
+        self
+    }
+    pub fn year_visible(mut self, yes: bool) -> Self {
+        self.visible[2] = yes;
+        self
+    }
+    pub fn day_format(mut self, fmt: impl Fn(u32) -> String + 'static) -> Self {
+        self.day_format = Rc::new(fmt);
+        self
+    }
+    pub fn month_format(mut self, fmt: impl Fn(u32) -> String + 'static) -> Self {
+        self.month_format = Some(Rc::new(fmt));
+        self
+    }
+    pub fn year_format(mut self, fmt: impl Fn(i32) -> String + 'static) -> Self {
+        self.year_format = Some(Rc::new(fmt));
+        self
+    }
+    pub fn placeholders(
+        mut self,
+        month: impl Into<String>,
+        day: impl Into<String>,
+        year: impl Into<String>,
+    ) -> Self {
+        self.placeholders = [month.into(), day.into(), year.into()];
+        self
+    }
+    fn columns(&self) -> Vec<usize> {
+        let fields = match self.order {
+            DateOrder::MonthDayYear => [0, 1, 2],
+            DateOrder::DayMonthYear => [1, 0, 2],
+            DateOrder::YearMonthDay => [2, 0, 1],
+        };
+        fields
+            .into_iter()
+            .filter(|&idx| self.visible[idx])
+            .collect()
+    }
+    pub fn display_fields(&self, date: Option<CalendarDate>) -> Vec<String> {
+        let fields = date.map(|d| self.calendar.fields(d));
+        self.columns()
+            .into_iter()
+            .map(|idx| match &fields {
+                None => self.placeholders[idx].clone(),
+                Some(d) => match idx {
+                    0 => self.month_format.as_ref().map_or_else(
+                        || self.calendar.month_label(d.year, d.month, false),
+                        |f| f(d.month),
+                    ),
+                    1 => (self.day_format)(d.day),
+                    _ => self
+                        .year_format
+                        .as_ref()
+                        .map_or_else(|| self.calendar.year_label(date.unwrap()), |f| f(d.year)),
+                },
+            })
+            .collect()
+    }
     pub fn min_year(mut self, year: i32) -> Self {
-        self.min_year = Some(year.max(1));
+        self.min_year = Some(year.clamp(1, 9999));
         self
     }
 
     pub fn max_year(mut self, year: i32) -> Self {
-        self.max_year = Some(year.max(1));
+        self.max_year = Some(year.clamp(1, 9999));
         self
     }
 
@@ -88,6 +232,10 @@ impl DatePicker {
     }
 
     /// Optional controlled open state (if omitted, `DatePicker` manages its own flyout state).
+    pub fn light_dismiss_overlay(mut self, enabled: bool) -> Self {
+        self.overlay = enabled;
+        self
+    }
     pub fn open(mut self, open: bool) -> Self {
         self.controlled_open = Some(open);
         self
@@ -115,8 +263,13 @@ impl RenderOnce for DatePicker {
         let colors = theme.colors.clone();
         let key = anim_key(&self.id);
         let id_str = self.id.to_string();
-        let enabled = self.enabled;
+        let columns = self.columns();
+        let enabled = self.enabled && !columns.is_empty();
+        let first_column = columns.first().copied().unwrap_or(0);
+        let visible = self.visible;
 
+        let vertical = self.orientation == DatePickerOrientation::Vertical;
+        let calendar = self.calendar;
         let today_year = CalendarDate::today().year;
         let min_year = self.min_year.unwrap_or((today_year - DATE_CENTURY).max(1));
         let mut max_year = self
@@ -127,26 +280,46 @@ impl RenderOnce for DatePicker {
             max_year = min_year + DATE_MAX_YEARS - 1;
         }
 
+        // Public bounds remain Gregorian, even if a local year spans two
+        // Gregorian years. Clip a committed result at the actual endpoints.
+        let min_date = CalendarDate::new(min_year, 1, 1);
+        let max_date = CalendarDate::new(max_year.min(9999), 12, 31);
+        let min_year = calendar.fields(min_date).year;
+        let max_year = calendar.fields(max_date).year;
+        let base_fields = move |date: Option<CalendarDate>| {
+            calendar.fields(
+                date.unwrap_or_else(CalendarDate::today)
+                    .clamp(min_date, max_date),
+            )
+        };
         let (focus_handle, is_open, value, hovered, pressed, keyboard_focus, draft) =
             PickerStore::with_date(key, cx, |st| {
-                if !st.initialized {
+                let prop_changed =
+                    !st.initialized || self.date.is_some() && self.date != st.last_prop_value;
+                if prop_changed {
                     st.initialized = true;
-                    st.value = self.date.flatten().map(|d| {
-                        let y = d.year.clamp(min_year, max_year);
-                        CalendarDate::new(y, d.month, d.day)
-                    });
                     st.last_prop_value = self.date;
-                } else if self.date.is_some() && self.date != st.last_prop_value {
-                    st.last_prop_value = self.date;
-                    st.value = self.date.flatten().map(|d| {
-                        let y = d.year.clamp(min_year, max_year);
-                        CalendarDate::new(y, d.month, d.day)
-                    });
+                    st.value = self.date.flatten();
                 }
-                if let Some(d) = st.value {
-                    let y = d.year.clamp(min_year, max_year);
-                    st.value = Some(CalendarDate::new(y, d.month, d.day));
+                st.value = st.value.map(|d| d.clamp(min_date, max_date));
+                if st.calendar != calendar
+                    || prop_changed
+                    || (self.controlled_open == Some(true) && !st.open)
+                {
+                    st.calendar = calendar;
+                    let d = base_fields(st.value);
+                    st.draft_year = d.year;
+                    st.draft_month = d.month;
+                    st.draft_day = d.day;
                 }
+                st.draft_year = st.draft_year.clamp(min_year, max_year);
+                st.draft_month = st
+                    .draft_month
+                    .clamp(1, calendar.months_in_year(st.draft_year));
+                st.draft_day = st.draft_day.clamp(
+                    1,
+                    calendar.days_in_month(st.draft_year, st.draft_month).max(1),
+                );
                 if let Some(ctrl_open) = self.controlled_open {
                     st.open = ctrl_open;
                 }
@@ -166,6 +339,21 @@ impl RenderOnce for DatePicker {
                 )
             });
 
+        let fields = self.display_fields(value);
+        let history = window.use_keyed_state(("picker-history", key), cx, |_, _| {
+            std::cell::Cell::new((value, false))
+        });
+        let (previous, was_open) = history.read(cx).replace((value, is_open));
+        if previous != value
+            && let Some(cb) = self.selected_changed
+        {
+            window.defer(cx, move |w, cx| cb(previous, value, w, cx));
+        }
+        if is_open != was_open
+            && let Some(cb) = if is_open { self.opened } else { self.closed }
+        {
+            window.defer(cx, move |w, cx| cb(w, cx));
+        }
         let popup_key = anim_key(&ElementId::Name(format!("{id_str}-dp-popup").into()));
         let popup_anim =
             step_popup_open_progress(popup_key, is_open, PopupAnimStyle::Picker, window, cx);
@@ -184,16 +372,14 @@ impl RenderOnce for DatePicker {
         let on_toggle = self.on_toggle.clone();
         let on_change = self.on_change.clone();
 
-        let open_flyout: Rc<dyn Fn(bool, &mut Window, &mut App)> = {
+        let open_flyout: UiEvent<bool> = {
             let on_toggle = on_toggle.clone();
             Rc::new(move |via_keyboard, window, cx| {
                 let (dy, dm, dd, year_count) = PickerStore::with_date(key, cx, |st| {
-                    let base = st.value.unwrap_or_else(CalendarDate::today);
-                    st.draft_year = base.year.clamp(min_year, max_year);
+                    let base = base_fields(st.value);
+                    st.draft_year = base.year;
                     st.draft_month = base.month;
-                    st.draft_day = base
-                        .day
-                        .clamp(1, days_in_month(st.draft_year, st.draft_month));
+                    st.draft_day = base.day;
                     st.open = true;
                     st.pressed = false;
                     (
@@ -203,10 +389,16 @@ impl RenderOnce for DatePicker {
                         (max_year - min_year + 1) as usize,
                     )
                 });
-                looping_reset_wheel(wheel_keys[0], 12, (dm - 1) as usize, true, cx);
+                looping_reset_wheel(
+                    wheel_keys[0],
+                    calendar.months_in_year(dy) as usize,
+                    (dm - 1) as usize,
+                    true,
+                    cx,
+                );
                 looping_reset_wheel(
                     wheel_keys[1],
-                    days_in_month(dy, dm) as usize,
+                    calendar.days_in_month(dy, dm).max(1) as usize,
                     (dd - 1) as usize,
                     true,
                     cx,
@@ -218,8 +410,8 @@ impl RenderOnce for DatePicker {
                     false,
                     cx,
                 );
-                looping_set_keyboard_focus(wheel_keys[0], via_keyboard, cx);
-                let first_fh = looping_focus_handle(wheel_keys[0], cx);
+                looping_set_keyboard_focus(wheel_keys[first_column], via_keyboard, cx);
+                let first_fh = looping_focus_handle(wheel_keys[first_column], cx);
                 window.focus(&first_fh, cx);
                 if let Some(ref cb) = on_toggle {
                     cb(true, window, cx);
@@ -229,16 +421,19 @@ impl RenderOnce for DatePicker {
             })
         };
 
-        let accept_flyout: Rc<dyn Fn(&mut Window, &mut App)> = {
+        let accept_flyout: UiAction = {
             let on_toggle = on_toggle.clone();
             let on_change = on_change.clone();
             let ret_fh = focus_handle.clone();
             Rc::new(move |window, cx| {
-                let target_m =
-                    looping_target_index(wheel_keys[0], cx).map(|i| (i as u32 + 1).clamp(1, 12));
-                let target_d =
-                    looping_target_index(wheel_keys[1], cx).map(|i| (i as u32 + 1).clamp(1, 31));
+                let target_m = looping_target_index(wheel_keys[0], cx)
+                    .filter(|_| visible[0])
+                    .map(|i| (i as u32 + 1).clamp(1, 13));
+                let target_d = looping_target_index(wheel_keys[1], cx)
+                    .filter(|_| visible[1])
+                    .map(|i| (i as u32 + 1).clamp(1, 31));
                 let target_y = looping_target_index(wheel_keys[2], cx)
+                    .filter(|_| visible[2])
                     .map(|i| (min_year + i as i32).clamp(min_year, max_year));
                 let changed = PickerStore::with_date(key, cx, |st| {
                     if !st.open {
@@ -246,14 +441,16 @@ impl RenderOnce for DatePicker {
                     }
                     st.open = false;
                     let y = target_y.unwrap_or(st.draft_year).clamp(min_year, max_year);
-                    let m = target_m.unwrap_or(st.draft_month).clamp(1, 12);
+                    let m = target_m
+                        .unwrap_or(st.draft_month)
+                        .clamp(1, calendar.months_in_year(y));
                     let d = target_d
                         .unwrap_or(st.draft_day)
-                        .clamp(1, days_in_month(y, m));
+                        .clamp(1, calendar.days_in_month(y, m).max(1));
                     st.draft_year = y;
                     st.draft_month = m;
                     st.draft_day = d;
-                    let picked = CalendarDate::new(y, m, d);
+                    let picked = calendar.to_gregorian(y, m, d)?.clamp(min_date, max_date);
                     let prev = st.value;
                     st.value = Some(picked);
                     if prev != Some(picked) {
@@ -276,7 +473,7 @@ impl RenderOnce for DatePicker {
             })
         };
 
-        let dismiss_flyout: Rc<dyn Fn(&mut Window, &mut App)> = {
+        let dismiss_flyout: UiAction = {
             let on_toggle = on_toggle;
             let ret_fh = focus_handle.clone();
             Rc::new(move |window, cx| {
@@ -297,18 +494,19 @@ impl RenderOnce for DatePicker {
             })
         };
 
-        // Trigger button content: Month (left, 132) | Day (center, 78) | Year (center, 78)
-        let texts = if let Some(d) = value {
-            vec![
-                d.month_name().to_string(),
-                d.day.to_string(),
-                d.year.to_string(),
-            ]
-        } else {
-            vec!["month".to_string(), "day".to_string(), "year".to_string()]
-        };
-        let weights = [DATE_MONTH_WEIGHT, DATE_DAY_WEIGHT, DATE_DAY_WEIGHT];
-        let left_flags = [true, false, false];
+        let texts = fields;
+        let weights: Vec<_> = columns
+            .iter()
+            .map(|&i| {
+                if i == 0 {
+                    DATE_MONTH_WEIGHT
+                } else {
+                    DATE_DAY_WEIGHT
+                }
+            })
+            .collect();
+        let paint_weights = weights.clone();
+        let left_flags: Vec<_> = columns.iter().map(|&i| i == 0).collect();
         let has_value = value.is_some();
         let focused = focus_handle.is_focused(window);
 
@@ -320,10 +518,15 @@ impl RenderOnce for DatePicker {
 
         let trigger = div()
             .id(ElementId::Name(format!("{id_str}-trg").into()))
-            .track_focus(&focus_handle)
+            .track_focus(&focus_handle.clone().tab_stop(enabled))
             .relative()
             .w(px(self.width))
-            .h(px(FLUX_PICKER_BUTTON_H))
+            .h(px(FLUX_PICKER_BUTTON_H
+                * if vertical {
+                    columns.len().max(1) as f32
+                } else {
+                    1.
+                }))
             .cursor_default()
             .on_hover(move |hov, window, cx| {
                 if !enabled {
@@ -385,8 +588,9 @@ impl RenderOnce for DatePicker {
                         paint_picker_trigger(
                             bounds,
                             &paint_texts,
-                            &weights,
+                            &paint_weights,
                             &left_flags,
+                            vertical,
                             has_value,
                             enabled,
                             hovered,
@@ -404,9 +608,9 @@ impl RenderOnce for DatePicker {
                 .size_full(),
             );
 
-        let mut root = div().id(self.id).relative().flex().flex_col().gap(px(4.0));
-        if let Some(header) = self.header {
-            root = root.child(
+        let root = div().id(self.id).relative().flex().flex_col().gap(px(4.));
+        let header = self.custom_header.or_else(|| {
+            self.header.map(|h| {
                 div()
                     .text_size(px(metrics::FONT_SIZE_DEFAULT))
                     .text_color(if enabled {
@@ -414,10 +618,10 @@ impl RenderOnce for DatePicker {
                     } else {
                         colors.text_disabled
                     })
-                    .child(header),
-            );
-        }
-
+                    .child(h)
+                    .into_any_element()
+            })
+        });
         let mut anchor_wrap = div().relative().child(trigger);
 
         if let Some((eased, closing)) = popup_anim {
@@ -455,12 +659,37 @@ impl RenderOnce for DatePicker {
                 );
 
                 let (draft_y, draft_m, draft_d) = draft;
-                let days_count = days_in_month(draft_y, draft_m);
-                let days_list: Vec<String> = (1..=days_count).map(|d| d.to_string()).collect();
-                let years_list: Vec<String> =
-                    (min_year..=max_year).map(|y| y.to_string()).collect();
+                let days_count = calendar.days_in_month(draft_y, draft_m).max(1);
+                let months: Vec<_> = (1..=calendar.months_in_year(draft_y))
+                    .map(|m| {
+                        self.month_format
+                            .as_ref()
+                            .map_or_else(|| calendar.month_label(draft_y, m, false), |f| f(m))
+                    })
+                    .collect();
+                let days_list: Vec<String> =
+                    (1..=days_count).map(|d| (self.day_format)(d)).collect();
+                let years_list: Vec<String> = (min_year..=max_year)
+                    .map(|y| {
+                        self.year_format.as_ref().map_or_else(
+                            || {
+                                let month = draft_m.min(calendar.months_in_year(y));
+                                calendar
+                                    .to_gregorian(
+                                        y,
+                                        month,
+                                        draft_d.min(calendar.days_in_month(y, month)),
+                                    )
+                                    .map_or_else(|| y.to_string(), |date| calendar.year_label(date))
+                            },
+                            |f| f(y),
+                        )
+                    })
+                    .collect();
 
                 let make_key_cb = |col_idx: usize| -> KeyInterceptCallback {
+                    let order = columns.clone();
+                    let at = order.iter().position(|&idx| idx == col_idx).unwrap_or(0);
                     let accept_cb = accept_flyout.clone();
                     let dismiss_cb = dismiss_flyout.clone();
                     Rc::new(move |ev: &KeyDownEvent, window, cx| {
@@ -474,15 +703,15 @@ impl RenderOnce for DatePicker {
                             accept_cb(window, cx);
                             return true;
                         }
-                        if k == "left" && col_idx > 0 {
-                            looping_set_keyboard_focus(wheel_keys[col_idx - 1], true, cx);
-                            let fh = looping_focus_handle(wheel_keys[col_idx - 1], cx);
+                        if k == "left" && at > 0 {
+                            looping_set_keyboard_focus(wheel_keys[order[at - 1]], true, cx);
+                            let fh = looping_focus_handle(wheel_keys[order[at - 1]], cx);
                             window.focus(&fh, cx);
                             return true;
                         }
-                        if k == "right" && col_idx + 1 < 3 {
-                            looping_set_keyboard_focus(wheel_keys[col_idx + 1], true, cx);
-                            let fh = looping_focus_handle(wheel_keys[col_idx + 1], cx);
+                        if k == "right" && at + 1 < order.len() {
+                            looping_set_keyboard_focus(wheel_keys[order[at + 1]], true, cx);
+                            let fh = looping_focus_handle(wheel_keys[order[at + 1]], cx);
                             window.focus(&fh, cx);
                             return true;
                         }
@@ -491,11 +720,15 @@ impl RenderOnce for DatePicker {
                 };
 
                 let cols = split_columns(&weights, (full_w - 2.0 * FLUX_PFLY_BORDER).max(0.0));
+                let mut widths = [0.; 3];
+                for (&idx, col) in columns.iter().zip(cols) {
+                    widths[idx] = col.1;
+                }
                 let day_wheel_key = wheel_keys[1];
 
                 let m_wheel =
-                    LoopingSelector::new(wheel_ids[0].clone(), MONTH_NAMES, (draft_m - 1) as usize)
-                        .width(cols[0].1)
+                    LoopingSelector::new(wheel_ids[0].clone(), months, (draft_m - 1) as usize)
+                        .width(widths[0])
                         .height(body_h)
                         .should_loop(true)
                         .accent(true)
@@ -503,8 +736,10 @@ impl RenderOnce for DatePicker {
                         .on_key_intercept(make_key_cb(0))
                         .on_select(move |idx, window, cx| {
                             let (new_days, new_day) = PickerStore::with_date(key, cx, |st| {
-                                st.draft_month = (idx as u32 + 1).clamp(1, 12);
-                                let last = days_in_month(st.draft_year, st.draft_month);
+                                st.draft_month = (idx as u32 + 1)
+                                    .clamp(1, calendar.months_in_year(st.draft_year));
+                                let last =
+                                    calendar.days_in_month(st.draft_year, st.draft_month).max(1);
                                 if st.draft_day > last {
                                     st.draft_day = last;
                                 }
@@ -525,7 +760,7 @@ impl RenderOnce for DatePicker {
                     days_list,
                     (draft_d.clamp(1, days_count) - 1) as usize,
                 )
-                .width(cols[1].1)
+                .width(widths[1])
                 .height(body_h)
                 .should_loop(true)
                 .accent(true)
@@ -541,7 +776,7 @@ impl RenderOnce for DatePicker {
                     years_list,
                     (draft_y - min_year).clamp(0, max_year - min_year) as usize,
                 )
-                .width(cols[2].1)
+                .width(widths[2])
                 .height(body_h)
                 .should_loop(false)
                 .accent(true)
@@ -549,7 +784,8 @@ impl RenderOnce for DatePicker {
                 .on_select(move |idx, window, cx| {
                     let (new_days, new_day) = PickerStore::with_date(key, cx, |st| {
                         st.draft_year = (min_year + idx as i32).clamp(min_year, max_year);
-                        let last = days_in_month(st.draft_year, st.draft_month);
+                        st.draft_month = st.draft_month.min(calendar.months_in_year(st.draft_year));
+                        let last = calendar.days_in_month(st.draft_year, st.draft_month).max(1);
                         if st.draft_day > last {
                             st.draft_day = last;
                         }
@@ -565,17 +801,19 @@ impl RenderOnce for DatePicker {
                     window.refresh();
                 });
 
+                let mut all = [Some(m_wheel), Some(d_wheel), Some(y_wheel)];
+                let wheels = columns
+                    .into_iter()
+                    .filter_map(|idx| all[idx].take())
+                    .map(|wheel| wheel.into_any_element())
+                    .collect();
                 let shell = build_picker_flyout_shell(
                     &id_str,
                     full_w,
                     full_h,
                     false,
                     &weights,
-                    vec![
-                        m_wheel.into_any_element(),
-                        d_wheel.into_any_element(),
-                        y_wheel.into_any_element(),
-                    ],
+                    wheels,
                     split.visible_top,
                     split.visible_h,
                     split.opacity,
@@ -584,6 +822,11 @@ impl RenderOnce for DatePicker {
                     dismiss_flyout,
                 );
 
+                if self.overlay {
+                    anchor_wrap = anchor_wrap.child(
+                        crate::controls::interaction::light_dismiss_overlay(window, 9),
+                    );
+                }
                 anchor_wrap = anchor_wrap.child(
                     deferred(
                         anchored()
@@ -598,6 +841,7 @@ impl RenderOnce for DatePicker {
             }
         }
 
-        root.child(anchor_wrap)
+        self.header_placement
+            .wrap(header, root.child(anchor_wrap), 4.)
     }
 }

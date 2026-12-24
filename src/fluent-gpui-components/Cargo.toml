@@ -8,8 +8,21 @@ description = "Pure-Rust Fluent Design (WinUI 3) component library for GPUI, ref
 [lib]
 path = "lib.rs"
 
+[features]
+# Only used by the Gallery snapshot tests.
+test-support = []
+
 [dependencies]
 gpui = { package = "gpui-pre", version = "=0.3.12" }
 image = { version = "0.25.1", default-features = false, features = ["png", "gif", "jpeg", "webp", "bmp", "ico", "tiff"] }
 raw-window-handle = "0.6"
 smallvec = "1"
+icu_calendar = { version = "2.4", default-features = false, features = ["compiled_data"] }
+unicode-bidi = "0.3.18"
+unicode-segmentation = "1.13"
+svgtypes = "0.16.2"
+lyon_tessellation = "1.0.23"
+futures-channel = "0.3"
+
+[dev-dependencies]
+gpui = { package = "gpui-pre", version = "=0.3.12", features = ["test-support"] }

@@ -1,3 +1,4 @@
+use crate::controls::callbacks::ItemTemplate;
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -39,8 +40,77 @@ type PickCallback = Rc<dyn Fn(SharedString, &mut Window, &mut App)>;
 type QueryCallback = Rc<dyn Fn(SharedString, Option<usize>, &mut Window, &mut App)>;
 type ChosenCallback = Rc<dyn Fn(usize, &mut Window, &mut App)>;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AutoSuggestionBoxTextChangeReason {
+    UserInput,
+    ProgrammaticChange,
+    SuggestionChosen,
+}
+
+#[derive(Clone)]
+pub struct SuggestionTextChanged {
+    pub text: String,
+    pub reason: AutoSuggestionBoxTextChangeReason,
+    revision: u64,
+    owner: std::rc::Weak<std::cell::Cell<u64>>,
+}
+impl SuggestionTextChanged {
+    /// Check after awaiting a data source before replacing suggestions.
+    pub fn check_current(&self) -> bool {
+        self.owner
+            .upgrade()
+            .is_some_and(|r| r.get() == self.revision)
+    }
+}
+type ReasonHandler = Rc<dyn Fn(SuggestionTextChanged, &mut Window, &mut App)>;
+
+#[derive(Clone)]
+struct Changes {
+    revision: Rc<std::cell::Cell<u64>>,
+    cb: Option<ReasonHandler>,
+}
+impl Changes {
+    fn issue(
+        &self,
+        text: String,
+        reason: AutoSuggestionBoxTextChangeReason,
+    ) -> SuggestionTextChanged {
+        let revision = self.revision.get().wrapping_add(1);
+        self.revision.set(revision);
+        SuggestionTextChanged {
+            text,
+            reason,
+            revision,
+            owner: Rc::downgrade(&self.revision),
+        }
+    }
+    fn notify(
+        &self,
+        key: u64,
+        text: String,
+        reason: AutoSuggestionBoxTextChangeReason,
+        w: &mut Window,
+        cx: &mut App,
+    ) {
+        let entry = AsbStore::ensure(cx).entries.entry(key).or_default();
+        entry.last_user_text = text.clone();
+        if reason == AutoSuggestionBoxTextChangeReason::UserInput {
+            entry.draft = None;
+            entry.highlight = None;
+            entry.dismissed = false;
+            entry.scroll_y = 0.;
+            entry.scroll_anim_start = None;
+        }
+        let event = self.issue(text, reason);
+        if let Some(cb) = &self.cb {
+            cb(event, w, cx)
+        }
+    }
+}
 #[derive(Default)]
 struct AsbEntry {
+    draft: Option<String>,
+    initialized: bool,
     highlight: Option<usize>,
     dismissed: bool,
     was_open: bool,
@@ -53,6 +123,15 @@ struct AsbEntry {
     scroll_to: f32,
     scroll_anim_start: Option<f64>,
     popup_bounds: Option<Bounds<Pixels>>,
+}
+
+impl AsbEntry {
+    fn dismiss(&mut self) {
+        self.draft = None;
+        self.highlight = None;
+        self.dismissed = true;
+        self.popup_bounds = None;
+    }
 }
 
 #[derive(Default)]
@@ -138,9 +217,12 @@ pub(crate) fn compute_asb_scroll_target(index: usize, current_scroll: f32, viewp
 #[derive(IntoElement)]
 pub struct AutoSuggestBox {
     id: ElementId,
+    editor_style: Option<Box<dyn FnOnce(crate::TextBox) -> crate::TextBox>>,
+    overlay: bool,
     state: Entity<TextInputState>,
     placeholder: SharedString,
     suggestions: Vec<SharedString>,
+    enabled_item: Rc<dyn Fn(usize) -> bool>,
     query_icon: Option<SharedString>,
     width: Option<f32>,
     enabled: bool,
@@ -148,15 +230,27 @@ pub struct AutoSuggestBox {
     on_pick: Option<PickCallback>,
     on_query: Option<QueryCallback>,
     on_chosen: Option<ChosenCallback>,
+    update_text: bool,
+    controlled_open: Option<bool>,
+    max_height: f32,
+    maximize: bool,
+    header_placement: crate::ControlHeaderPlacement,
+    header: Option<gpui::AnyElement>,
+    description: Option<gpui::AnyElement>,
+    on_changed: Option<ReasonHandler>,
+    template: Option<ItemTemplate>,
 }
 
 impl AutoSuggestBox {
     pub fn new(id: impl Into<ElementId>, state: Entity<TextInputState>) -> Self {
         Self {
             id: id.into(),
+            editor_style: None,
+            overlay: false,
             state,
             placeholder: SharedString::from("Search"),
             suggestions: Vec::new(),
+            enabled_item: Rc::new(|_| true),
             query_icon: Some(SharedString::from("Search")),
             width: None,
             enabled: true,
@@ -164,14 +258,98 @@ impl AutoSuggestBox {
             on_pick: None,
             on_query: None,
             on_chosen: None,
+            update_text: true,
+            controlled_open: None,
+            max_height: ASB_MAX_H,
+            maximize: false,
+            header_placement: Default::default(),
+            header: None,
+            description: None,
+            on_changed: None,
+            template: None,
         }
     }
 
+    /// Filter a dynamic data source using the last query while arrow keys
+    /// temporarily preview a suggestion in the visible editor.
+    pub fn query_text(&self, cx: &App) -> String {
+        let visible = self.state.read(cx).text();
+        cx.try_global::<AsbStore>()
+            .and_then(|store| store.entries.get(&anim_key(&self.id)))
+            .filter(|entry| entry.last_user_text == visible)
+            .and_then(|entry| entry.draft.clone())
+            .unwrap_or_else(|| visible.to_owned())
+    }
+    pub fn update_text_on_select(mut self, enabled: bool) -> Self {
+        self.update_text = enabled;
+        self
+    }
+    pub fn suggestion_list_open(mut self, open: bool) -> Self {
+        self.controlled_open = Some(open);
+        self
+    }
+    pub fn max_suggestion_list_height(mut self, h: f32) -> Self {
+        self.max_height = h.max(ASB_ROW_H + 6.);
+        self
+    }
+    pub fn auto_maximize_suggestion_area(mut self, value: bool) -> Self {
+        self.maximize = value;
+        self
+    }
+    pub fn header_placement(mut self, placement: crate::ControlHeaderPlacement) -> Self {
+        self.header_placement = placement;
+        self
+    }
+
+    pub fn header(mut self, el: impl IntoElement) -> Self {
+        self.header = Some(el.into_any_element());
+        self
+    }
+    pub fn description(mut self, el: impl IntoElement) -> Self {
+        self.description = Some(el.into_any_element());
+        self
+    }
+    pub fn on_text_changed(
+        mut self,
+        f: impl Fn(SuggestionTextChanged, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_changed = Some(Rc::new(f));
+        self
+    }
+    pub fn item_template<E: IntoElement>(
+        mut self,
+        f: impl Fn(usize, &SharedString) -> E + 'static,
+    ) -> Self {
+        self.template = Some(Rc::new(move |i, text| f(i, text).into_any_element()));
+        self
+    }
+    pub fn text_box_style(
+        mut self,
+        style: impl FnOnce(crate::TextBox) -> crate::TextBox + 'static,
+    ) -> Self {
+        self.editor_style = Some(Box::new(style));
+        self
+    }
+    pub fn light_dismiss_overlay(mut self, enabled: bool) -> Self {
+        self.overlay = enabled;
+        self
+    }
     pub fn placeholder(mut self, placeholder: impl Into<SharedString>) -> Self {
         self.placeholder = placeholder.into();
         self
     }
 
+    pub fn items_source<T>(
+        self,
+        items: &crate::ItemsSourceView<T>,
+        text: impl Fn(&T) -> SharedString,
+    ) -> Self {
+        self.suggestions(items.labels(text))
+    }
+    pub fn item_enabled(mut self, f: impl Fn(usize) -> bool + 'static) -> Self {
+        self.enabled_item = Rc::new(f);
+        self
+    }
     pub fn suggestions(mut self, items: impl IntoIterator<Item = impl Into<SharedString>>) -> Self {
         self.suggestions = items.into_iter().map(Into::into).collect();
         self
@@ -229,10 +407,31 @@ impl RenderOnce for AutoSuggestBox {
         let focus_handle = self.state.read(cx).focus_handle(cx);
         let is_focused =
             self.enabled && focus_handle.is_focused(window) && window.is_window_active();
+        let revision = window.use_keyed_state(popup_key, cx, |_, cx| {
+            cx.on_release(move |_, cx| {
+                if cx.has_global::<AsbStore>() {
+                    cx.global_mut::<AsbStore>().entries.remove(&key);
+                }
+            })
+            .detach();
+            Rc::new(std::cell::Cell::new(0))
+        });
+        let changes = Changes {
+            revision: revision.read(cx).clone(),
+            cb: self.on_changed,
+        };
+        let update = self.update_text;
+        let composing = self.state.read(cx).is_composing();
         let user_text = self.state.read(cx).text().to_string();
         let count = self.suggestions.len();
         let body_h = (count as f32) * ASB_ROW_H + 2.0 * (ASB_BORDER + ASB_PAD_Y);
-        let popup_h = body_h.min(ASB_MAX_H);
+        let viewport_limit = (f32::from(window.viewport_size().height) - 48.).max(ASB_ROW_H + 6.);
+        let popup_h = body_h.min(if self.maximize {
+            viewport_limit
+        } else {
+            self.max_height.min(viewport_limit)
+        });
+        let mut programmatic = None;
         let viewport_h = (popup_h - 2.0 * (ASB_BORDER + ASB_PAD_Y)).max(0.0);
         let max_scroll = ((count as f32) * ASB_ROW_H - viewport_h).max(0.0);
 
@@ -240,7 +439,14 @@ impl RenderOnce for AutoSuggestBox {
             let entry = AsbStore::ensure(cx).entries.entry(key).or_default();
 
             // User edited text -> re-enable popup and reset highlight (`asb_text_changed`).
-            if entry.last_user_text != user_text {
+            if !composing && entry.last_user_text != user_text {
+                if entry.initialized {
+                    programmatic = Some(changes.issue(
+                        user_text.clone(),
+                        AutoSuggestionBoxTextChangeReason::ProgrammaticChange,
+                    ));
+                }
+                entry.draft = None;
                 entry.last_user_text = user_text.clone();
                 entry.highlight = None;
                 entry.dismissed = false;
@@ -253,17 +459,24 @@ impl RenderOnce for AutoSuggestBox {
                 entry.dismissed = false;
             }
             if !is_focused && entry.was_focused {
-                entry.highlight = None;
-                entry.dismissed = true;
-                entry.popup_bounds = None;
+                entry.dismiss();
             }
             entry.was_focused = is_focused;
 
-            if entry.highlight.is_some_and(|h| h >= count) {
+            if entry
+                .highlight
+                .is_some_and(|h| h >= count || !(self.enabled_item)(h))
+            {
                 entry.highlight = None;
             }
 
-            let open_now = is_focused && !entry.dismissed && count > 0;
+            entry.initialized = true;
+            let open_now = self.enabled
+                && !composing
+                && self
+                    .controlled_open
+                    .unwrap_or(is_focused && !entry.dismissed)
+                && count > 0;
 
             // Detect live suggestion refresh while already open -> 367ms row pop-in (`asb_open_if_ready:453-458`).
             let items_changed = entry.last_items_sig != self.suggestions;
@@ -338,10 +551,22 @@ impl RenderOnce for AutoSuggestBox {
             FluentAnimator::schedule_frame(window, cx);
         }
 
-        let preview = highlight.and_then(|i| self.suggestions.get(i).cloned());
+        if let Some(event) = programmatic
+            && let Some(cb) = changes.cb.clone()
+        {
+            window.defer(cx, move |w, cx| {
+                if event.check_current() {
+                    cb(event, w, cx)
+                }
+            });
+        }
+        let kb_changes = changes.clone();
+        let click_changes = changes.clone();
+
         let popup_anim =
             step_popup_open_progress(popup_key, show_popup, PopupAnimStyle::Flyout, window, cx);
 
+        let enabled_kb = self.enabled_item.clone();
         let suggestions_kb = self.suggestions.clone();
         let state_kb = self.state.clone();
         let on_query_kb = self.on_query.clone();
@@ -358,122 +583,164 @@ impl RenderOnce for AutoSuggestBox {
             self.state.clone(),
         )
         .placeholder(self.placeholder)
-        .enabled(self.enabled)
-        .suggest_mode(true)
-        .preview_text(preview)
-        .blur_guard(move |pt, cx| AsbStore::popup_contains(key, pt, cx))
-        .on_trailing_click(move |w, cx| {
-            let text = SharedString::from(state_trailing.read(cx).text().to_string());
-            {
-                let entry = AsbStore::ensure(cx).entries.entry(key).or_default();
-                entry.highlight = None;
-                entry.dismissed = true;
-            }
-            if let Some(ref cb) = on_query_trailing {
-                cb(text.clone(), None, w, cx);
-            }
-            if let Some(ref cb) = on_pick_trailing {
-                cb(text, w, cx);
-            }
-            w.refresh();
-        })
-        .key_intercept(move |ev: &KeyDownEvent, w, cx| {
-            let ks = ev.keystroke.key.as_str();
-            let now = FluentAnimator::global(cx).now();
-            match ks {
-                "down" | "up" if show_popup && !suggestions_kb.is_empty() => {
-                    let forward = ks == "down";
-                    let next = {
-                        let entry = AsbStore::ensure(cx).entries.entry(key).or_default();
-                        let next =
-                            cycle_asb_highlight(entry.highlight, suggestions_kb.len(), forward);
-                        entry.highlight = next;
-                        if let Some(idx) = next {
-                            let cur_scroll = if entry.scroll_anim_start.is_some() {
-                                entry.scroll_to
-                            } else {
-                                entry.scroll_y
-                            };
-                            let target = compute_asb_scroll_target(idx, cur_scroll, vp_h_kb);
-                            if (target - cur_scroll).abs() > 0.5 {
-                                entry.scroll_from = entry.scroll_y;
-                                entry.scroll_to = target;
-                                entry.scroll_anim_start = Some(now);
+        .input_scope(crate::InputScope::Search);
+        if let Some(style) = self.editor_style {
+            tb = style(tb);
+        }
+        tb = tb
+            .enabled(self.enabled)
+            .suggest_mode(true)
+            .input_action(gpui::TextInputAction::Search)
+            .blur_guard(move |pt, cx| AsbStore::popup_contains(key, pt, cx))
+            .on_trailing_click(move |w, cx| {
+                let text = SharedString::from(state_trailing.read(cx).text().to_string());
+                {
+                    let entry = AsbStore::ensure(cx).entries.entry(key).or_default();
+                    entry.dismiss();
+                }
+                if let Some(ref cb) = on_query_trailing {
+                    cb(text.clone(), None, w, cx);
+                }
+                if let Some(ref cb) = on_pick_trailing {
+                    cb(text, w, cx);
+                }
+                w.refresh();
+            })
+            .key_intercept(move |ev: &KeyDownEvent, w, cx| {
+                let ks = ev.keystroke.key.as_str();
+                let now = FluentAnimator::global(cx).now();
+                match ks {
+                    "down" | "up" if show_popup && !suggestions_kb.is_empty() => {
+                        let forward = ks == "down";
+                        let next = {
+                            let entry = AsbStore::ensure(cx).entries.entry(key).or_default();
+                            let mut next =
+                                cycle_asb_highlight(entry.highlight, suggestions_kb.len(), forward);
+                            while next.is_some_and(|i| !enabled_kb(i)) {
+                                next = cycle_asb_highlight(next, suggestions_kb.len(), forward);
                             }
+                            entry.highlight = next;
+                            if let Some(idx) = next {
+                                let cur_scroll = if entry.scroll_anim_start.is_some() {
+                                    entry.scroll_to
+                                } else {
+                                    entry.scroll_y
+                                };
+                                let target = compute_asb_scroll_target(idx, cur_scroll, vp_h_kb);
+                                if (target - cur_scroll).abs() > 0.5 {
+                                    entry.scroll_from = entry.scroll_y;
+                                    entry.scroll_to = target;
+                                    entry.scroll_anim_start = Some(now);
+                                }
+                            }
+                            next
+                        };
+                        if update {
+                            let current = state_kb.read(cx).text().to_string();
+                            let entry = AsbStore::ensure(cx).entries.entry(key).or_default();
+                            let draft = entry.draft.get_or_insert(current).clone();
+                            let text = next.map(|i| suggestions_kb[i].to_string()).unwrap_or(draft);
+                            state_kb.update(cx, |s, cx| s.set_text_silent(text.clone(), cx));
+                            kb_changes.notify(
+                                key,
+                                text,
+                                AutoSuggestionBoxTextChangeReason::SuggestionChosen,
+                                w,
+                                cx,
+                            );
                         }
-                        next
-                    };
-                    if let Some(idx) = next {
-                        if let Some(ref cb) = on_chosen_kb {
+                        if let Some(idx) = next
+                            && let Some(ref cb) = on_chosen_kb
+                        {
                             cb(idx, w, cx);
                         }
+                        FluentAnimator::schedule_frame(w, cx);
+                        w.refresh();
+                        cx.stop_propagation();
+                        true
                     }
-                    FluentAnimator::schedule_frame(w, cx);
-                    w.refresh();
-                    cx.stop_propagation();
-                    true
-                }
-                "enter" => {
-                    let hi = AsbStore::ensure(cx)
-                        .entries
-                        .get(&key)
-                        .and_then(|e| e.highlight);
-                    let submitted = if let Some(idx) = hi {
-                        suggestions_kb.get(idx).cloned().unwrap_or_else(|| {
+                    "enter" => {
+                        let hi = AsbStore::ensure(cx)
+                            .entries
+                            .get(&key)
+                            .and_then(|e| e.highlight);
+                        let submitted = if let Some(idx) = hi.filter(|_| update) {
+                            suggestions_kb.get(idx).cloned().unwrap_or_else(|| {
+                                SharedString::from(state_kb.read(cx).text().to_string())
+                            })
+                        } else {
                             SharedString::from(state_kb.read(cx).text().to_string())
-                        })
-                    } else {
-                        SharedString::from(state_kb.read(cx).text().to_string())
-                    };
-                    {
+                        };
+                        {
+                            let entry = AsbStore::ensure(cx).entries.entry(key).or_default();
+                            entry.dismiss();
+                            entry.last_user_text = submitted.to_string();
+                        }
+                        if hi.is_some() && update {
+                            let txt = submitted.to_string();
+                            state_kb.update(cx, |s, cx| s.set_text_silent(txt, cx));
+                        }
+                        if let Some(ref cb) = on_query_kb {
+                            cb(submitted.clone(), hi, w, cx);
+                        }
+                        if let Some(ref cb) = on_pick_kb {
+                            cb(submitted, w, cx);
+                        }
+                        w.refresh();
+                        cx.stop_propagation();
+                        true
+                    }
+                    "escape" if show_popup => {
+                        if let Some(text) = AsbStore::ensure(cx)
+                            .entries
+                            .entry(key)
+                            .or_default()
+                            .draft
+                            .take()
+                        {
+                            state_kb.update(cx, |s, cx| s.set_text_silent(text.clone(), cx));
+                            kb_changes.notify(
+                                key,
+                                text,
+                                AutoSuggestionBoxTextChangeReason::ProgrammaticChange,
+                                w,
+                                cx,
+                            );
+                        }
+                        {
+                            let entry = AsbStore::ensure(cx).entries.entry(key).or_default();
+                            entry.dismiss();
+                        }
+                        w.refresh();
+                        cx.stop_propagation();
+                        true
+                    }
+                    "tab" if show_popup => {
                         let entry = AsbStore::ensure(cx).entries.entry(key).or_default();
-                        entry.highlight = None;
-                        entry.dismissed = true;
-                        entry.last_user_text = submitted.to_string();
+                        entry.dismiss();
+                        w.refresh();
+                        false
                     }
-                    if hi.is_some() {
-                        let txt = submitted.to_string();
-                        state_kb.update(cx, |s, cx| s.set_text_silent(txt, cx));
+                    _ => {
+                        // If a preview item is highlighted and user starts typing/editing, commit preview first
+                        // only if we want editing to continue from user_text (C keeps user_text unless committed).
+                        false
                     }
-                    if let Some(ref cb) = on_query_kb {
-                        cb(submitted.clone(), hi, w, cx);
-                    }
-                    if let Some(ref cb) = on_pick_kb {
-                        cb(submitted, w, cx);
-                    }
-                    w.refresh();
-                    cx.stop_propagation();
-                    true
                 }
-                "escape" if show_popup => {
-                    {
-                        let entry = AsbStore::ensure(cx).entries.entry(key).or_default();
-                        entry.highlight = None;
-                        entry.dismissed = true;
-                    }
-                    w.refresh();
-                    cx.stop_propagation();
-                    true
-                }
-                "tab" if show_popup => {
-                    let entry = AsbStore::ensure(cx).entries.entry(key).or_default();
-                    entry.highlight = None;
-                    entry.dismissed = true;
-                    w.refresh();
-                    false
-                }
-                _ => {
-                    // If a preview item is highlighted and user starts typing/editing, commit preview first
-                    // only if we want editing to continue from user_text (C keeps user_text unless committed).
-                    false
-                }
+            });
+
+        tb = tb.on_change(move |text, w, cx| {
+            changes.notify(
+                key,
+                text.clone(),
+                AutoSuggestionBoxTextChangeReason::UserInput,
+                w,
+                cx,
+            );
+            if let Some(cb) = &self.on_text {
+                cb(text, w, cx);
             }
         });
-
-        if let Some(ref on_t) = self.on_text {
-            let cb = on_t.clone();
-            tb = tb.on_change(move |text, w, cx| cb(text, w, cx));
-        }
         if let Some(icon) = self.query_icon {
             tb = tb.trailing_icon(icon);
         }
@@ -538,7 +805,8 @@ impl RenderOnce for AutoSuggestBox {
                         .map(|c| (c.hovered, c.pressed))
                         .unwrap_or((false, false));
                     let is_sel = highlight == Some(i);
-                    let active = is_sel || r_hov || r_prs;
+                    let enabled = (self.enabled_item)(i);
+                    let active = enabled && (is_sel || r_hov || r_prs);
                     let row_fill = if active {
                         let stronger = if r_prs { !is_sel } else { is_sel && r_hov };
                         let base = if stronger {
@@ -551,6 +819,7 @@ impl RenderOnce for AutoSuggestBox {
                         gpui::transparent_black()
                     };
 
+                    let click_changes = click_changes.clone();
                     let picked = item.clone();
                     let cb_pick = on_pick.clone();
                     let cb_query = on_query.clone();
@@ -567,16 +836,19 @@ impl RenderOnce for AutoSuggestBox {
                         .pl(px(ASB_TEXT_PAD_L - 4.0))
                         .pr(px(ASB_TEXT_PAD_R - 4.0));
 
-                    if is_sel {
+                    let pill = crate::controls::list_view::step_selection_pill(
+                        row_key, is_sel, r_prs, 16., 10., window, cx,
+                    );
+                    if pill.opacity > 0.001 {
                         inner_pill = inner_pill.child(
                             div()
                                 .absolute()
                                 .left_0()
-                                .top(px((ASB_ROW_H - 4.0 - 16.0) * 0.5))
-                                .w(px(3.0))
-                                .h(px(16.0))
+                                .top(px((ASB_ROW_H - 4. - pill.extent) * 0.5))
+                                .w(px(3.))
+                                .h(px(pill.extent))
                                 .rounded(px(1.5))
-                                .bg(colors.accent_default.opacity(row_alpha)),
+                                .bg(colors.accent_default.opacity(row_alpha * pill.opacity)),
                         );
                     }
 
@@ -587,9 +859,28 @@ impl RenderOnce for AutoSuggestBox {
                             .overflow_hidden()
                             .whitespace_nowrap()
                             .text_ellipsis()
-                            .child(item),
+                            .child(if let Some(template) = &self.template {
+                                template(i, &item)
+                            } else {
+                                item.into_any_element()
+                            }),
                     );
 
+                    if !enabled {
+                        rows_col = rows_col.child(
+                            div()
+                                .relative()
+                                .w_full()
+                                .h(px(ASB_ROW_H))
+                                .px(px(4.))
+                                .py(px(2.))
+                                .flex_shrink_0()
+                                .opacity(0.5)
+                                .child(inner_pill)
+                                .child(div().absolute().inset_0().occlude()),
+                        );
+                        continue;
+                    }
                     rows_col = rows_col.child(
                         div()
                             .id(row_id)
@@ -612,21 +903,32 @@ impl RenderOnce for AutoSuggestBox {
                                 FluentAnimator::set_pressed(row_key, false, w, cx);
                             })
                             .on_click(move |_, w, cx| {
-                                let text = picked.to_string();
+                                let text = if update {
+                                    picked.to_string()
+                                } else {
+                                    st_c.read(cx).text().to_owned()
+                                };
                                 {
                                     let entry =
                                         AsbStore::ensure(cx).entries.entry(key).or_default();
-                                    entry.highlight = None;
-                                    entry.dismissed = true;
+                                    entry.dismiss();
                                     entry.last_user_text = text.clone();
-                                    entry.popup_bounds = None;
                                 }
-                                st_c.update(cx, |s, cx| s.set_text_silent(text, cx));
+                                if update {
+                                    st_c.update(cx, |s, cx| s.set_text_silent(text.clone(), cx));
+                                    click_changes.notify(
+                                        key,
+                                        text.clone(),
+                                        AutoSuggestionBoxTextChangeReason::SuggestionChosen,
+                                        w,
+                                        cx,
+                                    );
+                                }
                                 if let Some(ref cb) = cb_chosen {
                                     cb(i, w, cx);
                                 }
                                 if let Some(ref cb) = cb_query {
-                                    cb(picked.clone(), Some(i), w, cx);
+                                    cb(text.into(), Some(i), w, cx);
                                 }
                                 if let Some(ref cb) = cb_pick {
                                     cb(picked.clone(), w, cx);
@@ -688,6 +990,11 @@ impl RenderOnce for AutoSuggestBox {
                             .child(rows_col),
                     );
 
+                if self.overlay {
+                    root = root.child(crate::controls::interaction::light_dismiss_overlay(
+                        window, 29,
+                    ));
+                }
                 root = root.child(
                     deferred(
                         anchored()
@@ -702,7 +1009,14 @@ impl RenderOnce for AutoSuggestBox {
             }
         }
 
-        root
+        let field = root.children(self.description.map(|d| {
+            div()
+                .pt(px(4.))
+                .text_size(px(12.))
+                .text_color(colors.text_secondary)
+                .child(d)
+        }));
+        self.header_placement.wrap(self.header, field, 4.)
     }
 }
 

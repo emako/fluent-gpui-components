@@ -117,6 +117,7 @@ pub enum ExpandDirection {
 /// - Content fill `rgba(255,255,255,0x08)` (Dark) / `rgba(0xf6,0xf6,0xf6,0x80)` (Light) (`flux_container_record.c:77-84`)
 #[derive(IntoElement)]
 pub struct Expander {
+    settings: Option<crate::TemplateSettingsHandle<ExpanderTemplateSettings>>,
     id: ElementId,
     header: SharedString,
     subtitle: Option<SharedString>,
@@ -127,11 +128,23 @@ pub struct Expander {
     content: SmallVec<[AnyElement; 4]>,
     content_gap: f32,
     on_toggle: Option<BoolCallback>,
+    lifecycle: crate::controls::pane::PaneEvents,
+    header_element: Option<AnyElement>,
 }
 
 impl Expander {
+    /// Publish the computed template values for the mounted control.
+    pub fn template_settings(
+        mut self,
+        handle: crate::TemplateSettingsHandle<ExpanderTemplateSettings>,
+    ) -> Self {
+        self.settings = Some(handle);
+        self
+    }
+
     pub fn new(id: impl Into<ElementId>, header: impl Into<SharedString>) -> Self {
         Self {
+            settings: None,
             id: id.into(),
             header: header.into(),
             subtitle: None,
@@ -142,6 +155,8 @@ impl Expander {
             content: SmallVec::new(),
             content_gap: 8.0,
             on_toggle: None,
+            lifecycle: Default::default(),
+            header_element: None,
         }
     }
 
@@ -155,6 +170,18 @@ impl Expander {
         self
     }
 
+    pub fn header_element(mut self, el: impl IntoElement) -> Self {
+        self.header_element = Some(el.into_any_element());
+        self
+    }
+    pub fn on_expanding(mut self, f: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.lifecycle.opening = Some(Rc::new(f));
+        self
+    }
+    pub fn on_collapsed(mut self, f: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.lifecycle.closed = Some(Rc::new(f));
+        self
+    }
     pub fn expanded(mut self, expanded: bool) -> Self {
         self.expanded = expanded;
         self
@@ -266,10 +293,16 @@ impl RenderOnce for Expander {
                 )
             });
 
+        self.lifecycle
+            .observe(key, self.expanded, needs_frame, window, cx);
         if needs_frame {
             FluentAnimator::schedule_frame(window, cx);
         }
 
+        let measure = self.settings.map(|h| h.bind(key, window));
+        if let Some(measure) = &measure {
+            measure.set(ExpanderTemplateSettings::default());
+        }
         let effective_expanded = match self.direction {
             ExpandDirection::Down => self.expanded,
             ExpandDirection::Up => !self.expanded,
@@ -353,7 +386,10 @@ impl RenderOnce for Expander {
                         .text_size(px(metrics::FONT_SIZE_DEFAULT))
                         .font_weight(header_title_weight)
                         .text_color(text_color)
-                        .child(self.header),
+                        .child(
+                            self.header_element
+                                .unwrap_or_else(|| self.header.into_any_element()),
+                        ),
                 )
                 .children(
                     self.subtitle
@@ -375,7 +411,7 @@ impl RenderOnce for Expander {
             .items_center()
             .justify_between()
             .gap(px(EXP_CHEVRON_ML))
-            .track_focus(&focus_handle)
+            .track_focus(&focus_handle.clone().tab_stop(enabled))
             .child(inner_border_surface_layer(
                 colors.card_bg_default,
                 colors.card_stroke_default,
@@ -497,6 +533,12 @@ impl RenderOnce for Expander {
                 canvas(
                     move |bounds: Bounds<gpui::Pixels>, _, cx| {
                         let h = f32::from(bounds.size.height);
+                        if let Some(measure) = &measure {
+                            measure.set(ExpanderTemplateSettings {
+                                content_height: h,
+                                negative_content_height: -h,
+                            });
+                        }
                         if h > 0.5 {
                             ExpanderStore::with_state(key, cx, |st| {
                                 st.measured_content_h = h;
@@ -554,6 +596,11 @@ impl RenderOnce for Expander {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ExpanderTemplateSettings {
+    pub content_height: f32,
+    pub negative_content_height: f32,
+}
 pub fn expander(id: impl Into<ElementId>, header: impl Into<SharedString>) -> Expander {
     Expander::new(id, header)
 }

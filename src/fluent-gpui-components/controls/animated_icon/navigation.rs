@@ -126,7 +126,7 @@ fn spatial(t: f32, a: f32, b: f32, c: f32, d: f32) -> f32 {
 }
 
 impl AnimatedIconSource {
-    pub(super) fn draw(self, pose: Pose, color: Hsla, size: f32) -> AnyElement {
+    pub(super) fn draw(self, pose: Pose, color: Hsla, size: f32, mirrored: bool) -> AnyElement {
         canvas(
             |_, _, _| (),
             move |bounds, _, window, _| {
@@ -134,7 +134,7 @@ impl AnimatedIconSource {
                 // Composition uses a 48 by 48 viewport displayed at 16 DIP.
                 let map = |x: f32, y: f32| {
                     point(
-                        center.x + px(x * size / 48.0),
+                        center.x + px((if mirrored { -x } else { x }) * size / 48.0),
                         center.y + px(y * size / 48.0),
                     )
                 };

@@ -1,8 +1,9 @@
 use std::collections::HashMap;
 
 use gpui::{
-    App, BorderStyle, Bounds, ContentMask, Corners, Edges, ElementId, Global, Hsla, IntoElement,
-    RenderOnce, Styled, Window, canvas, point, px, quad,
+    App, BorderStyle, Bounds, ContentMask, Corners, Edges, ElementId, Global, Hsla,
+    InteractiveElement, IntoElement, ParentElement, RenderOnce, Styled, Window, canvas, point, px,
+    quad,
 };
 
 use crate::motion::{
@@ -205,34 +206,55 @@ enum BarPaintPlan {
 /// - `0.167s` premultiplied linear-sRGB state color crossfade.
 #[derive(IntoElement)]
 pub struct ProgressBar {
+    accessible_name: Option<gpui::SharedString>,
+    settings: Option<crate::TemplateSettingsHandle<ProgressBarTemplateSettings>>,
     id: ElementId,
     value: f32,
     min_value: f32,
     max_value: f32,
     indeterminate: bool,
     state: ProgressState,
+    paused: bool,
+    error: bool,
     width: Option<f32>,
     padding: Edges<f32>,
     border_width: f32,
 }
 
 impl ProgressBar {
+    /// Publish the computed template values for the mounted control.
+    pub fn template_settings(
+        mut self,
+        handle: crate::TemplateSettingsHandle<ProgressBarTemplateSettings>,
+    ) -> Self {
+        self.settings = Some(handle);
+        self
+    }
+
     /// Creates a `ProgressBar` with default range `0.0..=1.0`. Call `.range(0.0, 100.0)`
     /// (or `.min(...)` / `.max(...)`) to use percentage or arbitrary numeric bounds.
     pub fn new(value: f32) -> Self {
         Self {
+            settings: None,
+            accessible_name: None,
             id: ElementId::Name("fluent-progress-bar".into()),
             value,
             min_value: 0.0,
             max_value: 1.0,
             indeterminate: false,
             state: ProgressState::Normal,
+            paused: false,
+            error: false,
             width: None,
             padding: Edges::all(0.0),
             border_width: 0.0,
         }
     }
 
+    pub fn accessible_name(mut self, label: impl Into<gpui::SharedString>) -> Self {
+        self.accessible_name = Some(label.into());
+        self
+    }
     pub fn id(mut self, id: impl Into<ElementId>) -> Self {
         self.id = id.into();
         self
@@ -259,7 +281,31 @@ impl ProgressBar {
         self
     }
 
+    pub fn show_error(mut self, enabled: bool) -> Self {
+        self.error = enabled;
+        self.update_status();
+        self
+    }
+    pub fn show_paused(mut self, enabled: bool) -> Self {
+        self.paused = enabled;
+        self.update_status();
+        self
+    }
+    fn update_status(&mut self) {
+        self.state = if self.error {
+            ProgressState::Error
+        } else if self.paused {
+            ProgressState::Paused
+        } else {
+            ProgressState::Normal
+        };
+    }
+    pub fn status(&self) -> ProgressState {
+        self.state
+    }
     pub fn state(mut self, state: ProgressState) -> Self {
+        self.paused = state == ProgressState::Paused;
+        self.error = state == ProgressState::Error;
         self.state = state;
         self
     }
@@ -409,7 +455,8 @@ impl RenderOnce for ProgressBar {
         let border_w = self.border_width;
         let total_h = PB_BAR_HEIGHT + padding.top + padding.bottom + 2.0 * border_w;
 
-        let mut el = canvas(
+        let publish = self.settings.map(|h| h.bind(key, window));
+        let el = canvas(
             |_bounds, _window, _cx| (),
             move |bounds, _, window, _cx| {
                 let bx = f32::from(bounds.origin.x);
@@ -444,6 +491,37 @@ impl RenderOnce for ProgressBar {
                     point(px(cx0), px(cy0)),
                     point(px(cx0 + cw), px(cy0 + ch)),
                 );
+                if let Some(settings) = &publish {
+                    let (ellipse_diameter, ellipse_offset) = if bw <= 180. {
+                        (4., 4.)
+                    } else if bw <= 280. {
+                        (5., 7.)
+                    } else {
+                        (6., 9.)
+                    };
+                    let (indicator_length, indicator_length_delta) = match plan {
+                        BarPaintPlan::Determinate {
+                            pct, shift_frac, ..
+                        } => (cw * pct, cw * shift_frac),
+                        BarPaintPlan::IndeterminateExit { width_frac, .. } => (cw * width_frac, 0.),
+                        BarPaintPlan::IndeterminateLoop { spans, .. } => (cw * spans[0].1, 0.),
+                        BarPaintPlan::Hold { .. } => (cw, 0.),
+                    };
+                    settings.set(ProgressBarTemplateSettings {
+                        clip_rect: content,
+                        indicator_length,
+                        indicator_length_delta,
+                        ellipse_diameter,
+                        ellipse_offset,
+                        container_animation_start_position: -0.4 * bw,
+                        container_animation_end_position: 1.2 * bw,
+                        container2_animation_start_position: -0.9 * bw,
+                        container2_animation_end_position: 0.6 * 1.66 * bw,
+                        container_animation_mid_position: 0.,
+                        ellipse_animation_end_position: bw / 3.,
+                        ellipse_animation_well_position: 2. * bw / 3.,
+                    });
+                }
                 let bar_y = cy0 + (ch - PB_BAR_HEIGHT) * 0.5;
                 let paint_clipped_bars = |bars: &[(f32, f32)], color: Hsla, window: &mut Window| {
                     if color.a <= 0.0 {
@@ -523,15 +601,43 @@ impl RenderOnce for ProgressBar {
         .min_h(px(total_h))
         .flex_shrink_0();
 
-        el = if let Some(w) = self.width {
-            el.w(px(w)).max_w_full()
-        } else {
-            el.w_full()
+        let info = super::accessibility::NumericValue {
+            name: self.accessible_name,
+            enabled: true,
+            min: self.min_value.into(),
+            max: self.max_value.into(),
+            value: (!self.indeterminate).then_some(self.value.into()),
+            step: 0.,
         };
-        el
+        let node = info
+            .bind(gpui::div().id(self.id), gpui::Role::ProgressIndicator, None)
+            .flex_shrink_0();
+        let node = if let Some(w) = self.width {
+            node.w(px(w)).max_w_full()
+        } else {
+            node.w_full()
+        };
+        node.child(el.w_full())
     }
 }
 
+/// Width-dependent offsets follow the WinUI ProgressBar template. The clip
+/// rectangle uses actual GPUI window coordinates after border and padding.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ProgressBarTemplateSettings {
+    pub clip_rect: Bounds<gpui::Pixels>,
+    pub indicator_length: f32,
+    pub indicator_length_delta: f32,
+    pub container_animation_start_position: f32,
+    pub container_animation_mid_position: f32,
+    pub container_animation_end_position: f32,
+    pub container2_animation_start_position: f32,
+    pub container2_animation_end_position: f32,
+    pub ellipse_animation_end_position: f32,
+    pub ellipse_animation_well_position: f32,
+    pub ellipse_diameter: f32,
+    pub ellipse_offset: f32,
+}
 pub fn progress_bar(value: f32) -> ProgressBar {
     ProgressBar::new(value)
 }

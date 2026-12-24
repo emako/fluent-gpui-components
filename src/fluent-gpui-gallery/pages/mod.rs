@@ -3,10 +3,15 @@ pub mod basic;
 pub mod collections;
 pub mod datetime_layout;
 pub mod home_settings;
+pub(crate) mod ink;
+mod maps;
 pub mod media_menus;
 pub mod nav_status_text_win;
+mod panels;
+pub(crate) mod player;
 pub mod segmented;
 pub mod settings_controls;
+pub(crate) mod views;
 
 use gpui::{AnyElement, Context, Window};
 
@@ -28,6 +33,7 @@ pub fn render_page(
 
         // Basic input
         Page::AnimatedIcon => animated_icon::render(),
+        Page::IconSources => media_menus::render_icon_sources(window, cx),
         Page::Button => basic::render_button(app, window, cx),
         Page::Split => basic::render_split(app, window, cx),
         Page::ToggleSplit => basic::render_toggle_split(app, window, cx),
@@ -45,11 +51,14 @@ pub fn render_page(
         Page::Flipview => collections::render_flipview(app, window, cx),
         Page::Gridview => collections::render_gridview(app, window, cx),
         Page::ItemsView => collections::render_items_view(app, window, cx),
+        Page::Selection => views::render_selection(app, cx),
         Page::Listview => collections::render_listview(app, window, cx),
         Page::Listbox => collections::render_listbox(app, window, cx),
         Page::PullRefresh => collections::render_pull_refresh(app, window, cx),
         Page::Details => collections::render_details(app, window, cx),
+        Page::Table => collections::render_table(app, window, cx),
         Page::TreeView => collections::render_tree_view(app, window, cx),
+        Page::SemanticZoom => views::render_zoom(app, cx),
 
         // Date & time
         Page::Calendar => datetime_layout::render_calendar(app, window, cx),
@@ -59,18 +68,24 @@ pub fn render_page(
 
         // Layout & scrolling
         Page::Expander => datetime_layout::render_expander(app, window, cx),
+        Page::Panels => panels::render(app, cx),
         Page::SettingsControls => settings_controls::render_settings_controls(app, cx),
         Page::SplitView => datetime_layout::render_split_view(app, window, cx),
         Page::Pager => datetime_layout::render_pager(app, window, cx),
         Page::ScrollBar => datetime_layout::render_scroll_bar(app, window, cx),
+        Page::ScrollView => datetime_layout::render_scroll_view(app, cx),
 
         // Media & motion
         Page::Image => media_menus::render_image(app, window, cx),
+        Page::Ink => ink::render(app),
+        Page::Map => maps::render(app, cx),
+        Page::Player => player::render(app),
         Page::PersonPicture => media_menus::render_person_picture(app, window, cx),
         Page::Motion => media_menus::render_motion(app, window, cx),
 
         // Menus, dialogs & flyouts
         Page::Commandbar => media_menus::render_commandbar(app, window, cx),
+        Page::CommandFlyout => media_menus::render_command_flyout(app, cx),
         Page::Menus => media_menus::render_menus(app, window, cx),
         Page::Dialog => media_menus::render_dialog(app, window, cx),
         Page::TaskDialog => media_menus::render_task_dialog(app, window, cx),
@@ -78,8 +93,10 @@ pub fn render_page(
 
         // Navigation
         Page::Breadcrumb => nav_status_text_win::render_breadcrumb(app, window, cx),
+        Page::Frame => views::render_frame(app, cx),
         Page::NavigationView => nav_status_text_win::render_nav_view(app, window, cx),
         Page::SelectorBar => nav_status_text_win::render_selector_bar(app, window, cx),
+        Page::Pivot => views::render_pivot(app, cx),
         Page::Tabview => nav_status_text_win::render_tabview(app, window, cx),
 
         // Status & info
@@ -92,6 +109,7 @@ pub fn render_page(
         Page::Autosuggest => nav_status_text_win::render_autosuggest(app, window, cx),
         Page::Numberbox => nav_status_text_win::render_numberbox(app, window, cx),
         Page::Typography => nav_status_text_win::render_typography(app, window, cx),
+        Page::TextFlow => nav_status_text_win::render_text_flow(window, cx),
         Page::Textbox => nav_status_text_win::render_textbox(app, window, cx),
 
         // Windowing & system

@@ -2,6 +2,9 @@
 //! `time_picker`, and `looping_selector`. Ported from `vendor/fluxent`
 //! (`flux_date.c`, `flux_calendar_record.c`, `flux_looping_record.c`).
 
+mod calendar;
+pub use calendar::{CalendarFields, CalendarIdentifier};
+
 use std::f32::consts::PI;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -13,7 +16,7 @@ use gpui::{
 use crate::theme::FluentThemeColors;
 use crate::typography::UI_FONT_FAMILY;
 
-/// Pure-Rust Gregorian calendar date (zero external date crates required).
+/// Gregorian storage and event value, shared across all display calendars.
 /// Algorithms match `vendor/fluxent/src/runtime/flux_date.c`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct CalendarDate {
@@ -448,14 +451,41 @@ pub(crate) fn paint_text_in_rect(
     window: &mut Window,
     cx: &mut App,
 ) {
+    paint_styled_text_in_rect(
+        rect,
+        ox,
+        oy,
+        text,
+        font_size,
+        Font {
+            family: SharedString::from(UI_FONT_FAMILY),
+            weight,
+            ..Default::default()
+        },
+        align,
+        color,
+        clip,
+        window,
+        cx,
+    )
+}
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn paint_styled_text_in_rect(
+    rect: FRect,
+    ox: f32,
+    oy: f32,
+    text: &str,
+    font_size: f32,
+    font: Font,
+    align: TextAlign,
+    color: Hsla,
+    clip: bool,
+    window: &mut Window,
+    cx: &mut App,
+) {
     if text.is_empty() || color.a <= 0.0 || font_size <= 0.5 || rect.w <= 0.0 || rect.h <= 0.0 {
         return;
     }
-    let font = Font {
-        family: SharedString::from(UI_FONT_FAMILY),
-        weight,
-        ..Default::default()
-    };
     let run = TextRun {
         len: text.len(),
         font,

@@ -121,7 +121,7 @@ pub fn render_home(
             "Pure-Rust Fluent Design (WinUI 3) component library for GPUI — refactored from vendor/fluxent and vendor/oxent.",
         ))
         .child(
-            info_bar("home-welcome", "Pure Rust + GPUI")
+            info_bar("home-welcome", "Pure Rust + GPUI").open(true).closable(false)
                 .message("WinUI 3 and Community Toolkit controls, light/dark tokens, bundled Fluent System Icons, and Windows 11 Mica/Acrylic backdrops run natively in GPUI.")
                 .severity(InfoBarSeverity::Success),
         )

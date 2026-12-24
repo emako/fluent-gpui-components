@@ -16,3 +16,13 @@ gpui_platform = { package = "gpui-pre-platform", version = "=0.3.12" }
 
 [build-dependencies]
 winresource = "0.1"
+
+[target.'cfg(windows)'.dev-dependencies]
+fluent-gpui-components = { path = "../fluent-gpui-components", features = ["test-support"] }
+# Native host conformance tests only. The GPUI library and the Gallery
+# application have no runtime dependency on this WebView2 binding.
+webview2-com = "0.39.1"
+gpui_platform = { package = "gpui-pre-platform", version = "=0.3.12", features = ["test-support"] }
+raw-window-handle = "0.6"
+serde_json = "1"
+windows = { version = "0.62.2", features = ["Win32_Foundation", "Win32_System_Com", "Win32_UI_Accessibility", "Win32_UI_Shell", "Foundation", "Media_Playback", "Media_Core", "Storage_Streams"] }

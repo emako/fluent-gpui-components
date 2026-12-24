@@ -1555,7 +1555,7 @@ impl RenderOnce for DetailsHeader {
             .id(self.id)
             .w_full()
             .min_w(px(0.0))
-            .track_focus(&focus)
+            .track_focus(&focus.clone().tab_stop(true))
             .tab_index(0)
             .on_key_down({
                 let geom = geom.clone();

@@ -19,25 +19,176 @@ use crate::pages::home_settings::{example_plain, example_section, page_header};
 use crate::state::GalleryApp;
 
 fn labeled_image(img: impl IntoElement, caption: &str) -> gpui::Div {
-    div()
+    let sample = div()
         .flex()
         .flex_col()
         .gap(px(6.0))
         .child(img)
-        .child(fluent_text(caption.to_string()).size(12.0))
+        .child(fluent_text(caption.to_string()).size(12.0));
+    #[cfg(test)]
+    let sample = {
+        let key = anim_key(&ElementId::Name(format!("media-check-{caption}").into()));
+        // The first child contains the drawing. Do not count the label.
+        sample.on_children_prepainted(move |children, _, cx| {
+            if let Some(bounds) = children.first() {
+                FluentAnimator::set_anchor_bounds(key, *bounds, cx);
+            }
+        })
+    };
+    sample
 }
 
-/// 1:1 port of `vendor/fluxent/examples/gallery_decl/pages/media/image.c`.
+/// All instances share their source data. A size change rebuilds the display
+/// elements and their hit regions without changing the source.
+pub fn render_icon_sources(w: &mut Window, cx: &mut Context<GalleryApp>) -> AnyElement {
+    use fluent_gpui_components::{
+        IconSource, bitmap_icon, image_icon, path_icon, slider, symbol_icon,
+    };
+    let side = w.use_keyed_state("icons-size", cx, |_, _| std::cell::Cell::new(36f32));
+    let size = side.read(cx).get();
+    let reset = side.clone();
+    let ink = cx.fluent_theme().colors.accent_default;
+    let geometry = path_icon("M12 1L23 12L12 23L1 12Z M17 7L10 10L7 17L14 14Z")
+        .and_then(|p| p.with_view_box([0., 0., 24., 24.]))
+        .expect("static compass geometry");
+    let shared = geometry.source();
+    let row = |icon: AnyElement, label: &'static str| {
+        div()
+            .w(px(112.))
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap(px(8.))
+            .child(
+                div()
+                    .h(px(70.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(icon),
+            )
+            .child(fluent_text(label).size(13.))
+    };
+    let source = gallery_assets::logo_svg();
+    let glyph = IconSource::from(fluent_gpui_components::font_icon("Ω").font_family("Georgia"));
+    div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap(px(20.))
+        .child(page_header(
+            "Icon sources",
+            "Adjust the size to compare font, vector and image icons.",
+        ))
+        .child(example_section(
+            "Icon size",
+            slider("icon-source-size")
+                .range(16., 64.)
+                .step(4.)
+                .value(size)
+                .width(320.)
+                .show_value(false)
+                .on_change(move |v, w, cx| {
+                    side.read(cx).set(v);
+                    w.refresh()
+                }),
+            Some(format!("{size:.0} px")),
+        ))
+        .child(example_plain(
+            "The same size for five different sources.",
+            card().w_full().child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap(px(18.))
+                    .child(row(
+                        symbol_icon("Save").size(size).into_any_element(),
+                        "SymbolIcon",
+                    ))
+                    .child(row(
+                        glyph.create_icon_element().size(size).into_any_element(),
+                        "FontIcon",
+                    ))
+                    .child(row(
+                        geometry.size(size).color(ink).into_any_element(),
+                        "PathIcon",
+                    ))
+                    .child(row(
+                        bitmap_icon(gallery_assets::spinner_gif())
+                            .size(size)
+                            .color(ink)
+                            .into_any_element(),
+                        "BitmapIcon",
+                    ))
+                    .child(row(
+                        image_icon(source).size(size).into_any_element(),
+                        "ImageIcon",
+                    )),
+            ),
+            None,
+        ))
+        .child(example_plain(
+            "Each instance can have its own size and foreground.",
+            card().w_full().child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap(px(18.))
+                    .items_center()
+                    .child(shared.create_icon_element().size(20.))
+                    .child(shared.create_icon_element().size(32.).color(ink))
+                    .child(
+                        shared
+                            .create_icon_element()
+                            .size(44.)
+                            .color(rgb_bytes(14, 149, 112)),
+                    )
+                    .child(
+                        shared
+                            .create_icon_element()
+                            .size(56.)
+                            .color(rgb_bytes(189, 95, 55)),
+                    )
+                    .child(
+                        button("icon-compass", "Reset size")
+                            .icon_source(shared)
+                            .on_click({
+                                move |w, cx| {
+                                    reset.read(cx).set(36.);
+                                    w.refresh()
+                                }
+                            }),
+                    ),
+            ),
+            None,
+        ))
+        .into_any_element()
+}
+
+/// Image sizing, stretch modes, masks and NineGrid.
 pub fn render_image(
     _app: &GalleryApp,
     _w: &mut Window,
-    _cx: &mut Context<GalleryApp>,
+    cx: &mut Context<GalleryApp>,
 ) -> AnyElement {
     let source = gallery_assets::wallpaper();
     let logo = gallery_assets::logo_svg();
     let spinner = gallery_assets::spinner_gif();
     let bounce = gallery_assets::bounce_apng();
     let frame = gallery_assets::frame_png();
+    let ink = if cx.fluent_theme().is_dark() {
+        rgb_bytes(218, 152, 249)
+    } else {
+        rgb_bytes(128, 42, 164)
+    };
+    let mask = fluent_image(spinner.clone())
+        .size(64., 64.)
+        .id("spinner-mask")
+        .get_alpha_mask();
+    let text_mask = fluent_text("Aa")
+        .size(46.)
+        .weight(FontWeight::SEMIBOLD)
+        .get_alpha_mask();
 
     let stretch_col = |id: &str, stretch: ImageStretch, label: &str| {
         labeled_image(
@@ -56,7 +207,7 @@ pub fn render_image(
         .gap(px(20.0))
         .child(page_header(
             "Image",
-            "WIC-decoded images with the WinUI stretch modes.",
+            "Images decoded asynchronously with the WinUI stretch modes.",
         ))
         .child(example_plain(
             "The same source under each Stretch mode.",
@@ -76,7 +227,7 @@ pub fn render_image(
             None,
         ))
         .child(example_plain(
-            "No Width or Height: each image measures to its natural size once its header is decoded off the UI thread.",
+            "Natural sizes, a scaled SVG and two alpha masks tinted with the same color.",
             card().w_full().child(
                 div()
                     .flex()
@@ -107,7 +258,9 @@ pub fn render_image(
                             .size(192.0, 192.0)
                             .stretch(ImageStretch::Uniform),
                         "SVG at 192 × 192",
-                    )),
+                    ))
+                    .child(labeled_image(mask.tint(ink), "Image mask"))
+                    .child(labeled_image(text_mask.tint(ink), "Text mask")),
             ),
             None,
         ))
@@ -959,7 +1112,90 @@ const CB_COMMANDS: [&str; 10] = [
     "Add", "Edit", "Share", "Save", "Delete", "Copy", "Cut", "Paste", "Settings", "Print",
 ];
 
-/// 1:1 port of `vendor/fluxent/examples/gallery_decl/pages/menus/commandbar.c`.
+/// Share one command across the button, the menu, the toolbar and the focused shortcut.
+fn shared_command_example(app: &GalleryApp, cx: &mut Context<GalleryApp>) -> AnyElement {
+    use fluent_gpui_components::{CommandScope, FluentCommand};
+    let view = cx.entity();
+    let toggle = view.clone();
+    let allowed = app.save_enabled;
+    let save = FluentCommand::new("Save", move |_, cx| {
+        view.update(cx, |app, cx| {
+            app.save_count += 1;
+            cx.notify();
+        })
+    })
+    .icon("Save")
+    .accelerator(gpui::Keystroke::parse("ctrl-s").unwrap())
+    .can_execute_when(move |_| allowed);
+    let bar = command_bar("cmd-shared", vec![CommandBarItem::button("Save", "Save")])
+        .command(0, save.clone())
+        .label_position(CommandBarLabelPosition::Right);
+    let controls = div()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap(px(14.))
+        .child(
+            checkbox("cmd-enable", "Allow saving")
+                .checked(allowed)
+                .on_change(move |checked, _, cx| {
+                    toggle.update(cx, |app, cx| {
+                        app.save_enabled = checked;
+                        cx.notify();
+                    })
+                }),
+        )
+        .child(button("cmd-button", "Save").command(save.clone()))
+        .child(
+            dropdown_button("cmd-menu", "Actions")
+                .menu_items(vec![MenuFlyoutEntry::command(save.clone())]),
+        )
+        .child(div().w(px(140.)).child(bar));
+    example_section(
+        "One Save command. Focus a control here and press Ctrl+S, or use the button, menu or toolbar.",
+        CommandScope::new([save], controls),
+        Some(format!("Saved {} times", app.save_count)),
+    )
+    .into_any_element()
+}
+
+pub fn render_command_flyout(app: &GalleryApp, cx: &mut Context<GalleryApp>) -> AnyElement {
+    use fluent_gpui_components::{
+        FluentCommand, anchor_bounds_tracker, command_bar_flyout, toggle_switch,
+    };
+    let owner = cx.entity();
+    let action = |label: &'static str, icon: &'static str| {
+        let owner = owner.clone();
+        FluentCommand::new(label, move |_, cx| {
+            owner.update(cx, |app, cx| {
+                app.flyout_action = Some(label);
+                cx.notify();
+            })
+        })
+        .icon(icon)
+    };
+    let menu = command_bar_flyout("file-actions")
+        .handle(app.editor_menu.clone())
+        .trigger(button("file-actions-open", "File actions").icon("More"))
+        .always_expanded(app.flyout_expanded)
+        .primary_commands([
+            action("Copy", "Copy"),
+            action("Paste", "Paste").can_execute_when(|_| false),
+            action("Cut", "Cut"),
+        ])
+        .secondary_commands([action("Rename", "Rename"), action("Properties", "Info")]);
+    div().w_full().flex().flex_col().gap(px(20.))
+        .child(page_header("CommandBarFlyout","Primary actions stay on the toolbar. More opens the secondary commands."))
+        .child(example_section("Simulate an action on a file.",div().relative().child(menu)
+                .child(anchor_bounds_tracker(anim_key(&"file-actions-anchor".into()))),
+                Some(app.flyout_action.unwrap_or("No action selected").to_owned())))
+        .child(example_plain("Presentation",toggle_switch("command-expand")
+            .header("Always show secondary commands").on(app.flyout_expanded)
+            .on_change(move|v,_,cx|owner.update(cx,|app,cx|{app.flyout_expanded=v;cx.notify()})),None))
+        .child(fluent_text("Use ← and → to move between actions. Press ↓ to open the list or Esc to close the flyout.").secondary())
+        .into_any_element()
+}
+
 pub fn render_commandbar(
     app: &GalleryApp,
     _w: &mut Window,
@@ -1081,8 +1317,9 @@ pub fn render_commandbar(
             "CommandBar",
             "A toolbar for primary commands, with secondary commands in an overflow menu.",
         ))
+        .child(shared_command_example(app, cx))
         .child(example_plain(
-            "Labels show when the bar is open; secondary commands go to the overflow menu.",
+            "Open the toolbar to show labels and secondary commands.",
             bar_card(labeled_bar, &status),
             None,
         ))
@@ -1224,7 +1461,101 @@ pub fn render_menus(app: &GalleryApp, _w: &mut Window, cx: &mut Context<GalleryA
         .into_any_element()
 }
 
-/// 1:1 port of `vendor/fluxent/examples/gallery_decl/pages/dialogs/dialog.c`.
+/// Demonstrates a veto, an asynchronous save, and a single final result.
+fn review_dialog_example(app: &GalleryApp, cx: &mut Context<GalleryApp>) -> AnyElement {
+    let handle = app.review_dialog.clone();
+    let open = handle.clone();
+    let toggle = cx.entity();
+    let state = cx.entity();
+    let host = cx.entity().downgrade();
+    let checked = app.review_checked;
+    let result = match app.review_result {
+        None => "No result yet",
+        Some(DialogResult::Primary) => "Saved",
+        _ => "Cancelled",
+    };
+    let launch = button("review-open", "Review changes").on_click(move |w, cx| {
+        if open.is_open() {
+            return;
+        }
+        let result = open.show_async(w);
+        let host = host.clone();
+        w.spawn(cx, async move |cx| {
+            let value = result.await;
+            let _ = cx.update(|_, cx| {
+                let _ = host.update(cx, |app, cx| {
+                    app.review_result = Some(value);
+                    app.review_checked = false;
+                    app.review_feedback.clear();
+                    cx.notify();
+                });
+            });
+        })
+        .detach();
+    });
+    let body = div()
+        .flex()
+        .flex_col()
+        .gap(px(8.))
+        .child(
+            checkbox("review-confirm", "I reviewed the changes")
+                .checked(checked)
+                .on_change(move |value, _, cx| {
+                    toggle.update(cx, |app, cx| {
+                        app.review_checked = value;
+                        app.review_feedback.clear();
+                        cx.notify();
+                    });
+                }),
+        )
+        .child(
+            fluent_text(app.review_feedback.clone())
+                .size(13.)
+                .secondary(),
+        );
+    let modal = content_dialog("review-save", "Save changes?")
+        .handle(handle)
+        .primary_text("Save")
+        .close_text("Cancel")
+        .default_button(DialogButton::Primary)
+        .body(body)
+        .content_height(82.)
+        .on_closing(move |request, w, cx| {
+            if request.result != DialogResult::Primary {
+                return;
+            }
+            if !checked {
+                request.cancel();
+                state.update(cx, |app, cx| {
+                    app.review_feedback = "Check the box before saving.".into();
+                    cx.notify();
+                });
+                return;
+            }
+            let pending = request.get_deferral();
+            state.update(cx, |app, cx| {
+                app.review_feedback = "Saving…".into();
+                cx.notify()
+            });
+            let live = state.downgrade();
+            w.spawn(cx, async move |cx| {
+                // Simulate an asynchronous save without writing any file.
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(350))
+                    .await;
+                let _ = cx.update(|w, cx| {
+                    let allow = live.upgrade().is_some_and(|v| v.read(cx).review_checked);
+                    pending.complete(allow, w, cx);
+                });
+            })
+            .detach();
+        });
+    div().child(example_section(
+        "Try Save before checking the box. After confirmation, Save waits for a simulated operation.",
+        launch, Some(result.to_owned())
+    )).child(modal).into_any_element()
+}
+
 pub fn render_dialog(
     app: &GalleryApp,
     _w: &mut Window,
@@ -1247,7 +1578,7 @@ pub fn render_dialog(
         .gap(px(20.0))
         .child(page_header(
             "ContentDialog",
-            "A modal dialog controlled by the model: open while a flag is true.",
+            "Confirm an action, cancel an invalid request, or await a result.",
         ))
         .child(example_section(
             "A dialog with Delete / Cancel buttons. Cancel is the default.",
@@ -1259,6 +1590,7 @@ pub fn render_dialog(
             }),
             Some(format!("Last result: {result_label}")),
         ))
+        .child(review_dialog_example(app, cx))
         .child(
             content_dialog("dlg-main", "Delete file?")
                 .open(app.dialog_open)
@@ -1727,13 +2059,21 @@ pub fn render_teaching_tip(
         .child(
             teaching_tip(
                 "tip-main",
-                "Welcome to FluXent",
+                "Welcome to Fluent GPUI",
                 "Explore the WinUI 3 control gallery.",
             )
             .open(app.tip_open)
             .icon("Lightbulb")
-            .action_text("Got it")
-            .action_accent(true)
+            .action_button_content(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(fluent_gpui_components::font_icon("Accept").size(14.))
+                    .child("Got it"),
+            )
+            .action_button_style(ButtonStyle::Accent)
+            .close_button_content("Dismiss")
             .untargeted(true)
             .on_action(move |_, cx| {
                 v_act.update(cx, |a, cx| {

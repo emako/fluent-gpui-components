@@ -482,6 +482,7 @@ pub fn render_infobar(
             let v = cx.entity().clone();
             bars = bars.child(
                 info_bar(format!("bar-{i}"), title)
+                    .open(true)
                     .message("Essential app message; closable like the real control.")
                     .severity(sev)
                     .on_close(move |_, cx| {
@@ -524,7 +525,40 @@ pub fn render_infobar(
         .into_any_element()
 }
 
-/// Exact 1:1 port of `vendor/fluxent/examples/gallery_decl/pages/status/progress.c`.
+/// A custom source for the same logical progress as the built-in ring.
+fn progress_dots(looping: bool) -> fluent_gpui_components::AnimatedVisualSource {
+    fluent_gpui_components::AnimatedVisualSource::new(
+        36.,
+        36.,
+        std::time::Duration::from_millis(1400),
+        move |frame, _, _| {
+            let mut root = div().relative().size_full();
+            let radius = f32::from(frame.size.width) * 0.5;
+            for i in 0..12 {
+                let phase = i as f32 / 12.;
+                let angle = phase * std::f32::consts::TAU;
+                let opacity = if looping {
+                    0.13 + 0.87 * (phase - frame.progress as f32).rem_euclid(1.).powi(2)
+                } else if phase < frame.progress as f32 {
+                    1.
+                } else {
+                    0.15
+                };
+                let dot = radius * 0.123;
+                root = root.child(
+                    div()
+                        .absolute()
+                        .size(px(2. * dot))
+                        .rounded(px(dot))
+                        .left(px(radius + radius * 0.8 * angle.sin() - dot))
+                        .top(px(radius - radius * 0.8 * angle.cos() - dot))
+                        .bg(frame.foreground.opacity(opacity)),
+                );
+            }
+            root
+        },
+    )
+}
 pub fn render_progress(
     app: &GalleryApp,
     _w: &mut Window,
@@ -586,11 +620,27 @@ pub fn render_progress(
                         .indeterminate(app.progress_indet),
                 )
                 .child(
-                    progress_ring()
-                        .id("pr-main-ring")
-                        .range(0.0, 100.0)
-                        .value(app.progress_val)
-                        .indeterminate(app.progress_indet),
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(14.))
+                        .child(
+                            progress_ring()
+                                .id("pr-main-ring")
+                                .percentage(app.progress_val)
+                                .indeterminate(app.progress_indet),
+                        )
+                        .child(fluent_text("Default").secondary())
+                        .child(
+                            progress_ring()
+                                .id("pr-dots-ring")
+                                .size(36.)
+                                .percentage(app.progress_val)
+                                .indeterminate(app.progress_indet)
+                                .determinate_source(progress_dots(false))
+                                .indeterminate_source(progress_dots(true)),
+                        )
+                        .child(fluent_text("Custom source").secondary()),
                 ),
             None,
         ))
@@ -644,6 +694,14 @@ pub fn render_tooltip(
     _w: &mut Window,
     _cx: &mut Context<GalleryApp>,
 ) -> AnyElement {
+    let hover = with_tooltip(
+        "tt-hover",
+        button("tt-btn-hover", "Hover me"),
+        "A simple ToolTip on a Button",
+    )
+    .anchor_to_element(true);
+    #[cfg(test)]
+    let hover = hover.template_settings(_app.tip_probe.clone());
     div()
         .w_full()
         .flex()
@@ -662,11 +720,7 @@ pub fn render_tooltip(
                     .flex_wrap()
                     .items_center()
                     .gap(px(8.0))
-                    .child(with_tooltip(
-                        "tt-hover",
-                        button("tt-btn-hover", "Hover me"),
-                        "A simple ToolTip on a Button",
-                    ))
+                    .child(hover)
                     .child(with_tooltip(
                         "tt-save",
                         icon_button("tt-btn-save", "Save"),
@@ -724,7 +778,8 @@ pub fn render_autosuggest(
         "Warsaw",
         "Zurich",
     ];
-    let q = app.suggest_input.read(cx).text().to_lowercase();
+    let search = auto_suggest_box("as-cities", app.suggest_input.clone());
+    let q = search.query_text(cx).to_lowercase();
     let matches: Vec<&str> = if q.is_empty() {
         Vec::new()
     } else {
@@ -757,7 +812,7 @@ pub fn render_autosuggest(
                 .flex_col()
                 .gap(px(12.0))
                 .child(
-                    auto_suggest_box("as-cities", app.suggest_input.clone())
+                    search
                         .placeholder("Search cities...")
                         .suggestions(matches)
                         .query_icon("Search")
@@ -794,6 +849,7 @@ pub fn render_numberbox(
         .child(example_section(
             "A NumberBox with spin buttons (0–100).",
             number_box("nb-qty", app.quantity)
+                .spin_placement(fluent_gpui_components::NumberBoxSpinPlacement::Inline)
                 .range(0.0, 100.0)
                 .step(1.0)
                 .on_change(move |val, _, cx| {
@@ -802,12 +858,35 @@ pub fn render_numberbox(
                         cx.notify();
                     });
                 }),
-            Some(format!("Quantity: {:.0}", app.quantity)),
+            Some(if app.quantity.is_nan() {
+                "No quantity".into()
+            } else {
+                format!("Quantity: {:.0}", app.quantity)
+            }),
+        ))
+        .child(example_section(
+            "Expressions and compact spin buttons.",
+            number_box("nb-expression", app.quantity)
+                .accepts_expression(true)
+                .range(0., 100.)
+                .step(0.5)
+                .spin_placement(fluent_gpui_components::NumberBoxSpinPlacement::Compact)
+                .description("Try (2 + 3) * 4 and press Enter. Clear the field for an empty value.")
+                .on_change({
+                    let v = cx.entity().clone();
+                    move |val, _, cx| {
+                        v.update(cx, |a, cx| {
+                            a.quantity = val;
+                            cx.notify();
+                        })
+                    }
+                }),
+            None,
         ))
         .into_any_element()
 }
 
-/// Exact 1:1 port of `vendor/fluxent/examples/gallery_decl/pages/text/typography.c`.
+/// Fluent type ramp, styled runs and bidirectional selection.
 pub fn render_typography(
     _app: &GalleryApp,
     _w: &mut Window,
@@ -836,6 +915,26 @@ pub fn render_typography(
         .child(page_header(
             "Typography",
             "The WinUI 3 type ramp, explicit font_family, and FontIcon.",
+        ))
+        .child(example_plain(
+            "Select text across the two lines, then right-click or press Shift+F10 to copy.",
+            fluent_text("Fluent Design  ·  上海\nSpacing, emphasis and highlights")
+                .selectable("type-select")
+                .character_spacing(35)
+                .inline(0..13, fluent_gpui_components::TextFormat::default().bold())
+                .highlight(0..6, rgba_u32(0x2288DD33))
+                .line_height(26.),
+            None,
+        ))
+        .child(example_plain(
+            "Bidirectional text. Select across the Hebrew words and the number.",
+            fluent_text("שלום 123 עולם")
+                .text_reading_order(fluent_gpui_components::TextReadingOrder::DetectFromContent)
+                .selectable("type-bidi")
+                .size(22.)
+                .line_height(32.)
+                .inline(9..12, fluent_gpui_components::TextFormat::default().bold()),
+            None,
         ))
         .child(ramp_card)
         .child(example_plain(
@@ -882,13 +981,91 @@ pub fn render_typography(
         .into_any_element()
 }
 
-/// Exact 1:1 port of `vendor/fluxent/examples/gallery_decl/pages/text/textbox.c`.
+pub fn render_text_flow(w: &mut Window, cx: &mut Context<GalleryApp>) -> AnyElement {
+    use fluent_gpui_components::{TextFormat, TextSelectionHandle, rich_text_block};
+    let limit = w.use_keyed_state("column-lines", cx, |_, _| std::cell::Cell::new(5usize));
+    let lines = limit.read(cx).get();
+    let ink = cx.fluent_theme().colors.accent_default;
+    let article=rich_text_block().size(16.).line_height(25.)
+        .run("Reading across columns",TextFormat::default().bold())
+        .line_break().text("A paragraph can start in the left column and continue in the right. ")
+        .run("The next word keeps its typeface, weight and color when it moves.",TextFormat::default().color(ink).bold())
+        .line_break().text("改变行数时，中文和组合字符会一起移动。")
+        .line_break().text("Try selecting a few words in either column. The document keeps every character, including the accent in ")
+        .run("Café",TextFormat::default().italic()).text(" and the complete emoji 👩‍💻.");
+    let first = article
+        .flow(310., lines, w)
+        .expect("static column geometry");
+    let second = first
+        .next_column(310., lines, w)
+        .expect("static column geometry");
+    let rest = second
+        .as_ref()
+        .and_then(|col| col.next_column(310., 32, w).ok().flatten());
+    let mut column = |index: usize, col: fluent_gpui_components::RichTextBlockOverflow| {
+        let handle = w
+            .use_keyed_state(("text-selection", index), cx, |_, _| {
+                TextSelectionHandle::default()
+            })
+            .read(cx)
+            .clone();
+        card()
+            .w(px(344.))
+            .gap(12.)
+            .child(fluent_text(format!("Column {index}")).secondary().size(12.))
+            .child(col.selectable(("text-column", index), handle))
+    };
+    let mut columns = div()
+        .w_full()
+        .flex()
+        .items_start()
+        .flex_wrap()
+        .gap(px(16.))
+        .child(column(1, first));
+    if let Some(next) = second {
+        columns = columns.child(column(2, next));
+    }
+    let mut page = div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap(px(20.))
+        .child(page_header(
+            "Rich text overflow",
+            "Adjust the line limit to move styled text between columns.",
+        ))
+        .child(example_section(
+            "Lines per column",
+            slider("lines")
+                .width(320.)
+                .range(3., 9.)
+                .step(1.)
+                .value(lines as f32)
+                .show_value(false)
+                .on_change(move |v, w, cx| {
+                    limit.read(cx).set(v.round() as usize);
+                    w.refresh()
+                }),
+            Some(lines.to_string()),
+        ))
+        .child(columns);
+    if let Some(next) = rest {
+        page = page.child(example_plain("Remaining text", column(3, next), None));
+    }
+    page.into_any_element()
+}
+
+/// Editable text, proofing, rich text and secure input.
 pub fn render_textbox(
     app: &GalleryApp,
     _w: &mut Window,
     _cx: &mut Context<GalleryApp>,
 ) -> AnyElement {
-    let name = app.textbox_input.read(_cx).text().to_string();
+    use fluent_gpui_components::{
+        TextComposition, TextInputHandler, anchor_bounds_tracker, anim_key,
+    };
+    use gpui::InputHandler;
+    let name = app.textbox_input.read(_cx).committed_text().to_string();
     let pass_chars = app.password_input.read(_cx).text().chars().count();
     let hello = if name.is_empty() {
         "Waiting for input…".to_string()
@@ -900,6 +1077,46 @@ pub fn render_textbox(
         if pass_chars == 1 { "" } else { "s" }
     );
 
+    let state = _cx.entity().clone();
+    let mut entry = text_box("tb-name", app.textbox_input.clone())
+        .placeholder("Enter your name")
+        .selection_highlight_color_when_not_focused(
+            _cx.fluent_theme().colors.accent_default.opacity(0.25),
+        )
+        .text_reading_order(fluent_gpui_components::TextReadingOrder::DetectFromContent)
+        .width(280.);
+    if app.preview_candidates {
+        let owner = state.clone();
+        entry = entry
+            .candidate_provider(|preedit| match preedit {
+                "shang" => vec!["上".into(), "商".into(), "尚".into(), "上海".into()],
+                _ => vec![],
+            })
+            .on_composition(move |event, _, cx| {
+                if event == TextComposition::Ended {
+                    owner.update(cx, |app, cx| {
+                        app.preview_candidates = false;
+                        cx.notify();
+                    });
+                }
+            });
+    }
+    let input = app.textbox_input.clone();
+    let preview = div()
+        .relative()
+        .child(anchor_bounds_tracker(anim_key(&"tb-preview-anchor".into())))
+        .child(
+            button("tb-preview", "Try candidates").on_click(move |w, cx| {
+                state.update(cx, |app, cx| {
+                    app.preview_candidates = true;
+                    cx.notify();
+                });
+                w.focus(&input.read(cx).focus_handle(cx), cx);
+                input.update(cx, |s, cx| s.select_all(cx));
+                TextInputHandler::new(input.clone(), Default::default())
+                    .replace_and_mark_text_in_range(None, "shang", None, w, cx);
+            }),
+        );
     div()
         .w_full()
         .flex()
@@ -910,11 +1127,47 @@ pub fn render_textbox(
             "A TextBox posts its content on every edit; the model decides what to keep.",
         ))
         .child(example_section(
-            "A simple TextBox.",
-            text_box("tb-name", app.textbox_input.clone())
-                .placeholder("Enter your name")
-                .width(300.0),
+            "Type a name or preview local candidates. Use ← and → to choose, Enter to accept or Esc to cancel.",
+            div().flex().flex_wrap().gap(px(8.)).items_center().child(entry).child(preview),
             Some(hello),
+        ))
+        .child(example_section(
+            "Check spelling against an offline vocabulary.",
+            text_box("tb-proof", app.proofing_input.clone())
+                .width(420.0)
+                .spell_check_enabled(true)
+                .text_prediction_enabled(true)
+                .proofing_dictionary(app.terms.clone())
+                .description("Right-click wrold to fix it. Type Flu and press → for Fluent."),
+            None,
+        ))
+        .child(example_section(
+            "Multiline RichEditBox with inline formatting.",
+            fluent_gpui_components::rich_edit_box("tb-notes", app.notes_input.clone())
+                .width(380.)
+                .height(104.)
+                .configure(|editor| {
+                    editor.max_length(240).description(
+                        fluent_gpui_components::rich_text_block()
+                            .size(12.)
+                            .run(
+                                "Ctrl+B",
+                                fluent_gpui_components::TextFormat::default().bold(),
+                            )
+                            .text(" for bold, ")
+                            .run(
+                                "Ctrl+I",
+                                fluent_gpui_components::TextFormat::default().italic(),
+                            )
+                            .text(" for italics, ")
+                            .run(
+                                "Ctrl+U",
+                                fluent_gpui_components::TextFormat::default().underline(),
+                            )
+                            .text(" to underline."),
+                    )
+                }),
+            None,
         ))
         .child(example_section(
             "A PasswordBox hides what you type.",
@@ -1069,7 +1322,26 @@ pub fn render_title_bar(
         .into_any_element()
 }
 
-/// Exact 1:1 port of `vendor/fluxent/examples/gallery_decl/pages/shell/materials.c`.
+pub(crate) fn material_popup() -> fluent_gpui_components::Popup {
+    fluent_gpui_components::Flyout::windowed("material-sample", |_, _| {
+        div()
+            .flex()
+            .flex_col()
+            .size_full()
+            .gap(px(8.))
+            .child(
+                fluent_text("Acrylic flyout")
+                    .size(17.)
+                    .weight(FontWeight::SEMIBOLD),
+            )
+            .child(fluent_text("This popup has its own window.").size(14.))
+            .child(fluent_text("Press Esc or click outside to close.").size(12.))
+    })
+    .size(300., 128.)
+    .padding(18.)
+    .system_backdrop(Backdrop::Acrylic)
+}
+
 pub fn render_materials(
     _app: &GalleryApp,
     _w: &mut Window,
@@ -1136,9 +1408,18 @@ pub fn render_materials(
         .gap(px(20.0))
         .child(page_header(
             "Materials",
-            "System backdrops (Mica, Mica Alt, Acrylic) applied to the real window. These are DWM materials: Fluxent asks for one, then keeps the client area transparent wherever nothing is painted.",
+            "Choose Mica, Mica Alt or Acrylic for the Gallery, or open a separate Acrylic flyout.",
         ))
         .child(example_plain("Backdrop", btn_row, None))
+        .child(example_plain("Apply Acrylic to a separate flyout window.",div().relative()
+            .child(fluent_gpui_components::anchor_bounds_tracker(fluent_gpui_components::anim_key(&"popup-material-anchor".into())))
+            .child(button("popup-material-open","Open flyout").on_click(|w,cx|{
+                let key=fluent_gpui_components::anim_key(&"popup-material-anchor".into());
+                if let Some(anchor)=fluent_gpui_components::FluentAnimator::anchor_bounds(key,cx)
+                    && let Err(error)=material_popup().show_at(anchor,w,cx){
+                    eprintln!("Could not open material popup. {error}");
+                }
+            })),None))
         .child(
             div()
                 .flex()
@@ -1164,7 +1445,7 @@ pub fn render_materials(
         ))
         .child(
             fluent_text(
-                "The backdrop belongs to the window, not to elements inside it: anything that paints an opaque background covers it. Requires Windows 11 22H2 (build 22621) or newer; below that Fluxent clamps the backdrop to None. Your choice is written to fluxent-gallery.ini under LOCALAPPDATA and restored on the next run.",
+                "Opaque surfaces cover the window material. System backdrops require Windows 11 22H2 or newer. The Gallery remembers the main window setting between launches.",
             )
             .size(12.0),
         )

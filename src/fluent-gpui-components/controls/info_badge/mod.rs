@@ -60,7 +60,7 @@ pub(crate) fn info_badge_default_size(mode: BadgeMode, value: i32) -> (f32, f32)
 /// `vendor/fluxent/src/controls/draw/flux_progress_record.c:304-343` and
 /// `vendor/fluxent/src/controls/factory/flux_factory.c:472-508`:
 /// - `Dot`: `8×8` filled accent circle.
-/// - `Number`: hidden when `value < 1` (reserving `16×16`), otherwise `16px`-tall pill
+/// - `Number`: nonnegative values, including zero, use a `16px`-tall pill
 ///   (`16px` / `24px` / `30px` min width for 1 / 2 / 3+ digits), exact `%d` label at `11px` Regular.
 /// - `Icon`: `16×16` filled circle with `10px` centered glyph.
 #[derive(IntoElement)]
@@ -78,13 +78,18 @@ impl InfoBadge {
             mode: BadgeMode::Dot,
             severity: BadgeSeverity::Attention,
             background: None,
-            value: 0,
+            value: -1,
             icon: None,
         }
     }
 
     pub fn mode(mut self, mode: BadgeMode) -> Self {
         self.mode = mode;
+        if mode != BadgeMode::Number {
+            self.value = -1;
+        } else {
+            self.value = self.value.max(0);
+        }
         self
     }
 
@@ -99,15 +104,51 @@ impl InfoBadge {
     }
 
     pub fn value(mut self, value: i32) -> Self {
-        self.mode = BadgeMode::Number;
-        self.value = value;
+        self.value = value.max(-1);
+        self.mode = if value >= 0 {
+            BadgeMode::Number
+        } else if self.icon.is_some() {
+            BadgeMode::Icon
+        } else {
+            BadgeMode::Dot
+        };
         self
     }
 
+    /// Strict setter for data sources where values below -1 are errors.
+    pub fn try_value(self, value: i32) -> Result<Self, i32> {
+        if value < -1 {
+            Err(value)
+        } else {
+            Ok(self.value(value))
+        }
+    }
+    pub fn template_settings(&self) -> InfoBadgeTemplateSettings {
+        let (width, height) = info_badge_default_size(self.mode, self.value);
+        InfoBadgeTemplateSettings {
+            min_width: width,
+            height,
+            corner_radius: height / 2.,
+            icon_element: if self.mode == BadgeMode::Icon {
+                self.icon.clone()
+            } else {
+                None
+            },
+        }
+    }
+    pub fn display_mode(&self) -> BadgeMode {
+        self.mode
+    }
     pub fn icon(mut self, icon: impl Into<SharedString>) -> Self {
-        self.mode = BadgeMode::Icon;
         let s: SharedString = icon.into();
         self.icon = if s.is_empty() { None } else { Some(s) };
+        if self.value < 0 {
+            self.mode = if self.icon.is_some() {
+                BadgeMode::Icon
+            } else {
+                BadgeMode::Dot
+            };
+        }
         self
     }
 }
@@ -129,7 +170,12 @@ impl RenderOnce for InfoBadge {
             BadgeSeverity::Critical => colors.info_error.icon_bg,
         });
         let fg = colors.text_on_accent_primary;
-        let (default_w, default_h) = info_badge_default_size(self.mode, self.value);
+        let InfoBadgeTemplateSettings {
+            min_width: default_w,
+            height: default_h,
+            icon_element,
+            ..
+        } = self.template_settings();
 
         match self.mode {
             BadgeMode::Dot => div()
@@ -137,29 +183,22 @@ impl RenderOnce for InfoBadge {
                 .rounded_full()
                 .bg(bg)
                 .flex_shrink_0(),
-            BadgeMode::Number => {
-                // Exact `badge_number` (`flux_progress_record.c:305`): values < 1 paint nothing
-                // while retaining the default 16x16 layout slot (`info_badge_default_size`).
-                if self.value < 1 {
-                    return div().w(px(default_w)).h(px(default_h)).flex_shrink_0();
-                }
-                div()
-                    .h(px(default_h))
-                    .min_w(px(default_w))
-                    .px(px(BADGE_TEXT_PAD_X))
-                    .pb(px(BADGE_TEXT_PAD_BOTTOM))
-                    .rounded_full()
-                    .bg(bg)
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .flex_shrink_0()
-                    .text_size(px(BADGE_FONT_SIZE))
-                    .line_height(px(BADGE_HEIGHT - BADGE_TEXT_PAD_BOTTOM))
-                    .font_weight(FontWeight::NORMAL)
-                    .text_color(fg)
-                    .child(self.value.to_string())
-            }
+            BadgeMode::Number => div()
+                .h(px(default_h))
+                .min_w(px(default_w))
+                .px(px(BADGE_TEXT_PAD_X))
+                .pb(px(BADGE_TEXT_PAD_BOTTOM))
+                .rounded_full()
+                .bg(bg)
+                .flex()
+                .items_center()
+                .justify_center()
+                .flex_shrink_0()
+                .text_size(px(BADGE_FONT_SIZE))
+                .line_height(px(BADGE_HEIGHT - BADGE_TEXT_PAD_BOTTOM))
+                .font_weight(FontWeight::NORMAL)
+                .text_color(fg)
+                .child(self.value.to_string()),
             BadgeMode::Icon => {
                 let mut badge = div()
                     .size(px(default_w))
@@ -169,13 +208,21 @@ impl RenderOnce for InfoBadge {
                     .items_center()
                     .justify_center()
                     .flex_shrink_0();
-                if let Some(glyph) = self.icon {
+                if let Some(glyph) = icon_element {
                     badge = badge.child(font_icon(glyph).size(BADGE_ICON_SIZE).color(fg));
                 }
                 badge
             }
         }
     }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct InfoBadgeTemplateSettings {
+    pub min_width: f32,
+    pub height: f32,
+    pub corner_radius: f32,
+    pub icon_element: Option<SharedString>,
 }
 
 pub fn info_badge() -> InfoBadge {

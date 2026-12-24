@@ -25,6 +25,7 @@
 
 use gpui::{PathBuilder, Pixels, Point};
 
+#[expect(clippy::approx_constant, reason = "2.718 is a WinUI Bezier coordinate")]
 pub(super) fn settings(p: &mut PathBuilder, map: impl Fn(f32, f32) -> Point<Pixels>) {
     p.move_to(map(-6.979, -2.258));
     p.cubic_bezier_to(

@@ -3,8 +3,8 @@ use std::path::PathBuf;
 use fluent_gpui_components::FluentImageSource;
 
 const LOGO_SVG: &[u8] = include_bytes!("assets/logo.svg");
-const SPINNER_GIF: &[u8] = include_bytes!("assets/spinner.gif");
-const BOUNCE_APNG: &[u8] = include_bytes!("assets/bounce.png");
+pub(crate) const SPINNER_GIF: &[u8] = include_bytes!("assets/spinner.gif");
+pub(crate) const BOUNCE_APNG: &[u8] = include_bytes!("assets/bounce.png");
 const FRAME_PNG: &[u8] = include_bytes!("assets/frame.png");
 
 pub fn logo_svg() -> FluentImageSource {

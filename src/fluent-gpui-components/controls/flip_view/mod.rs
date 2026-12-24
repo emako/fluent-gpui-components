@@ -101,6 +101,14 @@ impl FlipViewStore {
 /// - 200ms direction-gated mouse wheel flipping and keyboard arrow/Home/End navigation.
 #[derive(IntoElement)]
 pub struct FlipView {
+    accessible_name: Option<gpui::SharedString>,
+    keys: Option<Rc<super::items_repeater::ItemKeys>>,
+    key_changed: Option<super::selection::SelectionHandler<gpui::SharedString>>,
+    cursor: Option<crate::CurrentItem>,
+    source_template: Option<Rc<dyn Fn(usize) -> AnyElement>>,
+    enabled: bool,
+    animate_all: bool,
+    changed: Option<crate::controls::selection::SelectionHandler>,
     id: ElementId,
     slide_count: usize,
     selected: usize,
@@ -118,6 +126,11 @@ impl FlipView {
         Self {
             id: id.into(),
             slide_count: n,
+            accessible_name: None,
+            keys: None,
+            key_changed: None,
+            cursor: None,
+            source_template: None,
             selected: selected.min(n - 1),
             width: None,
             height: 300.0,
@@ -125,9 +138,50 @@ impl FlipView {
             pages: Vec::new(),
             content: None,
             on_change: None,
+            enabled: true,
+            animate_all: false,
+            changed: None,
         }
     }
 
+    /// Build the visible page and the adjacent page participating in a transition.
+    pub fn from_source<T: 'static, E: IntoElement>(
+        id: impl Into<ElementId>,
+        source: Rc<crate::ItemsSourceView<T>>,
+        template: impl Fn(&T) -> E + 'static,
+    ) -> Self {
+        let mut view = Self::new(id, source.len(), 0);
+        view.keys = Some(source.index.clone());
+        view.source_template = Some(Rc::new(move |i| {
+            template(source.get(i).unwrap()).into_any_element()
+        }));
+        view
+    }
+    pub fn selected(mut self, index: usize) -> Self {
+        self.selected = index;
+        self
+    }
+    pub fn selected_key(mut self, key: &str) -> Self {
+        if let Some(i) = self.keys.as_ref().and_then(|keys| keys.position(key)) {
+            self.selected = i;
+        }
+        self
+    }
+    pub fn synchronize_current_item(mut self, current: crate::CurrentItem) -> Self {
+        self.cursor = Some(current);
+        self
+    }
+    pub fn on_selection_keys_changed(
+        mut self,
+        f: impl Fn(crate::SelectionChanged<gpui::SharedString>, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.key_changed = Some(Rc::new(f));
+        self
+    }
+    pub fn accessible_name(mut self, label: impl Into<gpui::SharedString>) -> Self {
+        self.accessible_name = Some(label.into());
+        self
+    }
     pub fn width(mut self, width: f32) -> Self {
         self.width = Some(width);
         self
@@ -165,6 +219,21 @@ impl FlipView {
         self
     }
 
+    pub fn enabled(mut self, value: bool) -> Self {
+        self.enabled = value;
+        self
+    }
+    pub fn use_touch_animations_for_all_navigation(mut self, yes: bool) -> Self {
+        self.animate_all = yes;
+        self
+    }
+    pub fn on_selection_changed(
+        mut self,
+        f: impl Fn(crate::SelectionChanged, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.changed = Some(Rc::new(f));
+        self
+    }
     pub fn on_change(mut self, f: impl Fn(usize, &mut Window, &mut App) + 'static) -> Self {
         self.on_change = Some(Rc::new(f));
         self
@@ -181,10 +250,46 @@ impl RenderOnce for FlipView {
         } else {
             self.slide_count.max(1)
         };
-        let cur = self.selected.min(n - 1);
+        let sync = self.cursor.zip(self.keys.clone());
+        let cur = sync
+            .as_ref()
+            .and_then(|(cursor, keys)| keys.position(&cursor.key()?))
+            .unwrap_or(self.selected)
+            .min(n - 1);
+        super::selection::observe_keys(
+            key,
+            [cur],
+            self.keys.as_deref(),
+            self.key_changed,
+            window,
+            cx,
+        );
         let vertical = self.vertical;
         let height = self.height;
-        let on_change = self.on_change;
+        let mut on_change = self.on_change;
+        if let Some((cursor, keys)) = sync {
+            let request = on_change.take();
+            on_change = Some(Rc::new(move |i, w, cx| {
+                cursor.move_to(keys.get(i).cloned(), w);
+                if let Some(cb) = &request {
+                    cb(i, w, cx)
+                }
+            }));
+        }
+        let on_change = on_change.filter(|_| self.enabled);
+        let old = window
+            .use_keyed_state(("flip-selection", key), cx, |_, _| {
+                std::cell::Cell::new(cur)
+            })
+            .read(cx)
+            .replace(cur);
+        if old != cur
+            && let Some(cb) = self.changed
+        {
+            window.defer(cx, move |w, cx| {
+                cb(crate::SelectionChanged::between([old], [cur]), w, cx)
+            });
+        }
 
         let now = FluentAnimator::global(cx).now();
         let animate = FluentAnimator::global(cx).animations_enabled();
@@ -209,7 +314,7 @@ impl RenderOnce for FlipView {
                 let adjacent = cur.abs_diff(st.selected) == 1;
                 st.selected = cur;
                 let target = cur as f32;
-                if adjacent && animate {
+                if (adjacent || self.animate_all) && animate {
                     st.anim_from = st.offset_pages;
                     st.anim_to = target;
                     st.anim_start = now;
@@ -343,13 +448,22 @@ impl RenderOnce for FlipView {
             btn
         };
 
+        let value = self
+            .keys
+            .as_ref()
+            .and_then(|keys| keys.get(cur))
+            .cloned()
+            .unwrap_or_else(|| format!("{} / {n}", cur + 1).into());
         let mut root = div()
             .id(self.id)
+            .role(gpui::Role::Group)
+            .aria_label(self.accessible_name.unwrap_or_default())
+            .aria_value(value)
             .relative()
             .overflow_hidden()
             .bg(colors.flip_view_bg)
             .h(px(height))
-            .track_focus(&focus_handle)
+            .track_focus(&focus_handle.clone().tab_stop(self.enabled))
             .on_hover(move |h, w, cx| {
                 let now = FluentAnimator::global(cx).now();
                 let st = FlipViewStore::get_or_init(key, cur, cx);
@@ -380,7 +494,7 @@ impl RenderOnce for FlipView {
         };
 
         // Click to focus for keyboard arrow navigation.
-        {
+        if self.enabled {
             let fh = focus_handle.clone();
             root = root.on_mouse_down(MouseButton::Left, move |_: &MouseDownEvent, w, cx| {
                 w.focus(&fh, cx);
@@ -447,8 +561,18 @@ impl RenderOnce for FlipView {
         }
 
         // Sliding page strip
-        if !self.pages.is_empty() {
-            for (i, page) in self.pages.into_iter().enumerate() {
+        if !self.pages.is_empty() || self.source_template.is_some() {
+            let visible = if let Some(template) = self.source_template {
+                let first = (offset_pages.floor() as usize).min(n - 1);
+                let last = (offset_pages.ceil() as usize).min(n - 1);
+                (first..=last)
+                    .filter(|&i| self.keys.as_ref().is_some_and(|keys| keys.get(i).is_some()))
+                    .map(|i| (i, template(i)))
+                    .collect::<Vec<_>>()
+            } else {
+                self.pages.into_iter().enumerate().collect()
+            };
+            for (i, page) in visible {
                 let rel_offset = i as f32 - offset_pages;
                 let slide = if vertical {
                     div()
@@ -482,7 +606,7 @@ impl RenderOnce for FlipView {
         }
 
         // Hover / activity overlay navigation arrows
-        if show_nav {
+        if show_nav && self.enabled {
             if prev_enabled {
                 root = root.child(make_overlay_nav(false));
             }

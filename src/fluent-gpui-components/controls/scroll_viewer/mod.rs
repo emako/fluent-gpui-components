@@ -1,12 +1,239 @@
+mod annotated;
+pub use annotated::*;
+mod presenter;
+pub use presenter::*;
+mod anchor;
+mod zoom;
+pub use anchor::ScrollAnchorCandidate;
+use anchor::{Anchors, ChooseAnchor};
 use gpui::{
     AnyElement, App, ElementId, InteractiveElement, IntoElement, MouseMoveEvent, ParentElement,
     RenderOnce, ScrollDelta, ScrollEvent, ScrollHandle, StatefulInteractiveElement, Styled, Window,
     div, px,
 };
+use std::{cell::Cell, rc::Rc};
+use zoom::{Pivot, ZoomChild};
 
 use crate::motion::{FluentAnimator, SCROLL_EDGE_HOVER_PX, SCROLLBAR_SMALL_CHANGE, anim_key};
 
 use crate::controls::scroll_bar::scroll_bar;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ScrollBarVisibility {
+    Disabled,
+    Hidden,
+    #[default]
+    Auto,
+    Visible,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ScrollMode {
+    Disabled,
+    #[default]
+    Enabled,
+    Auto,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SnapPointsAlignment {
+    #[default]
+    Near,
+    Center,
+    Far,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SnapPointsType {
+    None,
+    Optional,
+    OptionalSingle,
+    #[default]
+    Mandatory,
+    MandatorySingle,
+}
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ZoomMode {
+    #[default]
+    Disabled,
+    Enabled,
+}
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ScrollViewState {
+    pub horizontal_offset: f32,
+    pub vertical_offset: f32,
+    pub viewport_width: f32,
+    pub viewport_height: f32,
+    pub extent_width: f32,
+    pub extent_height: f32,
+    pub zoom_factor: f32,
+    pub is_intermediate: bool,
+    pub computed_horizontal_scroll_bar_visibility: bool,
+    pub computed_vertical_scroll_bar_visibility: bool,
+}
+impl ScrollViewState {
+    pub fn scrollable_width(self) -> f32 {
+        (self.extent_width - self.viewport_width).max(0.)
+    }
+    pub fn scrollable_height(self) -> f32 {
+        (self.extent_height - self.viewport_height).max(0.)
+    }
+}
+#[derive(Clone, Copy, Default)]
+struct Request {
+    x: Option<f32>,
+    y: Option<f32>,
+    zoom: Option<f32>,
+}
+
+/// The handle stores positive logical offsets. GPUI's negative offset convention
+/// stays inside the view. Pending requests are applied after layout has real bounds.
+#[derive(Clone, Default)]
+pub struct ScrollViewerHandle {
+    anchors: Anchors,
+    manipulating: Rc<Cell<bool>>,
+    input_revision: Rc<Cell<u64>>,
+    completing: Rc<Cell<bool>>,
+    zoom_target: Rc<Cell<Option<f32>>>,
+    pivot: Rc<Cell<Option<Pivot>>>,
+    view: Rc<Cell<ScrollViewState>>,
+    request: Rc<Cell<Option<Request>>>,
+}
+impl ScrollViewerHandle {
+    pub fn anchor_candidate(
+        &self,
+        key: impl Into<gpui::SharedString>,
+        element: impl IntoElement,
+    ) -> AnyElement {
+        self.anchors.marker(key.into(), element)
+    }
+    pub fn current_anchor(&self) -> Option<gpui::SharedString> {
+        self.anchors.current()
+    }
+    pub fn scroll_to_horizontal_offset(&self, x: f32, w: &mut Window) {
+        self.change_view(Some(x), None, None, w)
+    }
+    pub fn scroll_to_vertical_offset(&self, y: f32, w: &mut Window) {
+        self.change_view(None, Some(y), None, w)
+    }
+    pub fn view(&self) -> ScrollViewState {
+        self.view.get()
+    }
+    fn take_control(&self) {
+        self.input_revision
+            .set(self.input_revision.get().wrapping_add(1));
+    }
+    pub fn change_view(&self, x: Option<f32>, y: Option<f32>, zoom: Option<f32>, w: &mut Window) {
+        let x = x.filter(|v| v.is_finite());
+        let y = y.filter(|v| v.is_finite());
+        let zoom = zoom.filter(|v| v.is_finite() && *v > 0.);
+        if x.is_none() && y.is_none() && zoom.is_none() {
+            return;
+        }
+        self.take_control();
+        self.pivot.set(None);
+        let old = self.request.get().unwrap_or_default();
+        self.request.set(Some(Request {
+            x: x.or(old.x),
+            y: y.or(old.y),
+            zoom: zoom.or(old.zoom),
+        }));
+        w.refresh()
+    }
+    pub fn scroll_to(&self, x: f32, y: f32, w: &mut Window) {
+        self.change_view(Some(x), Some(y), None, w);
+    }
+    pub fn zoom_to(&self, zoom: f32, w: &mut Window) {
+        self.change_view(None, None, Some(zoom), w);
+    }
+    pub fn invalidate_scroll_info(&self, w: &mut Window) {
+        w.refresh();
+    }
+}
+
+#[derive(Clone, Default)]
+struct Snap {
+    points: Vec<f32>,
+    align: SnapPointsAlignment,
+    kind: SnapPointsType,
+}
+impl Snap {
+    fn fit(&self, value: f32, viewport: f32, limit: f32) -> f32 {
+        let offset = match self.align {
+            SnapPointsAlignment::Near => 0.,
+            SnapPointsAlignment::Center => viewport / 2.,
+            SnapPointsAlignment::Far => viewport,
+        };
+        let value = value.clamp(0., limit);
+        if self.kind == SnapPointsType::None {
+            return value;
+        }
+        let closest = self
+            .points
+            .iter()
+            .filter(|n| n.is_finite())
+            .map(|n| (n - offset).clamp(0., limit))
+            .min_by(|a, b| ((a - value).abs()).total_cmp(&(b - value).abs()))
+            .unwrap_or(value);
+        let optional = matches!(
+            self.kind,
+            SnapPointsType::Optional | SnapPointsType::OptionalSingle
+        );
+        if optional
+            && (closest - value).abs()
+                > if viewport == 0. {
+                    0.05
+                } else {
+                    (viewport * 0.1).clamp(4., 32.)
+                }
+        {
+            value
+        } else {
+            closest
+        }
+    }
+
+    fn step(&self, old: f32, delta: f32, viewport: f32, limit: f32) -> f32 {
+        if self.points.is_empty() || self.kind == SnapPointsType::None || delta == 0. {
+            return (old + delta).clamp(0., limit);
+        }
+        let single = matches!(
+            self.kind,
+            SnapPointsType::OptionalSingle | SnapPointsType::MandatorySingle
+        );
+        let align = match self.align {
+            SnapPointsAlignment::Near => 0.,
+            SnapPointsAlignment::Center => 0.5,
+            SnapPointsAlignment::Far => 1.,
+        };
+        let adjacent = self
+            .points
+            .iter()
+            .filter(|p| p.is_finite())
+            .map(|p| (p - viewport * align).clamp(0., limit))
+            .filter(|p| (*p - old) * delta > 0. && (*p - old).abs() > 0.0001)
+            .min_by(|a, b| (a - old).abs().total_cmp(&(b - old).abs()));
+        let desired = if single && let Some(next) = adjacent {
+            (old + delta).clamp(old.min(next), old.max(next))
+        } else {
+            old + delta
+        };
+        let closest = self.fit(desired, viewport, limit);
+        if (closest - old) * delta > 0.
+            || matches!(
+                self.kind,
+                SnapPointsType::Optional | SnapPointsType::OptionalSingle
+            )
+        {
+            closest
+        } else {
+            adjacent.unwrap_or(old)
+        }
+    }
+}
+
+type Manipulation = Rc<dyn Fn(&mut Window, &mut App)>;
+type ViewCallback = Rc<dyn Fn(ScrollViewState, &mut Window, &mut App)>;
 
 /// WinUI 3 `ScrollViewer` ported 1:1 from `vendor/fluxent`:
 /// - `160ms` cubic ease-out (`1 - (1 - t)^3`) smooth wheel scrolling with mid-flight retargeting
@@ -19,6 +246,31 @@ use crate::controls::scroll_bar::scroll_bar;
 ///   `1 - exp(-dt * 16.0)`.
 #[derive(IntoElement)]
 pub struct ScrollViewer {
+    control: Option<ScrollViewerHandle>,
+    bars: [ScrollBarVisibility; 2],
+    snap: [Snap; 2],
+    zoom_snap: Snap,
+    zoom_mode: Option<ZoomMode>,
+    zoom_chain: bool,
+    zoom_inertia: bool,
+    ratios: [Option<f32>; 2],
+    anchor_request: Option<ChooseAnchor>,
+    started: Option<Manipulation>,
+    completed: Option<Manipulation>,
+    zoom_range: (f32, f32),
+    zoom_content: Option<Box<dyn FnOnce(f32) -> AnyElement>>,
+    changing: Option<ViewCallback>,
+    changed: Option<ViewCallback>,
+    chain: [bool; 2],
+    rails: [bool; 2],
+    inertia: bool,
+    focus_scroll: bool,
+    render_outside: bool,
+    reduce_viewport: bool,
+    defer_thumb: bool,
+    top: Option<AnyElement>,
+    left: Option<AnyElement>,
+    corner: Option<AnyElement>,
     id: ElementId,
     vertical: bool,
     horizontal: bool,
@@ -37,6 +289,31 @@ impl ScrollViewer {
         Self {
             id: id.into(),
             vertical: true,
+            control: None,
+            bars: [ScrollBarVisibility::Auto; 2],
+            snap: Default::default(),
+            zoom_snap: Default::default(),
+            zoom_mode: None,
+            zoom_chain: true,
+            zoom_inertia: false,
+            ratios: [None, None],
+            anchor_request: None,
+            started: None,
+            completed: None,
+            zoom_range: (0.1, 10.),
+            zoom_content: None,
+            changing: None,
+            changed: None,
+            chain: [true; 2],
+            rails: [false; 2],
+            inertia: true,
+            focus_scroll: true,
+            render_outside: false,
+            reduce_viewport: false,
+            defer_thumb: false,
+            top: None,
+            left: None,
+            corner: None,
             horizontal: false,
             fill: true,
             flex_1: false,
@@ -49,6 +326,179 @@ impl ScrollViewer {
         }
     }
 
+    pub fn handle(mut self, handle: ScrollViewerHandle) -> Self {
+        self.control = Some(handle);
+        self
+    }
+    pub fn horizontal_scroll_bar_visibility(mut self, value: ScrollBarVisibility) -> Self {
+        self.bars[0] = value;
+        self
+    }
+    pub fn vertical_scroll_bar_visibility(mut self, value: ScrollBarVisibility) -> Self {
+        self.bars[1] = value;
+        self
+    }
+    pub fn horizontal_scroll_mode(self, mode: ScrollMode) -> Self {
+        self.horizontal(mode != ScrollMode::Disabled)
+    }
+    pub fn vertical_scroll_mode(self, mode: ScrollMode) -> Self {
+        self.vertical(mode != ScrollMode::Disabled)
+    }
+    pub fn horizontal_snap_points(mut self, points: impl IntoIterator<Item = f32>) -> Self {
+        self.snap[0].points = points.into_iter().collect();
+        self
+    }
+    pub fn vertical_snap_points(mut self, points: impl IntoIterator<Item = f32>) -> Self {
+        self.snap[1].points = points.into_iter().collect();
+        self
+    }
+    pub fn horizontal_snap_points_alignment(mut self, a: SnapPointsAlignment) -> Self {
+        self.snap[0].align = a;
+        self
+    }
+    pub fn vertical_snap_points_alignment(mut self, a: SnapPointsAlignment) -> Self {
+        self.snap[1].align = a;
+        self
+    }
+    pub fn horizontal_snap_points_type(mut self, kind: SnapPointsType) -> Self {
+        self.snap[0].kind = kind;
+        self
+    }
+    pub fn vertical_snap_points_type(mut self, kind: SnapPointsType) -> Self {
+        self.snap[1].kind = kind;
+        self
+    }
+    pub fn zoom_snap_points_type(mut self, kind: SnapPointsType) -> Self {
+        self.zoom_snap.kind = kind;
+        self
+    }
+    pub fn horizontal_anchor_ratio(mut self, v: f32) -> Self {
+        self.ratios[0] = v.is_finite().then_some(v.clamp(0., 1.));
+        self
+    }
+    pub fn vertical_anchor_ratio(mut self, v: f32) -> Self {
+        self.ratios[1] = v.is_finite().then_some(v.clamp(0., 1.));
+        self
+    }
+    pub fn on_anchor_requested(
+        mut self,
+        f: impl Fn(&[ScrollAnchorCandidate]) -> Option<gpui::SharedString> + 'static,
+    ) -> Self {
+        self.anchor_request = Some(Rc::new(f));
+        self
+    }
+    /// Enable Ctrl+wheel and pinch. Zoom gestures default to off for ordinary
+    /// children and on for zoom_content. Programmatic change_view works in both modes.
+    pub fn zoom_mode(mut self, mode: ZoomMode) -> Self {
+        self.zoom_mode = Some(mode);
+        self
+    }
+    pub fn zoom_chaining_enabled(mut self, v: bool) -> Self {
+        self.zoom_chain = v;
+        self
+    }
+    pub fn zoom_inertia_enabled(mut self, v: bool) -> Self {
+        self.zoom_inertia = v;
+        self
+    }
+    pub fn on_direct_manipulation_started(
+        mut self,
+        f: impl Fn(&mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.started = Some(Rc::new(f));
+        self
+    }
+    pub fn on_direct_manipulation_completed(
+        mut self,
+        f: impl Fn(&mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.completed = Some(Rc::new(f));
+        self
+    }
+    pub fn horizontal_scroll_chaining(mut self, enabled: bool) -> Self {
+        self.chain[0] = enabled;
+        self
+    }
+    pub fn vertical_scroll_chaining(mut self, enabled: bool) -> Self {
+        self.chain[1] = enabled;
+        self
+    }
+    pub fn horizontal_rail_enabled(mut self, enabled: bool) -> Self {
+        self.rails[0] = enabled;
+        self
+    }
+    pub fn vertical_rail_enabled(mut self, enabled: bool) -> Self {
+        self.rails[1] = enabled;
+        self
+    }
+    pub fn scroll_inertia_enabled(mut self, enabled: bool) -> Self {
+        self.inertia = enabled;
+        self
+    }
+    pub fn deferred_scrolling_enabled(mut self, enabled: bool) -> Self {
+        self.defer_thumb = enabled;
+        self
+    }
+    pub fn bring_into_view_on_focus_change(mut self, enabled: bool) -> Self {
+        self.focus_scroll = enabled;
+        self
+    }
+    pub fn reduce_viewport_for_core_input_view_occlusions(mut self, enabled: bool) -> Self {
+        self.reduce_viewport = enabled;
+        self
+    }
+    pub fn can_content_render_outside_bounds(mut self, enabled: bool) -> Self {
+        self.render_outside = enabled;
+        self
+    }
+    pub fn top_header(mut self, el: impl IntoElement) -> Self {
+        self.top = Some(el.into_any_element());
+        self
+    }
+    pub fn left_header(mut self, el: impl IntoElement) -> Self {
+        self.left = Some(el.into_any_element());
+        self
+    }
+    pub fn top_left_header(mut self, el: impl IntoElement) -> Self {
+        self.corner = Some(el.into_any_element());
+        self
+    }
+    pub fn zoom_range(mut self, min: f32, max: f32) -> Self {
+        let min = if min.is_finite() { min.max(0.01) } else { 0.1 };
+        self.zoom_range = (
+            min,
+            if max.is_finite() {
+                max.max(min)
+            } else {
+                10f32.max(min)
+            },
+        );
+        self
+    }
+    pub fn zoom_snap_points(mut self, points: impl IntoIterator<Item = f32>) -> Self {
+        self.zoom_snap.points = points.into_iter().filter(|v| *v > 0.).collect();
+        self
+    }
+    /// Rebuild at the requested scale so layout, hit testing, and text all
+    /// agree. No window-wide DPI changes or post-paint bitmap scaling.
+    pub fn zoom_content<E: IntoElement>(mut self, render: impl FnOnce(f32) -> E + 'static) -> Self {
+        self.zoom_content = Some(Box::new(move |z| render(z).into_any_element()));
+        self
+    }
+    pub fn on_view_changing(
+        mut self,
+        f: impl Fn(ScrollViewState, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.changing = Some(Rc::new(f));
+        self
+    }
+    pub fn on_view_changed(
+        mut self,
+        f: impl Fn(ScrollViewState, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.changed = Some(Rc::new(f));
+        self
+    }
     pub fn vertical(mut self, vertical: bool) -> Self {
         self.vertical = vertical;
         self
@@ -99,6 +549,8 @@ impl ScrollViewer {
         self
     }
 
+    /// Children expressed in rem units and their hitboxes scale locally.
+    /// For absolute-pixel dimensions use zoom_content to rebuild them.
     pub fn child(mut self, el: impl IntoElement) -> Self {
         self.child = Some(el.into_any_element());
         self
@@ -144,52 +596,320 @@ impl RenderOnce for ScrollViewer {
 
         let _ = FluentAnimator::step_scroll(skey, window, cx);
 
-        let allow_x = self.horizontal;
-        let allow_y = self.vertical;
+        let allow_x = self.horizontal && self.bars[0] != ScrollBarVisibility::Disabled;
+        let allow_y = self.vertical && self.bars[1] != ScrollBarVisibility::Disabled;
+        let control = self.control.unwrap_or_else(|| {
+            window
+                .use_keyed_state(("scroll-info", skey), cx, |_, _| {
+                    ScrollViewerHandle::default()
+                })
+                .read(cx)
+                .clone()
+        });
+        let zoomable = self.zoom_content.is_some() || self.child.is_some();
+        let input_zoom = zoomable
+            && self.zoom_mode.map_or(self.zoom_content.is_some(), |mode| {
+                mode == ZoomMode::Enabled
+            });
+        let requested = control
+            .request
+            .get()
+            .and_then(|r| r.zoom)
+            .or(control.zoom_target.get())
+            .unwrap_or(1.);
+        let target = if zoomable {
+            self.zoom_snap
+                .fit(requested, 0., self.zoom_range.1)
+                .clamp(self.zoom_range.0, self.zoom_range.1)
+        } else {
+            1.
+        };
+        control.zoom_target.set(Some(target));
+        // Rebase the zoom tween during presenter-driven moves as well.
+        // Otherwise an old inertial target can pull the view back on the next frame.
+        let explicit_zoom = control.request.get().is_some_and(|r| r.zoom.is_some());
+        let zoom = if zoomable && (self.zoom_inertia || explicit_zoom) {
+            let key = anim_key(&ElementId::Name(format!("{id_str}-zoom").into()));
+            FluentAnimator::step_scalar(
+                key,
+                target,
+                if self.zoom_inertia { 0.160 } else { 0. },
+                crate::motion::Easing::OutCubic,
+                window,
+                cx,
+            )
+        } else {
+            target
+        };
+        control.anchors.begin();
+        let layout_handle = handle.clone();
+        let wheel_handle = handle.clone();
+        let requested_view = control.clone();
+        let [sx, sy] = self.snap;
+        let wheel_x = sx.clone();
+        let wheel_y = sy.clone();
+        let capture = move |_: Vec<gpui::Bounds<gpui::Pixels>>, w: &mut Window, cx: &mut App| {
+            let b = layout_handle.bounds();
+            let vw = f32::from(b.size.width);
+            let vh = f32::from(b.size.height);
+            if vw <= 0. || vh <= 0. {
+                return;
+            }
+            let max = layout_handle.max_offset();
+            let mx = f32::from(max.x).max(0.);
+            let my = f32::from(max.y).max(0.);
+            let req = requested_view.request.take().unwrap_or_default();
+            let pivot = requested_view.pivot.get();
+            if (zoom - target).abs() <= 0.0001 {
+                requested_view.pivot.set(None);
+            }
+            let desired = [
+                req.x
+                    .map(|x| sx.fit(x, vw, mx))
+                    .or_else(|| pivot.map(|p| p.offset(0, zoom, mx)))
+                    .filter(|_| allow_x),
+                req.y
+                    .map(|y| sy.fit(y, vh, my))
+                    .or_else(|| pivot.map(|p| p.offset(1, zoom, my)))
+                    .filter(|_| allow_y),
+            ];
+            let ratios = [
+                self.ratios[0].filter(|_| allow_x),
+                self.ratios[1].filter(|_| allow_y),
+            ];
+            let [x, y] = requested_view.anchors.arrange(
+                b,
+                layout_handle.offset(),
+                desired,
+                ratios,
+                self.anchor_request.as_ref(),
+            );
+            if x.is_some() || y.is_some() {
+                FluentAnimator::scroll_set_immediate(skey, x, y, w, cx);
+                w.request_animation_frame();
+            }
+            let offset = layout_handle.offset();
+            let motion = FluentAnimator::global(cx).scrolls.get(&skey);
+            let moving = requested_view.manipulating.get()
+                || (zoom - target).abs() > 0.0001
+                || motion.is_some_and(|m| {
+                    m.wheel_active || m.dragging || m.inc_pressed || m.dec_pressed
+                });
+            let visible = |i: usize, allowed: bool, extent: f32| {
+                allowed
+                    && match self.bars[i] {
+                        ScrollBarVisibility::Visible => true,
+                        ScrollBarVisibility::Auto => extent > 0.,
+                        _ => false,
+                    }
+            };
+            let view = ScrollViewState {
+                horizontal_offset: -f32::from(offset.x),
+                vertical_offset: -f32::from(offset.y),
+                viewport_width: vw,
+                viewport_height: vh,
+                extent_width: vw + mx,
+                extent_height: vh + my,
+                zoom_factor: zoom,
+                is_intermediate: moving,
+                computed_horizontal_scroll_bar_visibility: visible(0, allow_x, mx),
+                computed_vertical_scroll_bar_visibility: visible(1, allow_y, my),
+            };
+            let prev = requested_view.view.replace(view);
+            let ended = !moving && requested_view.completing.replace(false);
+            if ended && let Some(cb) = self.completed.clone() {
+                w.defer(cx, move |w, cx| cb(w, cx))
+            }
+            if view == prev {
+                return;
+            }
+            let updating = self.changing.clone();
+            let settled = self.changed.clone();
+            if updating.is_some() || settled.is_some() {
+                w.defer(cx, move |w, cx| {
+                    if let Some(f) = updating {
+                        f(view, w, cx);
+                    }
+                    if !moving && let Some(f) = settled {
+                        f(view, w, cx);
+                    }
+                });
+            }
+        };
 
+        let wheel_control = control.clone();
+        let gesture_control = control.clone();
+        let phase = move |phase: gpui::TouchPhase, w: &mut Window, cx: &mut App| match phase {
+            gpui::TouchPhase::Started => {
+                if !gesture_control.manipulating.replace(true) {
+                    gesture_control.take_control();
+                    gesture_control.completing.set(false);
+                    if let Some(cb) = &self.started {
+                        cb(w, cx);
+                    }
+                    w.refresh();
+                }
+            }
+            gpui::TouchPhase::Ended | gpui::TouchPhase::Cancelled
+                if gesture_control.manipulating.replace(false) =>
+            {
+                gesture_control.completing.set(true);
+                w.refresh();
+            }
+            _ => {}
+        };
+        let pinch_phase = phase.clone();
+        let zoom_handle = handle.clone();
+        let zoom_input =
+            move |delta: f32, position: gpui::Point<gpui::Pixels>, w: &mut Window, cx: &mut App| {
+                if !input_zoom || !delta.is_finite() || delta == 0. {
+                    return;
+                }
+                let current = control.zoom_target.get().unwrap_or(zoom);
+                let next = self
+                    .zoom_snap
+                    .step(current, current * delta, 0., self.zoom_range.1)
+                    .clamp(self.zoom_range.0, self.zoom_range.1);
+                if (next - current).abs() > 0.0001 {
+                    control.zoom_to(next, w);
+                    control.pivot.set(Some(Pivot::new(
+                        position,
+                        zoom_handle.bounds(),
+                        zoom_handle.offset(),
+                        zoom,
+                    )));
+                    cx.stop_propagation();
+                } else if !self.zoom_chain {
+                    cx.stop_propagation();
+                }
+            };
+        let pinch = zoom_input.clone();
         let focus_scroll = handle.clone();
         let mut content_wrap = div()
             .on_children_prepainted(move |children, window, cx| {
                 let Some(target) = window.take_autoscroll() else {
                     return;
                 };
-                if !allow_y || !children.iter().any(|b| b.contains(&target.center())) {
+                if !self.focus_scroll
+                    || !(allow_x || allow_y)
+                    || !children.iter().any(|b| b.contains(&target.center()))
+                {
                     window.request_autoscroll(target);
                     return;
                 }
                 let viewport = focus_scroll.bounds();
-                let above = target.top() - viewport.top() - px(4.0);
-                let below = target.bottom() - viewport.bottom() + px(4.0);
-                let delta = if above < px(0.0) {
-                    above
-                } else {
-                    below.max(px(0.0))
-                };
-                if delta != px(0.0) {
-                    let y = f32::from(delta - focus_scroll.offset().y);
-                    FluentAnimator::scroll_set_immediate(skey, None, Some(y), window, cx);
+                let adjust =
+                    |near: gpui::Pixels, far: gpui::Pixels, old: gpui::Pixels, allowed: bool| {
+                        let delta = if near < px(0.) { near } else { far.max(px(0.)) };
+                        (allowed && delta != px(0.)).then_some(f32::from(delta - old))
+                    };
+                let x = adjust(
+                    target.left() - viewport.left() - px(4.),
+                    target.right() - viewport.right() + px(4.),
+                    focus_scroll.offset().x,
+                    allow_x,
+                );
+                let y = adjust(
+                    target.top() - viewport.top() - px(4.),
+                    target.bottom() - viewport.bottom() + px(4.),
+                    focus_scroll.offset().y,
+                    allow_y,
+                );
+                if x.is_some() || y.is_some() {
+                    FluentAnimator::scroll_set_immediate(skey, x, y, window, cx);
                     // The current frame already laid out its children at the old offset.
                     window.request_animation_frame();
                 }
             })
             .w_full()
             .min_h_full()
+            .on_pinch(move |ev, window, cx| {
+                if input_zoom {
+                    pinch_phase(ev.phase, window, cx);
+                    if ev.phase != gpui::TouchPhase::Cancelled {
+                        pinch(ev.delta, ev.position, window, cx);
+                    }
+                }
+            })
             .on_scroll(move |ev: &ScrollEvent, window, cx| {
-                let (dx, dy, smooth) = scroll_event_delta(ev, allow_x, allow_y);
-                if FluentAnimator::scroll_wheel(skey, dx, dy, smooth, allow_x, allow_y, window, cx)
+                phase(ev.touch_phase, window, cx);
+                if ev.touch_phase == gpui::TouchPhase::Cancelled {
+                    return;
+                }
+                let (mut dx, mut dy, smooth) = scroll_event_delta(ev, allow_x, allow_y);
+                if input_zoom && ev.modifiers.control {
+                    let delta = dx + dy;
+                    if delta != 0. {
+                        zoom_input(
+                            if delta < 0. { 0.1 } else { 1. / 1.1 - 1. },
+                            ev.position,
+                            window,
+                            cx,
+                        );
+                    }
+                    return;
+                }
+                if self.rails[0] && dx.abs() > dy.abs() {
+                    dy = 0.;
+                }
+                if self.rails[1] && dy.abs() > dx.abs() {
+                    dx = 0.;
+                }
+                let offset = wheel_handle.offset();
+                let viewport = wheel_handle.bounds().size;
+                let max = wheel_handle.max_offset();
+                let snap = |policy: &Snap,
+                            offset: gpui::Pixels,
+                            vp: gpui::Pixels,
+                            limit: gpui::Pixels,
+                            d: f32| {
+                    if d == 0. || policy.points.is_empty() || policy.kind == SnapPointsType::None {
+                        return d;
+                    }
+                    let old = -f32::from(offset);
+                    policy.step(old, d, vp.into(), limit.into()) - old
+                };
+                let block = (!self.chain[0] && dx != 0.) || (!self.chain[1] && dy != 0.);
+                dx = snap(&wheel_x, offset.x, viewport.width, max.x, dx);
+                dy = snap(&wheel_y, offset.y, viewport.height, max.y, dy);
+                if FluentAnimator::scroll_wheel(
+                    skey,
+                    dx,
+                    dy,
+                    smooth && self.inertia,
+                    allow_x,
+                    allow_y,
+                    window,
+                    cx,
+                ) || block
                 {
+                    wheel_control.take_control();
                     cx.stop_propagation();
                 }
             });
 
+        // Let the child determine horizontal content extent when horizontal
+        // scrolling is enabled. A fixed full-width wrapper hides wider children.
+        if allow_x {
+            content_wrap = content_wrap.w_auto().min_w_full().flex_shrink_0();
+        }
         if self.pad_x > 0.0 {
             content_wrap = content_wrap.px(px(self.pad_x));
         }
         if self.pad_y > 0.0 {
             content_wrap = content_wrap.py(px(self.pad_y));
         }
-        if let Some(child) = self.child {
-            content_wrap = content_wrap.child(child);
+        if let Some(render) = self.zoom_content {
+            content_wrap = content_wrap.child(render(zoom));
+        } else if let Some(child) = self.child {
+            content_wrap = if zoom == 1. {
+                content_wrap.child(child)
+            } else {
+                content_wrap.child(ZoomChild {
+                    rem: window.rem_size() * zoom,
+                    child,
+                })
+            };
         }
 
         let mut viewport = div()
@@ -197,6 +917,9 @@ impl RenderOnce for ScrollViewer {
             .track_scroll(&handle)
             .child(content_wrap);
 
+        if allow_x {
+            viewport = viewport.flex().flex_row().items_start();
+        }
         if allow_x && allow_y {
             viewport = viewport.overflow_scroll();
         } else if allow_y {
@@ -213,11 +936,24 @@ impl RenderOnce for ScrollViewer {
             viewport = viewport.size_full();
         }
 
+        if self.reduce_viewport {
+            let visible = window.fully_visible_bounds();
+            let previous = handle.bounds();
+            let top = previous.top().max(visible.top());
+            let left = previous.left().max(visible.left());
+            viewport = viewport
+                .max_h((visible.bottom() - top).max(px(0.)))
+                .max_w((visible.right() - left).max(px(0.)));
+            let first = window.use_keyed_state(("occlusion", skey), cx, |_, _| Cell::new(true));
+            if first.read(cx).replace(false) {
+                window.defer(cx, |w, _| w.refresh());
+            }
+        }
         let sh_edge = handle.clone();
         let mut root = div()
+            .on_children_prepainted(capture)
             .id(self.id)
             .relative()
-            .overflow_hidden()
             .on_mouse_move(move |ev: &MouseMoveEvent, window, cx| {
                 let b = sh_edge.bounds();
                 let mut edge = 0.0f32;
@@ -242,6 +978,9 @@ impl RenderOnce for ScrollViewer {
             })
             .child(viewport);
 
+        if !self.render_outside {
+            root = root.overflow_hidden();
+        }
         if self.flex_1 {
             root = root.flex_1().min_h_0().w_full();
         } else if let Some(h) = self.height {
@@ -254,26 +993,46 @@ impl RenderOnce for ScrollViewer {
             root = root.w_full();
         }
 
-        if allow_y {
+        if allow_y && self.bars[1] != ScrollBarVisibility::Hidden {
             root = root.child(
                 scroll_bar(ElementId::Name(format!("{id_str}-vbar").into()))
                     .horizontal(false)
                     .overlay(true)
+                    .always_visible(self.bars[1] == ScrollBarVisibility::Visible)
+                    .deferred_scrolling(self.defer_thumb)
                     .scroll_key(skey)
                     .scroll_handle(handle.clone(), 0.0, 0.0),
             );
         }
-        if allow_x {
+        if allow_x && self.bars[0] != ScrollBarVisibility::Hidden {
             root = root.child(
                 scroll_bar(ElementId::Name(format!("{id_str}-hbar").into()))
                     .horizontal(true)
                     .overlay(true)
+                    .always_visible(self.bars[0] == ScrollBarVisibility::Visible)
+                    .deferred_scrolling(self.defer_thumb)
                     .scroll_key(skey)
                     .scroll_handle(handle, 0.0, 0.0),
             );
         }
 
-        root
+        if self.top.is_none() && self.left.is_none() && self.corner.is_none() {
+            return root.into_any_element();
+        }
+        div()
+            .flex()
+            .flex_col()
+            .size_full()
+            .child(div().flex().children(self.corner).children(self.top))
+            .child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_h_0()
+                    .children(self.left)
+                    .child(div().flex_1().min_w_0().child(root)),
+            )
+            .into_any_element()
     }
 }
 

@@ -142,6 +142,7 @@ struct LoopingState {
     down_pressed: bool,
     repeat_gen: u64,
     last_prop_selected: Option<usize>,
+    pending_selection: Option<usize>,
     last_bounds: Option<Bounds<Pixels>>,
     keyboard_focus: bool,
     focus_handle: FocusHandle,
@@ -174,6 +175,7 @@ impl LoopingState {
             down_pressed: false,
             repeat_gen: 0,
             last_prop_selected: None,
+            pending_selection: None,
             last_bounds: None,
             keyboard_focus: false,
             focus_handle: cx.focus_handle(),
@@ -182,7 +184,13 @@ impl LoopingState {
 
     fn metrics(&self) -> LoopingMetrics {
         let slots = if self.should_loop {
-            FLUX_LOOPING_PANEL_SLOTS
+            // Keep at least one complete lap on both sides of a centered
+            // item. A fixed 1001 slots cannot represent all long sources.
+            i32::try_from(self.item_count)
+                .unwrap_or(i32::MAX)
+                .saturating_mul(3)
+                .saturating_add(1)
+                .max(FLUX_LOOPING_PANEL_SLOTS)
         } else {
             self.item_count.max(1) as i32
         };
@@ -194,6 +202,7 @@ impl LoopingState {
     }
 
     fn jump_to_index(&mut self, index: usize) {
+        self.pending_selection = None;
         if self.item_count == 0 {
             self.selected = 0;
             self.midpoint = 0;
@@ -256,7 +265,11 @@ impl LoopingState {
             self.anim_active = false;
             self.scroll_y = target;
             self.normalize();
-            return self.settle();
+            // Pointer, wheel and repeat paths settle synchronously when
+            // reduced motion is enabled. Deliver the result at the next draw.
+            let changed = self.settle();
+            self.pending_selection = changed.or(self.pending_selection);
+            return changed;
         }
         if (target - self.scroll_y).abs() < 0.01 && !self.anim_active {
             return None;
@@ -463,11 +476,23 @@ pub(crate) fn looping_target_index(key: u64, cx: &App) -> Option<usize> {
     Some(looping_mod(visual, st.item_count))
 }
 
-/// WinUI 3 `LoopingSelector` vertical wheel selector.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct LoopingSelectorItemState {
+    pub selected: bool,
+    pub hovered: bool,
+    pub pressed: bool,
+    pub enabled: bool,
+}
+type WheelTemplate =
+    Box<dyn Fn(usize, &SharedString, LoopingSelectorItemState) -> gpui::AnyElement>;
+
+/// WinUI 3 vertical wheel selector.
 #[derive(IntoElement)]
 pub struct LoopingSelector {
     id: ElementId,
     items: Vec<SharedString>,
+    labels: Option<Vec<SharedString>>,
+    template: Option<WheelTemplate>,
     selected: usize,
     width: f32,
     height: f32,
@@ -477,6 +502,7 @@ pub struct LoopingSelector {
     accent: bool,
     left_aligned: bool,
     on_select: Option<IndexCallback>,
+    item_event: Option<IndexCallback>,
     on_key_intercept: Option<KeyInterceptCallback>,
 }
 
@@ -495,6 +521,8 @@ impl LoopingSelector {
         Self {
             id: id.into(),
             items: list,
+            labels: None,
+            template: None,
             selected: sel,
             width: 140.0,
             height: 200.0,
@@ -504,10 +532,54 @@ impl LoopingSelector {
             accent: false,
             left_aligned: false,
             on_select: None,
+            item_event: None,
             on_key_intercept: None,
         }
     }
 
+    pub fn selected_item(mut self, label: &str) -> Self {
+        if let Some(index) = self.items.iter().position(|item| item.as_ref() == label) {
+            self.selected = index;
+        }
+        self
+    }
+    pub fn item_width(self, width: f32) -> Self {
+        self.width(width)
+    }
+    /// Format both the selected and unselected versions of each wheel label.
+    pub fn item_template(mut self, f: impl Fn(usize, &SharedString) -> SharedString) -> Self {
+        self.labels = Some(
+            self.items
+                .iter()
+                .enumerate()
+                .map(|(i, item)| f(i, item))
+                .collect(),
+        );
+        self
+    }
+    /// Build only the visible wheel cells. A looping wheel can display the
+    /// same item more than once. The callback always receives the original value.
+    pub fn item_element_template<E: IntoElement>(
+        mut self,
+        f: impl Fn(usize, &SharedString, LoopingSelectorItemState) -> E + 'static,
+    ) -> Self {
+        self.template = Some(Box::new(move |i, item, state| {
+            f(i, item, state).into_any_element()
+        }));
+        self
+    }
+    pub fn on_selection_changed(
+        mut self,
+        f: impl Fn(usize, SharedString, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        let items = self.items.clone();
+        self.item_event = Some(Rc::new(move |i, w, cx| {
+            if let Some(item) = items.get(i) {
+                f(i, item.clone(), w, cx)
+            }
+        }));
+        self
+    }
     pub fn width(mut self, width: f32) -> Self {
         self.width = width;
         self
@@ -613,8 +685,9 @@ impl RenderOnce for LoopingSelector {
         let enabled = self.enabled;
         let accent = self.accent;
         let left_aligned = self.left_aligned;
-        let items = self.items;
-        let n = items.len();
+        let on_select =
+            crate::controls::callbacks::combine_indices(self.on_select, self.item_event);
+        let n = self.items.len();
         let width = self.width;
         let height = self.height;
         let item_height = self.item_height;
@@ -623,7 +696,7 @@ impl RenderOnce for LoopingSelector {
         let (focus_handle, needs_frame, settled_selection, snapshot) =
             LoopingStore::with_state(key, cx, |st| {
                 let count_changed = st.item_count != n;
-                let loop_changed = st.should_loop != should_loop;
+                let loop_changed = st.should_loop != should_loop || st.item_height != item_height;
                 st.item_count = n;
                 st.item_height = item_height;
                 st.viewport_h = height;
@@ -655,6 +728,9 @@ impl RenderOnce for LoopingSelector {
                 }
 
                 let (animating, newly_selected) = st.step(now, animate);
+                let newly_selected = newly_selected
+                    .or(st.pending_selection.take())
+                    .filter(|_| enabled);
                 if let Some(sel) = newly_selected {
                     st.last_prop_selected = Some(sel);
                 }
@@ -670,23 +746,107 @@ impl RenderOnce for LoopingSelector {
             FluentAnimator::schedule_frame(window, cx);
         }
 
-        if let Some(sel) = settled_selection {
-            if let Some(cb) = self.on_select.clone() {
-                window.defer(cx, move |w, cx| cb(sel, w, cx));
-            }
+        if let Some(sel) = settled_selection
+            && let Some(cb) = on_select.clone()
+        {
+            window.defer(cx, move |w, cx| cb(sel, w, cx));
         }
 
         let focused = focus_handle.is_focused(window);
         let fh_down = focus_handle.clone();
-        let on_select_key = self.on_select.clone();
+        let on_select_key = on_select;
         let on_key_intercept = self.on_key_intercept;
-        let paint_items = items;
+        let custom = self.template.is_some();
+        let layer = self.template.filter(|_| n > 0).map(|template| {
+            let m = snapshot.metrics();
+            let first = m.first_visible(snapshot.scroll_y);
+            let margin = LOOP_ITEM_MARGIN_X + LOOP_ITEM_CONTENT_X;
+            let inset = if enabled && snapshot.pointer_inside {
+                FLUX_LOOPING_BUTTON_H.min(height * 0.5)
+            } else {
+                0.
+            };
+            let mut layer = div()
+                .absolute()
+                .left_0()
+                .right_0()
+                .top(px(inset))
+                .bottom(px(inset))
+                .overflow_hidden();
+            for visual in first..first.saturating_add(m.visible_count()) {
+                if visual < 0 || visual >= m.slots {
+                    continue;
+                }
+                let y = m.item_y(visual) - snapshot.scroll_y;
+                if y >= height - inset || y + m.item_height <= inset {
+                    continue;
+                }
+                let index = looping_mod(visual, n);
+                let selected = !snapshot.scrolling && visual == snapshot.midpoint;
+                let state = LoopingSelectorItemState {
+                    enabled,
+                    selected,
+                    hovered: enabled && !selected && snapshot.hover_visual == Some(visual),
+                    pressed: enabled && !selected && snapshot.pressed_visual == Some(visual),
+                };
+                let cell = div()
+                    .id(("wheel-cell", visual as usize))
+                    .absolute()
+                    .top(px(y - inset + LOOP_ITEM_MARGIN_Y))
+                    .left(px(margin))
+                    .right(px(margin))
+                    .h(px((m.item_height - 2. * LOOP_ITEM_MARGIN_Y).max(0.)))
+                    .overflow_hidden()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_color(if enabled {
+                        colors.text_primary
+                    } else {
+                        colors.text_disabled
+                    })
+                    .child(template(index, &self.items[index], state));
+                layer = layer.child(cell)
+            }
+            layer
+        });
+        let paint_items = self.labels.unwrap_or(self.items);
         let paint_colors = colors;
         let paint_st = snapshot;
 
-        div()
-            .id(self.id)
-            .track_focus(&focus_handle)
+        let mut root = div().id(self.id).relative().role(gpui::Role::SpinButton);
+        if let Some(value) = paint_items.get(paint_st.selected) {
+            root = root
+                .aria_value(value.clone())
+                .aria_numeric_value(paint_st.selected as f64)
+                .aria_min_numeric_value(0.)
+                .aria_max_numeric_value((n - 1) as f64)
+                .aria_numeric_value_step(1.);
+        }
+        if enabled && n > 0 {
+            for (action, delta) in [
+                (gpui::AccessibleAction::Increment, 1),
+                (gpui::AccessibleAction::Decrement, -1),
+                (gpui::AccessibleAction::SetValue, 0),
+            ] {
+                root = root.on_a11y_action(action, move |data, w, cx| {
+                    let now = FluentAnimator::global(cx).now();
+                    LoopingStore::with_state(key, cx, |s| {
+                        if delta != 0 {
+                            s.step_delta(delta, false, now);
+                        } else if let Some(gpui::accesskit::ActionData::NumericValue(v)) = data
+                            && v.is_finite()
+                        {
+                            s.go_to_index((v.round() as usize).min(n - 1), false, now);
+                        }
+                    });
+                    w.refresh()
+                });
+            }
+        } else {
+            root = root.a11y_synthetic_children(|tree| tree.parent_node().set_disabled());
+        }
+        root.track_focus(&focus_handle.clone().tab_stop(enabled && n > 0))
             .w(px(width))
             .h(px(height))
             .flex_shrink_0()
@@ -895,6 +1055,9 @@ impl RenderOnce for LoopingSelector {
                     };
                     if let Some(sel) = res {
                         st.keyboard_focus = true;
+                        if sel.is_some() {
+                            st.pending_selection = None;
+                        }
                         (true, sel)
                     } else {
                         (false, None)
@@ -932,13 +1095,8 @@ impl RenderOnce for LoopingSelector {
                         }
 
                         let m = LoopingMetrics {
-                            item_height: paint_st.item_height,
                             viewport_h: bh,
-                            slots: if paint_st.should_loop {
-                                FLUX_LOOPING_PANEL_SLOTS
-                            } else {
-                                paint_items.len() as i32
-                            },
+                            ..paint_st.metrics()
                         };
                         let first = m.first_visible(paint_st.scroll_y);
                         let count = m.visible_count();
@@ -989,6 +1147,9 @@ impl RenderOnce for LoopingSelector {
                                     );
                                 }
 
+                                if custom {
+                                    continue;
+                                }
                                 let text_rect = FRect::new(
                                     content.x + if left_aligned { 9.0 } else { 0.0 },
                                     content.y + 3.0,
@@ -1112,5 +1273,6 @@ impl RenderOnce for LoopingSelector {
                 )
                 .size_full(),
             )
+            .children(layer)
     }
 }

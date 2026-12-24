@@ -4,7 +4,10 @@
 //! - `src/controls/behavior/flux_calendar.c`
 //! - `src/controls/draw/flux_calendar_record.c`
 
-use std::collections::HashMap;
+mod appearance;
+use crate::{SelectionChanged, controls::selection::SelectionHandler};
+pub use appearance::*;
+use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
 
 use gpui::{
@@ -15,7 +18,7 @@ use gpui::{
 };
 
 use crate::controls::datetime::{
-    CalendarDate, FRect, WEEKDAY_SHORT, days_in_month, paint_fill_rounded, paint_focus_rect,
+    CalendarDate, CalendarIdentifier, FRect, WEEKDAY_SHORT, paint_fill_rounded, paint_focus_rect,
     paint_solid_caret, paint_stroke_rounded, paint_text_in_rect, scale_alpha,
 };
 use crate::motion::{
@@ -56,12 +59,13 @@ pub enum CalendarSelectionMode {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(usize)]
-enum CalView {
+pub enum CalendarViewDisplayMode {
     Month = 0,
     Year = 1,
     Decade = 2,
 }
 
+type CalView = CalendarViewDisplayMode;
 impl CalView {
     fn zoom_out(self) -> Option<Self> {
         match self {
@@ -112,7 +116,7 @@ fn cal_weekday_h() -> f32 {
 }
 
 #[inline]
-fn cal_desired_size() -> (f32, f32) {
+fn cal_desired_size(weeks: i32) -> (f32, f32) {
     let w = 2.0 * FLUX_CAL_BORDER + 4.0 + 7.0 * FLUX_CAL_DAY_CELL;
     let h = 2.0 * FLUX_CAL_BORDER
         + cal_row_h()
@@ -120,12 +124,12 @@ fn cal_desired_size() -> (f32, f32) {
         + 2.0
         + cal_weekday_h()
         + 2.0
-        + (FLUX_CAL_WEEKS as f32) * FLUX_CAL_DAY_CELL
+        + (weeks as f32) * FLUX_CAL_DAY_CELL
         + 2.0;
     (w, h)
 }
 
-fn cal_layout(view: CalView, w: f32, h: f32) -> CalendarGeom {
+fn cal_layout(view: CalView, w: f32, h: f32, dimensions: (i32, i32)) -> CalendarGeom {
     let inner = FRect::new(
         FLUX_CAL_BORDER,
         FLUX_CAL_BORDER,
@@ -166,11 +170,7 @@ fn cal_layout(view: CalView, w: f32, h: f32) -> CalendarGeom {
         (views.w - 4.0).max(0.0),
         (views.y + views.h - 2.0 - top).max(0.0),
     );
-    let (cols, rows) = if view == CalView::Month {
-        (7, FLUX_CAL_WEEKS)
-    } else {
-        (FLUX_CAL_YD_DIM, FLUX_CAL_YD_DIM)
-    };
+    let (cols, rows) = dimensions;
     let col_w = viewport.w / cols as f32;
     let row_h = viewport.h / rows as f32;
     CalendarGeom {
@@ -201,61 +201,66 @@ fn cal_cell_rect(g: &CalendarGeom, slot: i32, rowpos: f32) -> FRect {
 }
 
 #[inline]
-fn cal_item_rect(cell: FRect, view: CalView) -> FRect {
-    let m = if view == CalView::Month {
-        FLUX_CAL_DAY_MARGIN
-    } else {
-        FLUX_CAL_YD_MARGIN
-    };
-    cell.deflate(m, m)
-}
-
-#[inline]
-fn cal_units(view: CalView, a: CalendarDate, b: CalendarDate) -> i32 {
+fn cal_units(calendar: CalendarIdentifier, view: CalView, a: CalendarDate, b: CalendarDate) -> i32 {
     match view {
         CalView::Month => a.days_between(b),
-        CalView::Year => (b.year - a.year) * 12 + (b.month as i32 - a.month as i32),
-        CalView::Decade => b.year - a.year,
+        CalView::Year => calendar.months_between(a, b),
+        CalView::Decade => calendar.fields(b).year - calendar.fields(a).year,
     }
 }
-
-#[inline]
-fn cal_add_units(view: CalView, date: CalendarDate, n: i32) -> CalendarDate {
+fn cal_add_units(
+    calendar: CalendarIdentifier,
+    view: CalView,
+    date: CalendarDate,
+    n: i32,
+) -> CalendarDate {
     match view {
         CalView::Month => date.shift_days(n),
-        CalView::Year => date.shift_months(n),
-        CalView::Decade => date.shift_months(12 * n),
+        CalView::Year => calendar.shift_months(date, n),
+        CalView::Decade => calendar.shift_years(date, n),
     }
 }
-
-#[inline]
-fn cal_scope_first(view: CalView, date: CalendarDate) -> CalendarDate {
+fn cal_scope_first(
+    calendar: CalendarIdentifier,
+    view: CalView,
+    date: CalendarDate,
+) -> CalendarDate {
+    let y = calendar.fields(date).year;
     match view {
-        CalView::Month => CalendarDate::new(date.year, date.month, 1),
-        CalView::Year => CalendarDate::new(date.year, 1, 1),
-        CalView::Decade => CalendarDate::new((date.year / 10) * 10, 1, 1),
+        CalView::Month => calendar.first_month_day(date),
+        CalView::Year => calendar.to_gregorian(y, 1, 1).unwrap_or(date),
+        CalView::Decade => calendar
+            .to_gregorian(y.div_euclid(10) * 10, 1, 1)
+            .unwrap_or(date),
     }
 }
-
-#[inline]
-fn cal_scope_last(view: CalView, date: CalendarDate) -> CalendarDate {
-    match view {
-        CalView::Month => {
-            CalendarDate::new(date.year, date.month, days_in_month(date.year, date.month))
-        }
-        CalView::Year => CalendarDate::new(date.year, 12, 31),
-        CalView::Decade => CalendarDate::new((date.year / 10) * 10 + 9, 12, 31),
-    }
-}
-
-#[inline]
-fn cal_add_scopes(view: CalView, date: CalendarDate, n: i32) -> CalendarDate {
-    let months = match view {
-        CalView::Month => 1,
-        CalView::Year => 12,
-        CalView::Decade => 120,
+fn cal_scope_last(calendar: CalendarIdentifier, view: CalView, date: CalendarDate) -> CalendarDate {
+    let parts = calendar.fields(date);
+    let year = if view == CalView::Decade {
+        parts.year.div_euclid(10) * 10 + 9
+    } else {
+        parts.year
     };
-    date.shift_months(n * months)
+    let month = if view == CalView::Month {
+        parts.month
+    } else {
+        calendar.months_in_year(year)
+    };
+    calendar
+        .to_gregorian(year, month, calendar.days_in_month(year, month))
+        .unwrap_or(date)
+}
+fn cal_add_scopes(
+    calendar: CalendarIdentifier,
+    view: CalView,
+    date: CalendarDate,
+    n: i32,
+) -> CalendarDate {
+    match view {
+        CalView::Month => calendar.shift_months(date, n),
+        CalView::Year => calendar.shift_years(date, n),
+        CalView::Decade => calendar.shift_years(date, n * 10),
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -283,8 +288,15 @@ struct FrozenScope {
     last: i32,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 struct CalendarState {
+    calendar: CalendarIdentifier,
+    weeks: i32,
+    year_dims: (i32, i32),
+    last_display: Option<CalendarDate>,
+    last_view: Option<CalView>,
+    style: Rc<CalendarViewStyle>,
+    day_rules: std::rc::Weak<DayRules>,
     initialized: bool,
     min_date: CalendarDate,
     max_date: CalendarDate,
@@ -320,6 +332,13 @@ impl CalendarState {
         let max_date = CalendarDate::new(today.year + 100, 12, 31);
         Self {
             initialized: false,
+            calendar: Default::default(),
+            weeks: FLUX_CAL_WEEKS,
+            year_dims: (FLUX_CAL_YD_DIM, FLUX_CAL_YD_DIM),
+            last_display: None,
+            last_view: None,
+            style: Rc::new(CalendarViewStyle::default()),
+            day_rules: Default::default(),
             min_date,
             max_date,
             mode: CalendarSelectionMode::Single,
@@ -361,7 +380,7 @@ impl CalendarState {
 
     #[inline]
     fn size(&self, view: CalView) -> i32 {
-        (cal_units(view, self.min_date, self.max_date) + 1).max(1)
+        (cal_units(self.calendar, view, self.min_date, self.max_date) + 1).max(1)
     }
 
     #[inline]
@@ -375,20 +394,20 @@ impl CalendarState {
 
     #[inline]
     fn date_at(&self, view: CalView, index: i32) -> CalendarDate {
-        cal_add_units(view, self.min_date, index)
+        cal_add_units(self.calendar, view, self.min_date, index)
     }
 
     #[inline]
     fn index_of(&self, view: CalView, date: CalendarDate) -> i32 {
-        cal_units(view, self.min_date, date)
+        cal_units(self.calendar, view, self.min_date, date)
     }
 
     #[inline]
     fn dims(&self, view: CalView) -> (i32, i32) {
         if view == CalView::Month {
-            (7, FLUX_CAL_WEEKS)
+            (7, self.weeks)
         } else {
-            (FLUX_CAL_YD_DIM, FLUX_CAL_YD_DIM)
+            self.year_dims
         }
     }
 
@@ -446,23 +465,23 @@ impl CalendarState {
         first: CalendarDate,
         last: CalendarDate,
     ) -> (CalendarDate, CalendarDate) {
-        let a0 = cal_scope_first(view, first);
-        let a1 = cal_scope_last(view, first);
+        let a0 = cal_scope_first(self.calendar, view, first);
+        let a1 = cal_scope_last(self.calendar, view, first);
         let mut pick = first;
         if last > a1 {
-            let b0 = cal_add_units(view, a1, 1);
-            let b1 = cal_scope_last(view, b0);
-            let seen2 = cal_units(view, b0, last.min(b1)) + 1;
-            let share1 = (cal_units(view, first, a1) + 1) as f64
-                / (cal_units(view, a0, a1) + 1).max(1) as f64;
-            let share2 = seen2 as f64 / (cal_units(view, b0, b1) + 1).max(1) as f64;
+            let b0 = cal_add_units(self.calendar, view, a1, 1);
+            let b1 = cal_scope_last(self.calendar, view, b0);
+            let seen2 = cal_units(self.calendar, view, b0, last.min(b1)) + 1;
+            let share1 = (cal_units(self.calendar, view, first, a1) + 1) as f64
+                / (cal_units(self.calendar, view, a0, a1) + 1).max(1) as f64;
+            let share2 = seen2 as f64 / (cal_units(self.calendar, view, b0, b1) + 1).max(1) as f64;
             if share1 < share2 {
                 pick = b1;
             }
         }
         (
-            self.coerce(cal_scope_first(view, pick)),
-            self.coerce(cal_scope_last(view, pick)),
+            self.coerce(cal_scope_first(self.calendar, view, pick)),
+            self.coerce(cal_scope_last(self.calendar, view, pick)),
         )
     }
 
@@ -508,7 +527,7 @@ impl CalendarState {
     }
 
     fn bring_into_view(&mut self, now: f64) {
-        let first = self.coerce(cal_scope_first(self.view, self.displayed));
+        let first = self.coerce(cal_scope_first(self.calendar, self.view, self.displayed));
         let row = self.row_of(self.view, self.index_of(self.view, first)) as f32;
         self.scroll_to(row, false, now);
     }
@@ -520,8 +539,9 @@ impl CalendarState {
     fn is_today(&self, view: CalView, date: CalendarDate) -> bool {
         match view {
             CalView::Month => date == self.today,
-            CalView::Year => date.year == self.today.year && date.month == self.today.month,
-            CalView::Decade => date.year == self.today.year,
+            CalView::Year | CalView::Decade => {
+                cal_units(self.calendar, view, date, self.today) == 0
+            }
         }
     }
 
@@ -542,12 +562,30 @@ impl CalendarState {
         date < s0 || date > s1
     }
 
+    fn weekday_label(&self, offset: usize) -> &str {
+        let day = (self.first_day as usize + offset) % 7;
+        self.style
+            .weekdays
+            .as_ref()
+            .map_or(WEEKDAY_SHORT[day], |days| days[day].as_str())
+    }
     fn header_text(&self, now: f64) -> String {
         let (s0, s1) = self.scope(self.view, self.rowpos(self.view, now));
         match self.view {
-            CalView::Month => format!("{} {}", s0.month_name(), s0.year),
-            CalView::Year => format!("{}", s1.year),
-            CalView::Decade => format!("{} - {}", s0.year, s1.year),
+            CalView::Month => {
+                let fields = self.calendar.fields(s0);
+                format!(
+                    "{} {}",
+                    self.calendar.month_label(fields.year, fields.month, false),
+                    self.calendar.year_label(s0)
+                )
+            }
+            CalView::Year => self.calendar.year_label(s1),
+            CalView::Decade => format!(
+                "{} - {}",
+                self.calendar.year_label(s0),
+                self.calendar.year_label(s1)
+            ),
         }
     }
 
@@ -560,14 +598,19 @@ impl CalendarState {
         if view == CalView::Month {
             return self.coerce(source);
         }
-        let y = source.year;
+        let src = self.calendar.fields(source);
+        let dst = self.calendar.fields(target);
         let m = if view == CalView::Year {
-            source.month
+            src.month
         } else {
-            target.month
+            dst.month.min(self.calendar.months_in_year(src.year))
         };
-        let days = days_in_month(y, m);
-        self.coerce(CalendarDate::new(y, m, target.day.min(days)))
+        let day = dst.day.min(self.calendar.days_in_month(src.year, m));
+        self.coerce(
+            self.calendar
+                .to_gregorian(src.year, m, day)
+                .unwrap_or(source),
+        )
     }
 
     fn update_displayed(&mut self, view: CalView, now: f64) {
@@ -575,8 +618,8 @@ impl CalendarState {
         let (first, last) = self.visible(view, rowpos);
         let first_date = self.date_at(view, first);
         let last_date = self.date_at(view, last);
-        if cal_units(view, first_date, self.displayed) >= 0
-            && cal_units(view, self.displayed, last_date) >= 0
+        if cal_units(self.calendar, view, first_date, self.displayed) >= 0
+            && cal_units(self.calendar, view, self.displayed, last_date) >= 0
         {
             return;
         }
@@ -606,7 +649,10 @@ impl CalendarState {
     fn full_scope(&self, view: CalView) -> bool {
         let longest = match view {
             CalView::Month => 31,
-            CalView::Year => 12,
+            CalView::Year => self
+                .calendar
+                .months_in_year(self.calendar.fields(self.displayed).year)
+                as i32,
             CalView::Decade => 10,
         };
         let (cols, rows) = self.dims(view);
@@ -626,8 +672,9 @@ impl CalendarState {
             return s0;
         }
         self.coerce(cal_scope_first(
+            self.calendar,
             self.view,
-            cal_add_scopes(self.view, s0, adjust),
+            cal_add_scopes(self.calendar, self.view, s0, adjust),
         ))
     }
 
@@ -650,18 +697,28 @@ impl CalendarState {
         self.scroll_to(row, animate, now);
     }
 
+    fn day(&self, date: CalendarDate) -> CalendarViewDayItem {
+        self.day_rules
+            .upgrade()
+            .map_or_else(|| CalendarViewDayItem::new(date), |rules| rules.item(date))
+    }
     fn part_enabled(&self, part: i32, now: f64) -> bool {
         let (before, after) = self.nav_enabled(now);
         match part {
             CAL_HEADER => self.view != CalView::Decade,
             CAL_PREV => before,
             CAL_NEXT => after,
-            _ => part >= 0,
+            _ => {
+                part >= 0
+                    && part < self.size(self.view)
+                    && (self.view != CalView::Month
+                        || !self.day(self.date_at(self.view, part)).is_blackout)
+            }
         }
     }
 
     fn hit(&self, x: f32, y: f32, w: f32, h: f32, now: f64) -> i32 {
-        let g = cal_layout(self.view, w, h);
+        let g = cal_layout(self.view, w, h, self.dims(self.view));
         let mut part = if g.viewport.contains(x, y) {
             let rowpos = self.rowpos(self.view, now);
             let row = ((y - g.viewport.y) / g.row_h + rowpos).floor() as i32;
@@ -697,7 +754,11 @@ impl CalendarState {
 
     /// Select or toggle a date in month view; returns `(events)` to emit.
     fn select_date(&mut self, date: CalendarDate) -> Vec<(CalendarDate, bool)> {
-        if self.mode == CalendarSelectionMode::None {
+        if self.mode == CalendarSelectionMode::None
+            || self.day(date).is_blackout
+            || date < self.min_date
+            || date > self.max_date
+        {
             return Vec::new();
         }
         if let Some(pos) = self.selected.iter().position(|&d| d == date) {
@@ -824,10 +885,34 @@ impl CalendarStore {
     }
 }
 
-/// WinUI 3 `CalendarView` interactive calendar with Month/Year/Decade zoom views,
-/// smooth 250ms scroll animation, out-of-scope shading, and Single/Multiple/None selection.
+type DayCallback = Rc<dyn Fn(CalendarDate, &mut CalendarViewDayItem)>;
+#[derive(Default)]
+struct DayRules {
+    blackout: BTreeSet<CalendarDate>,
+    customize: Option<DayCallback>,
+}
+impl DayRules {
+    fn item(&self, date: CalendarDate) -> CalendarViewDayItem {
+        let mut item = CalendarViewDayItem::new(date);
+        if let Some(customize) = &self.customize {
+            customize(date, &mut item);
+        }
+        item.is_blackout |= self.blackout.contains(&date);
+        item
+    }
+}
 #[derive(IntoElement)]
 pub struct CalendarView {
+    settings: Option<crate::TemplateSettingsHandle<CalendarViewTemplateSettings>>,
+    calendar: CalendarIdentifier,
+    rules: DayRules,
+    config: CalendarViewStyle,
+    weeks: i32,
+    year_dims: (i32, i32),
+    dates: Option<Vec<CalendarDate>>,
+    display: Option<CalendarDate>,
+    view: Option<CalView>,
+    changed: Option<SelectionHandler<CalendarDate>>,
     id: ElementId,
     date: Option<Option<CalendarDate>>,
     min_date: Option<CalendarDate>,
@@ -843,10 +928,29 @@ pub struct CalendarView {
 }
 
 impl CalendarView {
+    /// Publish the computed template values for the mounted control.
+    pub fn template_settings(
+        mut self,
+        handle: crate::TemplateSettingsHandle<CalendarViewTemplateSettings>,
+    ) -> Self {
+        self.settings = Some(handle);
+        self
+    }
+
     pub fn new(id: impl Into<ElementId>) -> Self {
         Self {
+            settings: None,
             id: id.into(),
             date: None,
+            rules: Default::default(),
+            config: Default::default(),
+            calendar: Default::default(),
+            weeks: FLUX_CAL_WEEKS,
+            year_dims: (FLUX_CAL_YD_DIM, FLUX_CAL_YD_DIM),
+            dates: None,
+            display: None,
+            view: None,
+            changed: None,
             min_date: None,
             max_date: None,
             first_day: 0,
@@ -858,6 +962,94 @@ impl CalendarView {
             on_date: None,
             on_select: None,
         }
+    }
+
+    pub fn calendar_identifier(mut self, calendar: CalendarIdentifier) -> Self {
+        self.calendar = calendar;
+        self
+    }
+    pub fn desired_size(&self) -> (f32, f32) {
+        cal_desired_size(self.weeks)
+    }
+    pub fn style(mut self, style: CalendarViewStyle) -> Self {
+        self.config = style;
+        self
+    }
+    pub fn number_of_weeks_in_view(mut self, weeks: usize) -> Self {
+        self.weeks = weeks.clamp(2, 8) as i32;
+        self
+    }
+    pub fn year_decade_display_dimensions(mut self, columns: usize, rows: usize) -> Self {
+        self.year_dims = (columns.clamp(1, 12) as i32, rows.clamp(1, 12) as i32);
+        self
+    }
+    pub fn display_date(mut self, date: CalendarDate) -> Self {
+        self.display = Some(date);
+        self
+    }
+    pub fn display_mode(mut self, mode: CalendarViewDisplayMode) -> Self {
+        self.view = Some(mode);
+        self
+    }
+    pub fn group_label_visible(mut self, visible: bool) -> Self {
+        self.config.group_label_visible = visible;
+        self
+    }
+    /// Weekday names start with Sunday. first_day_of_week rotates the labels.
+    pub fn day_of_week_format(mut self, labels: [impl Into<String>; 7]) -> Self {
+        self.config.weekdays = Some(labels.map(Into::into));
+        self
+    }
+    pub fn selected_dates(mut self, dates: impl IntoIterator<Item = CalendarDate>) -> Self {
+        self.dates = Some(dates.into_iter().collect());
+        self
+    }
+    pub fn blackout_dates(mut self, dates: impl IntoIterator<Item = CalendarDate>) -> Self {
+        self.rules.blackout = dates.into_iter().collect();
+        self
+    }
+    /// Called for painting and hit testing. Keep this function deterministic.
+    pub fn on_day_item_changing(
+        mut self,
+        f: impl Fn(CalendarDate, &mut CalendarViewDayItem) + 'static,
+    ) -> Self {
+        self.rules.customize = Some(Rc::new(f));
+        self
+    }
+    pub fn on_selected_dates_changed(
+        mut self,
+        f: impl Fn(SelectionChanged<CalendarDate>, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.changed = Some(Rc::new(f));
+        self
+    }
+    pub fn day_item(&self, date: CalendarDate) -> CalendarViewDayItem {
+        self.rules.item(date)
+    }
+    pub fn is_date_enabled(&self, date: CalendarDate) -> bool {
+        let min = self
+            .min_date
+            .unwrap_or_else(|| CalendarDate::new(self.today.year - 100, 1, 1));
+        let max = self
+            .max_date
+            .unwrap_or_else(|| CalendarDate::new(self.today.year + 100, 12, 31))
+            .max(min);
+        self.enabled && date >= min && date <= max && !self.day_item(date).is_blackout
+    }
+    pub fn effective_selected_dates(&self) -> Vec<CalendarDate> {
+        let mut dates = self
+            .dates
+            .clone()
+            .unwrap_or_else(|| self.date.flatten().into_iter().collect());
+        dates.retain(|d| self.is_date_enabled(*d));
+        dates.sort_unstable();
+        dates.dedup();
+        match self.selection_mode {
+            CalendarSelectionMode::Single => dates.truncate(1),
+            CalendarSelectionMode::None => dates.clear(),
+            _ => {}
+        }
+        dates
     }
 
     /// Set the initial or controlled selected date (`None` = no selection).
@@ -930,6 +1122,18 @@ impl CalendarView {
     }
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct CalendarViewTemplateSettings {
+    pub min_view_width: f32,
+    pub header_text: String,
+    pub week_days: [String; 7],
+    pub has_more_content_before: bool,
+    pub has_more_content_after: bool,
+    pub has_more_views: bool,
+    pub clip_rect: gpui::Bounds<gpui::Pixels>,
+    pub center_x: f32,
+    pub center_y: f32,
+}
 pub fn calendar_view(id: impl Into<ElementId>) -> CalendarView {
     CalendarView::new(id)
 }
@@ -1053,7 +1257,7 @@ fn paint_cal_view(
     if alpha <= 0.001 {
         return;
     }
-    let g = cal_layout(view, w, h);
+    let g = cal_layout(view, w, h, st.dims(view));
     let pivot_x = g.views.x + g.views.w * 0.5;
     let pivot_y = g.views.y + g.views.h * 0.5;
 
@@ -1080,7 +1284,7 @@ fn paint_cal_view(
                 pivot_y,
                 scale,
             );
-            let label = WEEKDAY_SHORT[((st.first_day as usize) + i) % 7];
+            let label = st.weekday_label(i);
             paint_text_in_rect(
                 r,
                 ox,
@@ -1115,9 +1319,23 @@ fn paint_cal_view(
                 continue;
             }
             let cell = cal_cell_rect(&g, slot, rowpos);
-            let item = scale_rect_around(cal_item_rect(cell, view), pivot_x, pivot_y, scale);
-            let radius = item.w.min(item.h) * 0.5;
+            let style = &st.style;
+            let margin = if view == CalView::Month {
+                style.day_item.margin.unwrap_or(FLUX_CAL_DAY_MARGIN)
+            } else {
+                style.month_year_item.margin.unwrap_or(FLUX_CAL_YD_MARGIN)
+            };
+            let margin = margin.max(0.).min((cell.w.min(cell.h) * 0.5 - 1.).max(0.));
+            let item = scale_rect_around(cell.deflate(margin, margin), pivot_x, pivot_y, scale);
+            let radius = style
+                .calendar_item_corner_radius
+                .map_or(item.w.min(item.h) * 0.5, |r| r.max(0.) * scale);
             let date = st.date_at(view, index);
+            let day = if view == CalView::Month {
+                st.day(date)
+            } else {
+                CalendarViewDayItem::new(date)
+            };
             let live = view == st.view;
             let s = ItemVisualState {
                 today: st.today_highlighted && st.is_today(view, date),
@@ -1125,9 +1343,9 @@ fn paint_cal_view(
                 hovered: live && st.hover == index,
                 pressed: live && st.pressed == index && st.hover == index,
                 out_of_scope: st.out_of_scope(view, index, now),
-                enabled,
+                enabled: enabled && !day.is_blackout,
             };
-            let (fill, border, text_col) = cal_item_colors(colors, &s);
+            let (fill, border, text_col) = style.colors(colors, &s, &day);
             let fill = scale_alpha(fill, alpha);
             let border = scale_alpha(border, alpha);
             let text_col = scale_alpha(text_col, alpha);
@@ -1137,12 +1355,17 @@ fn paint_cal_view(
                 item.to_bounds(ox, oy),
                 (radius - 0.5).max(0.0),
                 border,
-                1.0,
+                style.calendar_item_border_thickness.unwrap_or(1.).max(0.) * scale,
                 window,
             );
             if s.today && s.selected {
                 let inner = item.deflate(1.0, 1.0);
-                let ink = scale_alpha(colors.text_on_accent_primary, alpha);
+                let ink = scale_alpha(
+                    style
+                        .today_selected_inner_border_brush
+                        .unwrap_or(colors.text_on_accent_primary),
+                    alpha,
+                );
                 paint_stroke_rounded(
                     inner.to_bounds(ox, oy),
                     (radius - 1.5).max(0.0),
@@ -1152,25 +1375,27 @@ fn paint_cal_view(
                 );
             }
 
+            let fields = st.calendar.fields(date);
             let label = match view {
-                CalView::Month => date.day.to_string(),
-                CalView::Year => date.month_short_name().to_string(),
-                CalView::Decade => date.year.to_string(),
+                CalView::Month => fields.day.to_string(),
+                CalView::Year => st.calendar.month_label(fields.year, fields.month, true),
+                CalView::Decade => st.calendar.year_label(date),
             };
-            paint_text_in_rect(
+            style.paint_label(
+                view,
+                st.calendar,
+                &s,
+                &day,
                 item,
                 ox,
                 oy,
                 &label,
-                14.0 * scale,
-                FontWeight::NORMAL,
-                TextAlign::Center,
+                scale,
                 text_col,
-                false,
+                alpha,
                 window,
                 cx,
             );
-
             if live
                 && enabled
                 && focused
@@ -1178,20 +1403,48 @@ fn paint_cal_view(
                 && st.focus_part == index
                 && (scale - 1.0).abs() < 0.01
             {
-                let ring = FRect::new(item.x + 2.0, item.y + 2.0, item.w - 4.0, item.h - 4.0);
-                paint_focus_rect(ring, ox, oy, radius.max(2.0) - 2.0, colors, window);
+                if let Some(ink) = style.focus_border_brush {
+                    let mut palette = colors.clone();
+                    palette.focus_stroke_outer = ink;
+                    paint_focus_rect(item, ox, oy, radius, &palette, window);
+                } else {
+                    paint_focus_rect(item, ox, oy, radius, colors, window);
+                }
             }
         }
     });
 }
 
 fn dispatch_calendar_events(
+    key: u64,
+    changed: &Option<SelectionHandler<CalendarDate>>,
     events: Vec<(CalendarDate, bool)>,
     on_date: &Option<DateToggleCallback>,
     on_select: &Option<DateSelectCallback>,
     window: &mut Window,
     cx: &mut App,
 ) {
+    if !events.is_empty()
+        && let Some(cb) = changed
+    {
+        let mut dates = CalendarStore::with_state(key, cx, |st| st.selected.clone());
+        dates.sort_unstable();
+        cb(
+            SelectionChanged {
+                selected: dates,
+                added: events
+                    .iter()
+                    .filter_map(|(d, set)| set.then_some(*d))
+                    .collect(),
+                removed: events
+                    .iter()
+                    .filter_map(|(d, set)| (!set).then_some(*d))
+                    .collect(),
+            },
+            window,
+            cx,
+        );
+    }
     for (date, selected) in events {
         if let Some(cb) = on_date {
             cb(date, selected, window, cx);
@@ -1211,7 +1464,14 @@ impl RenderOnce for CalendarView {
         let now = FluentAnimator::global(cx).now();
         let animate = FluentAnimator::global(cx).animations_enabled();
         let enabled = self.enabled;
-        let (desired_w, desired_h) = cal_desired_size();
+        let (desired_w, desired_h) = cal_desired_size(self.weeks);
+        let rules = Rc::new(self.rules);
+        // Keep callbacks bounded by the mounted element's lifetime, even though
+        // the animation store holds long-lived geometry snapshots.
+        let owner = window.use_keyed_state(("calendar-days", key), cx, |_, _| {
+            std::cell::RefCell::new(rules.clone())
+        });
+        owner.read(cx).replace(rules.clone());
 
         let (focus_handle, needs_frame, snapshot) = CalendarStore::with_state(key, cx, |st| {
             let today = self.today;
@@ -1220,7 +1480,16 @@ impl RenderOnce for CalendarView {
             let min_date = self.min_date.unwrap_or(default_min);
             let max_date = self.max_date.unwrap_or(default_max).max(min_date);
 
-            let range_changed = !st.initialized
+            let layout_changed = st.calendar != self.calendar
+                || st.weeks != self.weeks
+                || st.year_dims != self.year_dims;
+            st.calendar = self.calendar;
+            st.weeks = self.weeks;
+            st.year_dims = self.year_dims;
+            st.style = Rc::new(self.config);
+            st.day_rules = Rc::downgrade(&rules);
+            let range_changed = layout_changed
+                || !st.initialized
                 || st.min_date != min_date
                 || st.max_date != max_date
                 || st.first_day != self.first_day;
@@ -1285,6 +1554,30 @@ impl RenderOnce for CalendarView {
                 }
             }
 
+            if let Some(mut dates) = self.dates {
+                dates.sort_unstable();
+                dates.dedup();
+                st.selected = dates;
+            }
+            st.selected
+                .retain(|d| *d >= min_date && *d <= max_date && !rules.item(*d).is_blackout);
+            match st.mode {
+                CalendarSelectionMode::Single => st.selected.truncate(1),
+                CalendarSelectionMode::None => st.selected.clear(),
+                _ => {}
+            }
+            if st.last_display != self.display || st.last_view != self.view {
+                if let Some(mode) = self.view {
+                    st.view = mode;
+                    st.view_since = -1.;
+                }
+                if let Some(date) = self.display {
+                    st.displayed = st.coerce(date);
+                }
+                st.last_display = self.display;
+                st.last_view = self.view;
+                st.bring_into_view(now);
+            }
             if !enabled {
                 st.hover = CAL_NONE;
                 st.pressed = CAL_NONE;
@@ -1299,6 +1592,8 @@ impl RenderOnce for CalendarView {
         }
 
         let focused = focus_handle.is_focused(window);
+        let changed_click = self.changed.clone();
+        let changed_key = self.changed;
         let on_date_click = self.on_date.clone();
         let on_select_click = self.on_select.clone();
         let on_date_key = self.on_date;
@@ -1306,6 +1601,7 @@ impl RenderOnce for CalendarView {
         let fh_down = focus_handle.clone();
 
         let paint_colors = colors.clone();
+        let settings = self.settings.map(|h| h.bind(key, window));
         let paint_st = snapshot;
         let nav_scales = [CAL_PREV, CAL_NEXT].map(|part| {
             crate::controls::animated_icon::navigation_scale(
@@ -1319,7 +1615,7 @@ impl RenderOnce for CalendarView {
 
         div()
             .id(self.id)
-            .track_focus(&focus_handle)
+            .track_focus(&focus_handle.clone().tab_stop(enabled))
             .w(px(desired_w))
             .h(px(desired_h))
             .flex_shrink_0()
@@ -1410,7 +1706,15 @@ impl RenderOnce for CalendarView {
                     }
                     st.invoke(part, false, animate, now)
                 });
-                dispatch_calendar_events(events, &on_date_click, &on_select_click, window, cx);
+                dispatch_calendar_events(
+                    key,
+                    &changed_click,
+                    events,
+                    &on_date_click,
+                    &on_select_click,
+                    window,
+                    cx,
+                );
                 FluentAnimator::schedule_frame(window, cx);
                 window.refresh();
             })
@@ -1449,7 +1753,7 @@ impl RenderOnce for CalendarView {
                             .last_bounds
                             .map(|b| (f32::from(b.size.width), f32::from(b.size.height)))
                             .unwrap_or((desired_w, desired_h));
-                        let g = cal_layout(st.view, w, h);
+                        let g = cal_layout(st.view, w, h, st.dims(st.view));
                         let max = st.max_row(st.view);
                         let row_h = if g.row_h > 0.0 {
                             g.row_h
@@ -1567,11 +1871,13 @@ impl RenderOnce for CalendarView {
                             Some(st.index_of(st.view, s1))
                         }
                         "pageup" => {
-                            let d = st.coerce(cal_add_scopes(st.view, st.displayed, -1));
+                            let d =
+                                st.coerce(cal_add_scopes(st.calendar, st.view, st.displayed, -1));
                             Some(st.index_of(st.view, d))
                         }
                         "pagedown" => {
-                            let d = st.coerce(cal_add_scopes(st.view, st.displayed, 1));
+                            let d =
+                                st.coerce(cal_add_scopes(st.calendar, st.view, st.displayed, 1));
                             Some(st.index_of(st.view, d))
                         }
                         _ => None,
@@ -1589,7 +1895,15 @@ impl RenderOnce for CalendarView {
 
                 if handled {
                     cx.stop_propagation();
-                    dispatch_calendar_events(events, &on_date_key, &on_select_key, window, cx);
+                    dispatch_calendar_events(
+                        key,
+                        &changed_key,
+                        events,
+                        &on_date_key,
+                        &on_select_key,
+                        window,
+                        cx,
+                    );
                     FluentAnimator::schedule_frame(window, cx);
                     window.refresh();
                 }
@@ -1609,7 +1923,7 @@ impl RenderOnce for CalendarView {
                         if w <= 0.0 || h <= 0.0 {
                             return;
                         }
-                        let g = cal_layout(paint_st.view, w, h);
+                        let g = cal_layout(paint_st.view, w, h, paint_st.dims(paint_st.view));
 
                         // 1. Frame + top divider rule (`cal_record_frame`)
                         paint_fill_rounded(
@@ -1635,6 +1949,21 @@ impl RenderOnce for CalendarView {
                         // 2. Header + Prev/Next navigation buttons (`cal_record_buttons`)
                         let header_text = paint_st.header_text(now);
                         let (before, after) = paint_st.nav_enabled(now);
+                        if let Some(writer) = &settings {
+                            writer.set(CalendarViewTemplateSettings {
+                                min_view_width: desired_w,
+                                header_text: header_text.clone(),
+                                week_days: std::array::from_fn(|i| {
+                                    paint_st.weekday_label(i).to_owned()
+                                }),
+                                has_more_content_after: after,
+                                has_more_content_before: before,
+                                has_more_views: paint_st.view != CalView::Decade,
+                                clip_rect: g.views.to_bounds(ox, oy),
+                                center_x: w * 0.5,
+                                center_y: h * 0.5,
+                            });
+                        }
                         let header_alpha = if paint_st.header_since < 0.0 {
                             1.0
                         } else {
@@ -1812,5 +2141,33 @@ impl RenderOnce for CalendarView {
                 )
                 .size_full(),
             )
+    }
+}
+
+#[cfg(test)]
+mod calendar_system_tests {
+    use super::*;
+    #[test]
+    fn year_view_indices_include_intercalary_months_and_follow_civil_days() {
+        let app = gpui::TestAppContext::single();
+        app.update(|cx| {
+            let mut st = CalendarState::new(cx);
+            st.calendar = CalendarIdentifier::Hebrew;
+            let date = |y, m| CalendarIdentifier::Hebrew.to_gregorian(y, m, 1).unwrap();
+            st.min_date = date(5784, 1);
+            st.max_date = date(5786, 1);
+            assert_eq!(st.size(CalView::Year), 26);
+            assert_eq!(st.date_at(CalView::Year, 12), date(5784, 13));
+            assert_eq!(st.index_of(CalView::Year, date(5785, 1)), 13);
+            assert_eq!(st.index_of(CalView::Year, date(5786, 1)), 25);
+            assert_eq!(
+                cal_scope_last(st.calendar, CalView::Year, date(5784, 3)).shift_days(1),
+                date(5785, 1)
+            );
+            assert_eq!(
+                cal_add_scopes(st.calendar, CalView::Month, date(5784, 13), 1),
+                date(5785, 1)
+            );
+        });
     }
 }
