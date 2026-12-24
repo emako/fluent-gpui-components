@@ -29,7 +29,8 @@ use crate::controls::scroll_bar::scroll_bar;
 use crate::controls::scroll_viewer::scroll_event_delta;
 use crate::icon::{FLUENT_ICONS, ICON_FONT_FAMILY, icon_optical_size};
 use crate::motion::{
-    FluentAnimator, SCROLL_EDGE_HOVER_PX, anim_key, cubic_bezier, lerp_color, lerpf,
+    ANIM_FAST_SECS, ANIM_PRESS_SECS, Easing, FluentAnimator, SCROLL_EDGE_HOVER_PX, anim_key,
+    cubic_bezier, lerp_color, lerpf,
 };
 use crate::theme::{ActiveFluentTheme, FluentThemeColors, metrics};
 
@@ -913,7 +914,21 @@ fn render_tree_row(
     cx: &mut App,
 ) -> gpui::Div {
     let enabled = !row.disabled;
-    let fill = tree_row_fill(colors, enabled, hovered, pressed, selected && !multi);
+    // The fill and pill extent use separate color and scalar channels on the same row.
+    let row_key = anim_key(&ElementId::Name(
+        format!("{tree_id}-pill-{:?}", row.path).into(),
+    ));
+    let target = tree_row_fill(colors, enabled, hovered, pressed, selected && !multi);
+    let fill = if multi {
+        target
+    } else {
+        let duration = if pressed {
+            ANIM_PRESS_SECS
+        } else {
+            ANIM_FAST_SECS
+        };
+        FluentAnimator::step_color(row_key, target, duration, Easing::Linear, window, cx)
+    };
     let fg = style
         .foreground
         .unwrap_or_else(|| tree_row_fg(colors, enabled, pressed));
@@ -941,9 +956,7 @@ fn render_tree_row(
 
     // Single-select indicator pill at `ib.x` (NEVER indented by depth!) (`flux_adv_record.c:401-403`)
     let pill = crate::controls::list_view::step_selection_pill(
-        anim_key(&ElementId::Name(
-            format!("{tree_id}-pill-{:?}", row.path).into(),
-        )),
+        row_key,
         !multi && selected,
         pressed,
         TREE_PILL_H,

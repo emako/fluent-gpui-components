@@ -29,8 +29,8 @@ use crate::controls::split_view::{
 };
 use crate::icon::font_icon;
 use crate::motion::{
-    FluentAnimator, NavIndicatorAnchor, NavIndicatorFrame, NavIndicatorPlace, anim_key,
-    cubic_bezier,
+    ANIM_FAST_SECS, Easing, FluentAnimator, NavIndicatorAnchor, NavIndicatorFrame,
+    NavIndicatorPlace, anim_key, cubic_bezier, lerp_color,
 };
 use crate::theme::{ActiveFluentTheme, FluentThemeColors, metrics, rgba_bytes};
 
@@ -2162,6 +2162,15 @@ fn render_left_item_row(
 
     let hover_bg = colors.subtle_fill_secondary;
     let active_bg = colors.subtle_fill_tertiary;
+    // Keep the selection fade visible under the pointer as well as during keyboard navigation.
+    let selection = FluentAnimator::step_scalar(
+        anchor_key,
+        if is_sel { 1.0 } else { 0.0 },
+        ANIM_FAST_SECS,
+        Easing::Linear,
+        window,
+        cx,
+    );
     let mut row = div()
         .id(ElementId::Name(format!("{id_str}-nav-{item_id}").into()))
         .relative()
@@ -2172,12 +2181,8 @@ fn render_left_item_row(
         .items_center()
         .justify_between()
         .flex_shrink_0()
-        .bg(if is_sel {
-            hover_bg
-        } else {
-            gpui::transparent_black()
-        })
-        .hover(move |s| s.bg(if is_sel { active_bg } else { hover_bg }))
+        .bg(hover_bg.opacity(selection))
+        .hover(move |s| s.bg(lerp_color(hover_bg, active_bg, selection)))
         .active(move |s| s.bg(active_bg))
         .child(anchor_bounds_tracker(anchor_key));
 

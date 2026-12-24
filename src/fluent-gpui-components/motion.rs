@@ -2657,7 +2657,7 @@ pub fn anim_key(id: &ElementId) -> u64 {
 /// Global pure-Rust Fluent animation engine stored in GPUI `App`.
 pub struct FluentAnimator {
     epoch: Instant,
-    #[cfg(feature = "test-support")]
+    #[cfg(any(test, feature = "test-support"))]
     reference_time: Option<Instant>,
     scheduled_windows: HashSet<WindowId>,
     pub override_mode: ReducedMotionOverride,
@@ -2680,7 +2680,7 @@ impl Default for FluentAnimator {
     fn default() -> Self {
         Self {
             epoch: Instant::now(),
-            #[cfg(feature = "test-support")]
+            #[cfg(any(test, feature = "test-support"))]
             reference_time: None,
             scheduled_windows: HashSet::new(),
             override_mode: ReducedMotionOverride::System,
@@ -2715,7 +2715,7 @@ impl FluentAnimator {
     }
 
     pub fn now(&self) -> f64 {
-        #[cfg(feature = "test-support")]
+        #[cfg(any(test, feature = "test-support"))]
         if let Some(frame) = self.reference_time {
             return frame.duration_since(self.epoch).as_secs_f64();
         }
@@ -3602,6 +3602,111 @@ pub fn nav_transition(prev_idx: i32, next_idx: i32, is_top_nav: bool) -> NavTran
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tree_selection_fades() {
+        use crate::{TreeNode, tree_view};
+        use gpui::IntoElement;
+        check_selection_fade(32., |index| {
+            tree_view("tree", vec![TreeNode::new("A"), TreeNode::new("B")])
+                .selected_flat(Some(index))
+                .into_any_element()
+        });
+    }
+
+    #[test]
+    fn navigation_child_selection_fades() {
+        use crate::{NavItem, NavPaneMode, navigation_view};
+        use gpui::IntoElement;
+        check_selection_fade(36., |index| {
+            let mut group = NavItem::item(0, None, "Group");
+            group.expanded = true;
+            group.has_children = true;
+            navigation_view(
+                "nav",
+                vec![group, NavItem::child(1, "A"), NavItem::child(2, "B")],
+                index + 1,
+            )
+            .mode(NavPaneMode::Left)
+            .window_title_bar(true)
+            .into_any_element()
+        });
+    }
+
+    fn check_selection_fade(height: f32, render: fn(usize) -> gpui::AnyElement) {
+        use gpui::{Context, IntoElement, Render, TestAppContext, point, px};
+        use std::{cell::Cell, rc::Rc, time::Duration};
+
+        struct Rows {
+            selected: Rc<Cell<usize>>,
+            render: fn(usize) -> gpui::AnyElement,
+        }
+        impl Render for Rows {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                (self.render)(self.selected.get())
+            }
+        }
+
+        let mut app = TestAppContext::single();
+        app.update(|cx| {
+            crate::init(cx);
+            FluentAnimator::set_override(ReducedMotionOverride::ForceOn, cx);
+        });
+        let selected = Rc::new(Cell::new(0));
+        let (_, cx) = app.add_window_view(|_, _| Rows {
+            selected: selected.clone(),
+            render,
+        });
+        // Sample the painted backgrounds at fixed times, independent of the machine's frame rate.
+        let frame = |cx: &mut gpui::VisualTestContext, ms| {
+            cx.update(|w, cx| {
+                let anim = FluentAnimator::global_mut(cx);
+                anim.reference_time = Some(anim.epoch + Duration::from_millis(ms));
+                w.refresh();
+                w.draw(cx).clear(cx);
+                let scale = w.scale_factor();
+                let mut rows = w
+                    .painted_quads()
+                    .into_iter()
+                    .filter(|q| {
+                        q.bounds.size.width.0 > height * scale
+                            && q.bounds.size.height.0 == height * scale
+                    })
+                    .filter_map(|q| Some((q.bounds.origin.y.0 / scale, q.background.as_solid()?.a)))
+                    .filter(|(_, alpha)| *alpha > 0.)
+                    .collect::<Vec<_>>();
+                rows.sort_by(|a, b| a.0.total_cmp(&b.0));
+                rows
+            })
+        };
+
+        let before = frame(cx, 1000);
+        selected.set(1);
+        frame(cx, 1100);
+        let during = frame(cx, 1140);
+        let after = frame(cx, 1200);
+        assert_eq!(before.len(), 1, "{before:?}");
+        assert_eq!(after.len(), 1, "{after:?}");
+        assert!(before[0].0 < after[0].0);
+        assert_eq!(during.len(), 2, "{before:?} -> {during:?} -> {after:?}");
+        assert!(during[0].1 < before[0].1 && during[1].1 < after[0].1);
+
+        // Hovering the first row should still allow its selection fill to fade.
+        cx.simulate_mouse_move(
+            point(px(90.), px(before[0].0 + height / 2.)),
+            None,
+            Default::default(),
+        );
+        frame(cx, 1300);
+        let hovered = frame(cx, 1400);
+        selected.set(0);
+        frame(cx, 1500);
+        let mid = frame(cx, 1540);
+        let settled = frame(cx, 1600);
+        assert_eq!(hovered.len(), 2);
+        assert_eq!(settled.len(), 1);
+        assert!(settled[0].1 < mid[0].1 && mid[0].1 < hovered[0].1);
+    }
 
     #[test]
     fn bezier_endpoints_and_monotonicity() {
