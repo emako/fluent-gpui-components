@@ -1050,6 +1050,136 @@ pub fn render_details(
         .into_any_element()
 }
 
+pub fn render_details_pane(
+    app: &GalleryApp,
+    _window: &mut Window,
+    cx: &mut Context<GalleryApp>,
+) -> AnyElement {
+    use fluent_gpui_components::{
+        DetailsPaneMode, TypeStyle, anchor_bounds_tracker, anim_key, checkbox, copy_button,
+        details_pane, font_icon,
+    };
+    let view = cx.entity();
+    let close = view.clone();
+    let mode = view.clone();
+    let colors = &cx.fluent_theme().colors;
+    let accent = colors.accent_text_primary;
+    let icon = |row: &DetRow| match row.cells[2] {
+        "File folder" => "folder",
+        "Compressed Folder" => "folder_zip",
+        "PNG File" => "image",
+        "Application" => "apps",
+        "JSON Source File" | "XAML File" => "code",
+        _ => "document_text",
+    };
+    let files = list_view("details-files", DET_DATA.len(), move |i| {
+        let file = &DET_DATA[i];
+        div()
+            .w_full()
+            .flex()
+            .items_center()
+            .gap(px(12.))
+            .child(font_icon(icon(file)).size(20.).color(accent))
+            .child(fluent_text(file.cells[0]))
+    })
+    .flex_1()
+    .item_height(44.)
+    .names(DET_DATA.iter().map(|row| row.cells[0]))
+    .selected(app.details_open.then_some(app.details_file))
+    .on_select(move |index, _, cx| {
+        view.update(cx, |app, cx| {
+            if let Some(i) = index {
+                app.details_file = i;
+            }
+            app.details_open = index.is_some();
+            cx.notify();
+        });
+    });
+
+    let file = &DET_DATA[app.details_file];
+    let [name, modified, kind, size] = file.cells;
+    let property = |label: &'static str, value: &'static str| {
+        div()
+            .w_full()
+            .flex()
+            .flex_wrap()
+            .justify_between()
+            .gap(px(8.))
+            .child(fluent_text(label).secondary())
+            .child(fluent_text(value))
+    };
+    let details = div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap(px(16.))
+        .child(
+            div()
+                .w_full()
+                .h(px(112.))
+                .rounded(px(6.))
+                .bg(colors.subtle_fill_secondary)
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(font_icon(icon(file)).size(56.).color(accent)),
+        )
+        .child(
+            div()
+                .w_full()
+                .flex()
+                .items_center()
+                .justify_between()
+                .child(
+                    fluent_text(name)
+                        .style(TypeStyle::BodyLarge)
+                        .weight(FontWeight::SEMIBOLD),
+                )
+                .child(
+                    copy_button("details-copy-name", name)
+                        .subtle()
+                        .accessible_name("Copy file name"),
+                ),
+        )
+        .child(property("Type", kind))
+        .children((!size.is_empty()).then(|| property("Size", size)))
+        .child(property("Modified", modified));
+
+    let inspector = details_pane("file-inspector")
+        .open(app.details_open)
+        .display_mode(if app.details_overlay {
+            DetailsPaneMode::Overlay
+        } else {
+            DetailsPaneMode::Auto
+        })
+        .height(400.)
+        .content(files)
+        .details(details)
+        .on_close(move |_, cx| {
+            close.update(cx, |app, cx| {
+                app.details_open = false;
+                cx.notify();
+            });
+        });
+    div().w_full().flex().flex_col().gap(px(16.))
+        .child(page_header("DetailsPane", "Select a file to inspect it. In a narrow window, the details slide over the list."))
+        .child(div().w_full().flex().items_center().justify_between().flex_wrap().gap(px(8.))
+            .child(fluent_text("Project files").style(TypeStyle::BodyStrong))
+            .child(checkbox("details-overlay", "Always overlay")
+                .checked(app.details_overlay)
+                .on_change(move |overlay, _, cx| {
+                    mode.update(cx, |app, cx| {
+                        app.details_overlay = overlay;
+                        cx.notify();
+                    });
+                })))
+        .child(card().w_full().padding(0.).gap(0.).overflow_hidden()
+            .child(inspector)
+            .child(anchor_bounds_tracker(anim_key(&"details-demo".into()))))
+        .child(fluent_text("Press Esc or use the close button to dismiss the pane. In overlay mode you can also click outside it.").secondary().size(13.))
+        .into_any_element()
+}
+
 pub fn render_tree_view(
     app: &GalleryApp,
     _w: &mut Window,

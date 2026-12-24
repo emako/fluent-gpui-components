@@ -56,6 +56,7 @@ pub fn render_page(
         Page::Listbox => collections::render_listbox(app, window, cx),
         Page::PullRefresh => collections::render_pull_refresh(app, window, cx),
         Page::Details => collections::render_details(app, window, cx),
+        Page::DetailsPane => collections::render_details_pane(app, window, cx),
         Page::Table => collections::render_table(app, window, cx),
         Page::TreeView => collections::render_tree_view(app, window, cx),
         Page::SemanticZoom => views::render_zoom(app, cx),

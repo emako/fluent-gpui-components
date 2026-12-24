@@ -201,6 +201,76 @@ fn overlay_pane_takes_escape_respects_veto_and_returns_focus_to_the_opener() {
 }
 
 #[test]
+fn details_pane_adapts_to_container_width_and_blocks_clicks_behind_the_drawer() {
+    use gpui::{InteractiveElement, MouseButton, Styled};
+
+    struct View {
+        width: f32,
+        open: Rc<Cell<bool>>,
+        clicks: Rc<Cell<usize>>,
+    }
+    impl Render for View {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let clicks = self.clicks.clone();
+            let open = self.open.clone();
+            let main = div()
+                .size_full()
+                .on_mouse_down(MouseButton::Left, move |_, _, _| {
+                    clicks.set(clicks.get() + 1);
+                });
+            div().w(px(self.width)).child(
+                details_pane("inspector")
+                    .height(240.)
+                    .pane_width(180.)
+                    .min_inline_width(500.)
+                    .open(open.get())
+                    .content(main)
+                    .details("File properties")
+                    .on_close(move |w, _| {
+                        assert!(open.replace(false), "duplicate close request");
+                        w.refresh();
+                    }),
+            )
+        }
+    }
+    let mut app = TestAppContext::single();
+    app.update(no_motion);
+    let open = Rc::new(Cell::new(true));
+    let clicks = Rc::new(Cell::new(0));
+    let (view, cx) = app.add_window_view(|_, _| View {
+        width: 500.,
+        open: open.clone(),
+        clicks: clicks.clone(),
+    });
+    cx.run_until_parked();
+    let left = point(px(30.), px(80.));
+    cx.simulate_click(left, Modifiers::default());
+    assert!(open.get());
+    assert_eq!(clicks.get(), 1);
+    view.update(cx, |view, cx| {
+        view.width = 420.;
+        cx.notify();
+    });
+    cx.run_until_parked();
+    cx.simulate_click(point(px(300.), px(170.)), Modifiers::default());
+    assert!(open.get());
+    assert_eq!(clicks.get(), 1, "pane covers the main view");
+    cx.simulate_click(left, Modifiers::default());
+    assert!(!open.get());
+    assert_eq!(clicks.get(), 1);
+    open.set(true);
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    cx.simulate_keystrokes("escape");
+    assert!(!open.get());
+    open.set(true);
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    cx.simulate_click(point(px(392.), px(26.)), Modifiers::default());
+    assert!(!open.get(), "close button");
+}
+
+#[test]
 fn label_based_selection_resolves_underlying_items_not_the_formatted_strings() {
     struct View(Rc<RefCell<Vec<usize>>>);
     impl Render for View {

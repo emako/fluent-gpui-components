@@ -28,6 +28,7 @@ pub enum Page {
     Listbox,
     PullRefresh,
     Details,
+    DetailsPane,
     Table,
     TreeView,
     SemanticZoom,
@@ -94,7 +95,7 @@ pub struct Entry {
     pub blurb: &'static str,
 }
 
-pub const ENTRIES: [Entry; 79] = [
+pub const ENTRIES: [Entry; 80] = [
     Entry {
         page: Page::Home,
         kind: NavKind::Item,
@@ -221,7 +222,7 @@ pub const ENTRIES: [Entry; 79] = [
         category: None,
         icon: Some("TiltDown"),
         label: Some("Collections"),
-        blurb: "FlipView, GridView, ItemsView, ListView, ListBox, PullToRefresh, details header, TreeView, and SemanticZoom.",
+        blurb: "FlipView, GridView, ItemsView, ListView, ListBox, PullToRefresh, Details header, DetailsPane, TableView, TreeView, and SemanticZoom.",
     },
     Entry {
         page: Page::Flipview,
@@ -285,7 +286,15 @@ pub const ENTRIES: [Entry; 79] = [
         category: Some(Page::CatCollections),
         icon: None,
         label: Some("Details header"),
-        blurb: "",
+        blurb: "Sort, resize, and reorder columns in a file list.",
+    },
+    Entry {
+        page: Page::DetailsPane,
+        kind: NavKind::Child,
+        category: Some(Page::CatCollections),
+        icon: None,
+        label: Some("DetailsPane"),
+        blurb: "Inspect the selected item beside a list or in a right-side drawer.",
     },
     Entry {
         page: Page::Table,
@@ -729,7 +738,7 @@ pub const ENTRIES: [Entry; 79] = [
     },
 ];
 
-pub const ALIASES: [(Page, &str); 54] = [
+pub const ALIASES: [(Page, &str); 55] = [
     (Page::Player, "MediaTransportControls"),
     (Page::Player, "MediaPlaybackSource"),
     (Page::Map, "MapIcon"),
@@ -738,6 +747,7 @@ pub const ALIASES: [(Page, &str); 54] = [
     (Page::Ink, "InkToolbar"),
     (Page::Ink, "InkPresenter"),
     (Page::Ink, "InkStrokeContainer"),
+    (Page::DetailsPane, "Drawer"),
     (Page::Table, "TableViewColumn"),
     (Page::Table, "TableViewGroup"),
     (Page::Panels, "Grid"),
@@ -897,6 +907,8 @@ mod tests {
             assert_eq!(entry.page as usize, index);
         }
         assert_eq!(find("Settings"), Some(Page::Settings));
+        assert_eq!(find("Drawer"), Some(Page::DetailsPane));
+        assert_eq!(find("Details pane"), Some(Page::DetailsPane));
         assert_eq!(find("AnimatedIcon"), Some(Page::AnimatedIcon));
         assert_eq!(find("PathIcon"), Some(Page::IconSources));
         assert_eq!(find("CopyButton"), Some(Page::Button));

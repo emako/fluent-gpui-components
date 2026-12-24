@@ -33,6 +33,7 @@ pub mod content_dialog;
 pub mod control;
 pub mod date_picker;
 pub mod details_header;
+pub mod details_pane;
 pub mod divider;
 pub mod drag_drop;
 pub mod dropdown_button;

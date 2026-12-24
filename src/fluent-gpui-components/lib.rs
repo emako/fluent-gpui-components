@@ -30,6 +30,7 @@ pub use controls::control::*;
 pub use controls::date_picker::*;
 pub use controls::datetime::*;
 pub use controls::details_header::*;
+pub use controls::details_pane::*;
 pub use controls::divider::*;
 pub use controls::drag_drop::*;
 pub use controls::dropdown_button::*;

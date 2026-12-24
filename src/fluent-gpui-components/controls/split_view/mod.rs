@@ -2,13 +2,12 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, BorderStyle, Bounds, Corners, Edges, ElementId, FocusHandle,
-    InteractiveElement, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, ParentElement,
-    RenderOnce, Styled, Window, canvas, div, point, px, quad,
+    AnyElement, App, Bounds, ElementId, FocusHandle, InteractiveElement, IntoElement, KeyDownEvent,
+    MouseButton, MouseDownEvent, ParentElement, RenderOnce, Styled, Window, canvas, div, px,
 };
 
 use crate::motion::{FluentAnimator, anim_key, cubic_bezier};
-use crate::theme::{ActiveFluentTheme, rgba_bytes};
+use crate::theme::{ActiveFluentTheme, ContrastColors, rgba_u32};
 
 type BoolCallback = Rc<dyn Fn(bool, &mut Window, &mut App)>;
 
@@ -20,7 +19,6 @@ const SPLITVIEW_OVERLAY_OPEN_SECS: f64 = 0.350;
 const SPLITVIEW_OVERLAY_CLOSE_SECS: f64 = 0.120;
 const SPLITVIEW_INLINE_OPEN_SECS: f64 = 0.200;
 const SPLITVIEW_INLINE_CLOSE_SECS: f64 = 0.100;
-const SPLITVIEW_SHADOW_WIDTH: f32 = 8.0;
 
 /// WinUI 3 `SplitView` display mode matching `FluxSplitViewDisplayMode` / `oxent::SplitViewDisplayMode`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -65,7 +63,7 @@ struct SplitViewState {
     anim_opening: bool,
     anim_start: f64,
     anim_t: f32,
-    measured_w: f32,
+    measured_w: Option<f32>,
     focus_handle: FocusHandle,
     dismiss_active: bool,
     restore: Option<FocusHandle>,
@@ -80,7 +78,7 @@ impl SplitViewState {
             anim_opening: true,
             anim_start: 0.0,
             anim_t: 1.0,
-            measured_w: 400.0,
+            measured_w: None,
             focus_handle: cx.focus_handle(),
             dismiss_active: false,
             restore: None,
@@ -215,19 +213,19 @@ impl SplitViewTemplateSettings {
         -self.open_pane_length_minus_compact_length
     }
 }
-/// WinUI 3 `SplitView` ported 1:1 from `vendor/fluxent/src/controls/behavior/flux_split_view.c`
-/// and `flux_container_record.c:94-125`:
+/// WinUI 3 `SplitView` with geometry based on Fluxent's `flux_split_view.c`.
 /// - Overlay / CompactOverlay: `350ms` open / `120ms` close, `cubic-bezier(0.1, 0.9, 0.2, 1.0)`
 /// - Inline / CompactInline: `200ms` open / `100ms` close, `cubic-bezier(0.0, 0.35, 0.15, 1.0)`
 /// - Exact slide transforms for non-compact modes & smooth width transitions for compact modes
 /// - Overlay light-dismiss on outside click or Escape (`on_open(false)`)
-/// - Overlay `solid_background` + `8px` edge gradient shadow; Inline `layer_default` + `1px` divider
+/// - Overlay uses the WinUI pane brush and a transparent light-dismiss layer by default.
 #[derive(IntoElement)]
 pub struct SplitView {
     settings: Option<crate::TemplateSettingsHandle<SplitViewTemplateSettings>>,
     id: ElementId,
     pane_open: bool,
     display_mode: SplitViewDisplayMode,
+    inspector_inline_width: Option<f32>,
     placement: SplitViewPlacement,
     open_pane_length: f32,
     compact_pane_length: f32,
@@ -257,6 +255,7 @@ impl SplitView {
             id: id.into(),
             pane_open: true,
             display_mode: SplitViewDisplayMode::Inline,
+            inspector_inline_width: None,
             placement: SplitViewPlacement::Left,
             open_pane_length: SPLITVIEW_DEFAULT_OPEN_LEN,
             compact_pane_length: SPLITVIEW_DEFAULT_COMPACT_LEN,
@@ -296,6 +295,7 @@ impl SplitView {
         self.background = Some(color);
         self
     }
+    /// Show the theme's light-dismiss brush. The transparent desktop default also blocks clicks.
     pub fn light_dismiss_overlay(mut self, show: bool) -> Self {
         self.dim = show;
         self
@@ -312,6 +312,13 @@ impl SplitView {
 
     pub fn placement(mut self, placement: SplitViewPlacement) -> Self {
         self.placement = placement;
+        self
+    }
+
+    /// DetailsPane keeps the list anchored while its right edge follows the inspector.
+    pub(crate) fn right_inspector(mut self, inline_width: f32) -> Self {
+        self.placement = SplitViewPlacement::Right;
+        self.inspector_inline_width = Some(inline_width);
         self
     }
 
@@ -358,20 +365,24 @@ impl SplitView {
 
 impl RenderOnce for SplitView {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let colors = cx.fluent_theme().colors.clone();
         let id_str = self.id.to_string();
         let key = anim_key(&self.id);
         let now = FluentAnimator::global(cx).now();
         let animate = FluentAnimator::global(cx).animations_enabled();
-        let mode = self.display_mode;
-        let placement = self.placement;
-        let overlay = mode.is_overlay();
-        let right = placement == SplitViewPlacement::Right;
-
         let state = window.use_keyed_state(("split-view", key), cx, |_, cx| {
             RefCell::new(SplitViewState::new(cx))
         });
-        let (focus_handle, anim_active, anim_opening, anim_t, measured_w, needs_frame) = {
+        let measured = self.width.or(state.read(cx).borrow().measured_w);
+        let width = measured.unwrap_or(400.).max(1.);
+        // Wait for a real container measurement before taking focus for an adaptive overlay.
+        let mode = match (self.inspector_inline_width, measured) {
+            (Some(limit), Some(w)) if w < limit => SplitViewDisplayMode::Overlay,
+            _ => self.display_mode,
+        };
+        let placement = self.placement;
+        let overlay = mode.is_overlay();
+        let right = placement == SplitViewPlacement::Right;
+        let (focus_handle, anim_active, anim_opening, anim_t, needs_frame) = {
             let mut st = state.read(cx).borrow_mut();
             if !st.initialized {
                 st.initialized = true;
@@ -409,7 +420,6 @@ impl RenderOnce for SplitView {
                 st.anim_active,
                 st.anim_opening,
                 st.anim_t,
-                st.measured_w,
                 still_active,
             )
         };
@@ -418,8 +428,7 @@ impl RenderOnce for SplitView {
             FluentAnimator::schedule_frame(window, cx);
         }
 
-        let width = self.width.unwrap_or(measured_w).max(1.0);
-        let geom = compute_split_geometry(
+        let mut geom = compute_split_geometry(
             mode,
             placement,
             self.pane_open,
@@ -430,6 +439,10 @@ impl RenderOnce for SplitView {
             self.compact_pane_length,
             width,
         );
+        if self.inspector_inline_width.is_some() && !overlay && anim_active {
+            geom.content_tx = 0.;
+            geom.content_w = geom.pane_x + geom.pane_tx;
+        }
 
         if let Some(settings) = self.settings {
             settings.publish(
@@ -487,9 +500,26 @@ impl RenderOnce for SplitView {
             .flex_col()
             .children(self.content);
 
-        if light_dismiss_active {
+        // SplitView_themeresources.xaml: PaneRoot has no drop shadow. Only high contrast
+        // paints HCPaneBorder. Brush values follow WinUI's ValidateOverlayUIETree masters.
+        let theme = cx.fluent_theme();
+        let (pane_bg, dismiss_bg, divider_color) = if !overlay {
+            (
+                theme.colors.layer_default,
+                gpui::transparent_black(),
+                Some(theme.colors.divider_stroke_default),
+            )
+        } else if let Some(hc) = ContrastColors::system() {
+            (hc.face, hc.face.opacity(0.6), Some(hc.text))
+        } else if theme.is_dark() {
+            (rgba_u32(0x171717ff), rgba_u32(0x00000099), None)
+        } else {
+            (rgba_u32(0xf2f2f2ff), rgba_u32(0xffffff99), None)
+        };
+        // WinUI fades the layer on the same spline as the pane, including during close.
+        if light_dismiss_active || (overlay && anim_active) {
             let fill = if self.dim {
-                rgba_bytes(0, 0, 0, 0x4d)
+                dismiss_bg.opacity(anim_t)
             } else {
                 gpui::transparent_black()
             };
@@ -498,75 +528,12 @@ impl RenderOnce for SplitView {
                     MouseButton::Left,
                     move |_: &MouseDownEvent, w, cx| {
                         cx.stop_propagation();
-                        if let Some(cb) = &on_dismiss_click {
+                        if light_dismiss_active && let Some(cb) = &on_dismiss_click {
                             cb(false, w, cx);
                         }
                     },
                 ));
         }
-        // Overlay 8px linear gradient shadow outside the pane (`flux_container_record.c:102-111`).
-        let shadow_el = (overlay && geom.pane_w > 0.5).then(|| {
-            let shadow_x = if right {
-                geom.pane_x + geom.pane_tx - SPLITVIEW_SHADOW_WIDTH
-            } else {
-                geom.pane_x + geom.pane_tx + geom.pane_w
-            };
-            div()
-                .absolute()
-                .top_0()
-                .bottom_0()
-                .left(px(shadow_x))
-                .w(px(SPLITVIEW_SHADOW_WIDTH))
-                .child(
-                    canvas(
-                        |_, _, _| {},
-                        move |bounds: Bounds<gpui::Pixels>, _, window, _| {
-                            let steps = 8usize;
-                            let x0 = f32::from(bounds.origin.x);
-                            let y0 = f32::from(bounds.origin.y);
-                            let w = f32::from(bounds.size.width);
-                            let h = f32::from(bounds.size.height);
-                            if w <= 0.0 || h <= 0.0 {
-                                return;
-                            }
-                            let step_w = w / steps as f32;
-                            for i in 0..steps {
-                                let frac = (i as f32 + 0.5) / steps as f32;
-                                // `flux_container_record.c:104`: rgba(0, 0, 0, 0x40) at inner edge -> 0 at outer edge
-                                let t = if right { frac } else { 1.0 - frac };
-                                let alpha = (t * 64.0).round().clamp(0.0, 64.0) as u8;
-                                if alpha == 0 {
-                                    continue;
-                                }
-                                let fill = rgba_bytes(0, 0, 0, alpha);
-                                let mut transparent = fill;
-                                transparent.a = 0.0;
-                                let sx0 = x0 + i as f32 * step_w;
-                                let sx1 = if i + 1 == steps { x0 + w } else { sx0 + step_w };
-                                window.paint_quad(quad(
-                                    Bounds::from_corners(
-                                        point(px(sx0), px(y0)),
-                                        point(px(sx1), px(y0 + h)),
-                                    ),
-                                    Corners::default(),
-                                    fill,
-                                    Edges::default(),
-                                    transparent,
-                                    BorderStyle::Solid,
-                                ));
-                            }
-                        },
-                    )
-                    .size_full(),
-                )
-        });
-
-        // Pane layer (`flux_rec_splitpane`: `solid_background` when overlay, `layer_default` when inline).
-        let pane_bg = if overlay {
-            colors.solid_background
-        } else {
-            colors.layer_default
-        };
         let pane_el = (geom.pane_w > 0.5).then(|| {
             // Inner child stays at full `open_w`, aligned Start (Left) or End (Right) (`flux_split_view.c:179-184`).
             let inner = div()
@@ -577,23 +544,10 @@ impl RenderOnce for SplitView {
                 .flex_col()
                 .children(self.pane);
 
-            let divider = if right {
-                div()
-                    .absolute()
-                    .top_0()
-                    .bottom_0()
-                    .left_0()
-                    .w(px(1.0))
-                    .bg(colors.divider_stroke_default)
-            } else {
-                div()
-                    .absolute()
-                    .top_0()
-                    .bottom_0()
-                    .right_0()
-                    .w(px(1.0))
-                    .bg(colors.divider_stroke_default)
-            };
+            let divider = divider_color.map(|color| {
+                let line = div().absolute().top_0().bottom_0().w(px(1.)).bg(color);
+                if right { line.left_0() } else { line.right_0() }
+            });
 
             let mut pane = div()
                 .id(ElementId::Name(format!("{id_str}-pane").into()))
@@ -613,16 +567,17 @@ impl RenderOnce for SplitView {
             } else {
                 pane.justify_start()
             };
-            pane.child(inner).child(divider)
+            pane.child(inner).children(divider)
         });
 
         // Bounds tracker so fluid-width SplitViews measure exact container width.
         let measure_layer = div().absolute().inset_0().child(
             canvas(
-                move |bounds: Bounds<gpui::Pixels>, _, cx| {
+                move |bounds: Bounds<gpui::Pixels>, window, cx| {
                     let w = f32::from(bounds.size.width);
-                    if w > 0.5 {
-                        state.read(cx).borrow_mut().measured_w = w;
+                    if self.width.is_none() && w > 0.5 && measured != Some(w) {
+                        state.read(cx).borrow_mut().measured_w = Some(w);
+                        window.defer(cx, |w, _| w.refresh());
                     }
                 },
                 |_, _, _, _| {},
@@ -638,7 +593,6 @@ impl RenderOnce for SplitView {
             .track_focus(&focus_handle)
             .child(measure_layer)
             .child(content_el)
-            .children(shadow_el)
             .children(pane_el);
 
         if let Some(w) = self.width {
@@ -647,15 +601,15 @@ impl RenderOnce for SplitView {
             root = root.w_full();
         }
 
-        if light_dismiss_active {
-            if let Some(cb) = on_dismiss_key {
-                root = root.on_key_down(move |ev: &KeyDownEvent, window, cx| {
-                    if ev.keystroke.key == "escape" {
-                        cx.stop_propagation();
-                        cb(false, window, cx);
-                    }
-                });
-            }
+        if (light_dismiss_active || (self.inspector_inline_width.is_some() && self.pane_open))
+            && let Some(cb) = on_dismiss_key
+        {
+            root = root.on_key_down(move |ev: &KeyDownEvent, window, cx| {
+                if ev.keystroke.key == "escape" {
+                    cx.stop_propagation();
+                    cb(false, window, cx);
+                }
+            });
         }
 
         root
@@ -669,6 +623,64 @@ pub fn split_view(id: impl Into<ElementId>) -> SplitView {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn overlay_matches_winui_pane_and_light_dismiss_brushes_without_an_edge_shadow() {
+        use crate::{FluentTheme, ThemeMode};
+        use gpui::{Context, Render, TestAppContext};
+
+        struct View(bool);
+        impl Render for View {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                split_view("overlay")
+                    .width(400.)
+                    .height(200.)
+                    .open_pane_length(160.)
+                    .display_mode(SplitViewDisplayMode::Overlay)
+                    .placement(SplitViewPlacement::Right)
+                    .light_dismiss_overlay(self.0)
+            }
+        }
+        for (mode, pane, layer) in [
+            (ThemeMode::Light, 0xf2f2f2ff, 0xffffff99),
+            (ThemeMode::Dark, 0x171717ff, 0x00000099),
+        ] {
+            let mut app = TestAppContext::single();
+            app.update(|cx| {
+                crate::init(cx);
+                FluentTheme::set_mode(mode, cx);
+            });
+            let (view, cx) = app.add_window_view(|_, _| View(false));
+            for show in [false, true] {
+                view.update(cx, |view, cx| {
+                    view.0 = show;
+                    cx.notify();
+                });
+                cx.run_until_parked();
+                let fills = cx.update(|w, _| {
+                    w.painted_quads()
+                        .into_iter()
+                        .filter(|q| q.bounds.size.height.0 == 200. * w.scale_factor())
+                        .filter_map(|q| q.background.as_solid())
+                        .filter(|color| color.a > 0.)
+                        .collect::<Vec<_>>()
+                });
+                let mut expected = Vec::new();
+                if let Some(hc) = ContrastColors::system() {
+                    if show {
+                        expected.push(hc.face.opacity(0.6));
+                    }
+                    expected.extend([hc.face, hc.text]);
+                } else {
+                    if show {
+                        expected.push(rgba_u32(layer));
+                    }
+                    expected.push(rgba_u32(pane));
+                }
+                assert_eq!(fills, expected);
+            }
+        }
+    }
 
     #[test]
     fn split_view_geometry_matches_flux_split_view_c() {

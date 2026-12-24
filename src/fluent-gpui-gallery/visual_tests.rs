@@ -203,6 +203,7 @@ async fn capture_pages(
     check_frame_cache(win, &out.join("scenarios"), app);
     check_panel_resize(win, &out.join("scenarios"), app);
     check_table(win, &out.join("scenarios"), app);
+    check_details_pane(win, &out.join("scenarios"), app);
     check_ink(win, out, app);
     check_map(win, &out.join("scenarios"), app);
     check_player(win, &out.join("scenarios"), app).await;
@@ -644,6 +645,42 @@ fn check_ink(win: gpui::WindowHandle<GalleryApp>, out: &std::path::Path, app: &m
     std::fs::write(out.join("strokes.svg"), svg).unwrap();
     println!(
         "PASS InkToolbar and InkCanvas drew 81 highlighter samples, erased one stroke, Ctrl+Z restored its ID and geometry"
+    );
+}
+
+fn check_details_pane(
+    win: gpui::WindowHandle<GalleryApp>,
+    out: &std::path::Path,
+    app: &mut gpui::AsyncApp,
+) {
+    let mut gallery = GalleryProbe { win, out, app };
+    let state = |gallery: &mut GalleryProbe<'_>| {
+        gallery.app.update(|cx| {
+            win.update(cx, |a, _, _| (a.details_file, a.details_open))
+                .unwrap()
+        })
+    };
+    gallery.navigate(Page::DetailsPane, |_| ());
+    gallery.click("details-demo", Some((80., 22.)));
+    assert_eq!(state(&mut gallery), (0, true));
+    gallery.key("escape");
+    assert_eq!(state(&mut gallery), (0, false));
+    gallery.app.update(|cx| {
+        win.update(cx, |a, _, cx| {
+            a.details_overlay = true;
+            cx.notify();
+        })
+        .unwrap()
+    });
+    gallery.draw();
+    gallery.click("details-demo", Some((80., 66.)));
+    assert_eq!(state(&mut gallery), (1, true));
+    gallery.capture("57-details-overlay.png");
+    gallery.click("details-demo", Some((80., 22.)));
+    assert_eq!(
+        state(&mut gallery),
+        (1, false),
+        "backdrop must block the list"
     );
 }
 
