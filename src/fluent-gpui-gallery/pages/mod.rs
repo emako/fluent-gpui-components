@@ -70,6 +70,7 @@ pub fn render_page(
         // Layout & scrolling
         Page::Expander => datetime_layout::render_expander(app, window, cx),
         Page::Panels => panels::render(app, cx),
+        Page::Sizers => panels::render_sizers(app, cx),
         Page::SettingsControls => settings_controls::render_settings_controls(app, cx),
         Page::SplitView => datetime_layout::render_split_view(app, window, cx),
         Page::Pager => datetime_layout::render_pager(app, window, cx),
@@ -108,6 +109,7 @@ pub fn render_page(
 
         // Text
         Page::Autosuggest => nav_status_text_win::render_autosuggest(app, window, cx),
+        Page::TokenizingTextBox => nav_status_text_win::render_tokens(app, cx),
         Page::Numberbox => nav_status_text_win::render_numberbox(app, window, cx),
         Page::Typography => nav_status_text_win::render_typography(app, window, cx),
         Page::TextFlow => nav_status_text_win::render_text_flow(window, cx),

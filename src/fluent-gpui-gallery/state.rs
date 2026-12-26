@@ -102,6 +102,8 @@ pub struct GalleryApp {
     pub exp_open: bool,
     pub panel_narrow: bool,
     pub panel_clicks: usize,
+    pub split_width: f32,
+    pub preview_height: f32,
     pub split_view_open: bool,
     pub split_view_mode: SplitViewDisplayMode,
     pub split_view_mode_open: bool,
@@ -189,6 +191,8 @@ pub struct GalleryApp {
 
     // Text (1:1 port of vendor/fluxent gallery_model.c)
     pub suggest_input: Entity<TextInputState>,
+    pub token_input: Entity<TextInputState>,
+    pub tags: Vec<gpui::SharedString>,
     pub suggest_query: Option<String>,
     pub quantity: f64,
     pub notes_input: Entity<TextInputState>,
@@ -435,6 +439,8 @@ impl GalleryApp {
             exp_open: false,
             panel_narrow: false,
             panel_clicks: 0,
+            split_width: 164.,
+            preview_height: 110.,
             split_view_open: true,
             split_view_mode: SplitViewDisplayMode::Inline,
             split_view_mode_open: false,
@@ -520,6 +526,8 @@ impl GalleryApp {
             progress_indet: false,
 
             suggest_input,
+            token_input: cx.new(|cx| TextInputState::new("", cx)),
+            tags: vec!["Rust".into(), "Fluent".into()],
             suggest_query: None,
             quantity: 1.0,
             notes_input,

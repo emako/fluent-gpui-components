@@ -830,6 +830,40 @@ pub fn render_autosuggest(
         .into_any_element()
 }
 
+pub fn render_tokens(app: &GalleryApp, cx: &mut Context<GalleryApp>) -> AnyElement {
+    let owner = cx.entity().clone();
+    let editor =
+        fluent_gpui_components::tokenizing_text_box("project-tags", app.token_input.clone())
+            .tokens(app.tags.clone())
+            .suggestions([
+                "Rust",
+                "GPUI",
+                "Fluent",
+                "Design",
+                "Gallery",
+                "Windows",
+                "Layout",
+                "Accessibility",
+                "Testing",
+                "Typography",
+            ])
+            .placeholder("Add a project tag")
+            .delimiters(",;，；")
+            .maximum_tokens(8)
+            .on_change(move |items, _, cx| {
+                owner.update(cx, |app, cx| {
+                    app.tags = items;
+                    cx.notify();
+                })
+            });
+    div().w_full().flex().flex_col().gap(px(16.))
+        .child(page_header("TokenizingTextBox","Type to find a suggestion. Press Enter to add a tag, or paste a comma-separated list."))
+        .child(example_section("Project tags",div().w_full().flex().flex_col().gap(px(10.))
+            .child(editor)
+            .child(fluent_text(format!("{} of 8 tags. Use the close button or press Backspace in the empty field to remove a tag.",app.tags.len())).secondary()),None))
+        .into_any_element()
+}
+
 /// Exact 1:1 port of `vendor/fluxent/examples/gallery_decl/pages/text/number.c`.
 pub fn render_numberbox(
     app: &GalleryApp,

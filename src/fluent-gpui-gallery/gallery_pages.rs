@@ -40,6 +40,7 @@ pub enum Page {
     CatLayout,
     Expander,
     Panels,
+    Sizers,
     SettingsControls,
     SplitView,
     Pager,
@@ -75,6 +76,7 @@ pub enum Page {
     Tooltip,
     CatText,
     Autosuggest,
+    TokenizingTextBox,
     Numberbox,
     Typography,
     TextFlow,
@@ -95,7 +97,7 @@ pub struct Entry {
     pub blurb: &'static str,
 }
 
-pub const ENTRIES: [Entry; 80] = [
+pub const ENTRIES: [Entry; 82] = [
     Entry {
         page: Page::Home,
         kind: NavKind::Item,
@@ -382,7 +384,15 @@ pub const ENTRIES: [Entry; 80] = [
         category: Some(Page::CatLayout),
         icon: None,
         label: Some("Panels"),
-        blurb: "Combine Grid, StackPanel, WrapPanel, RelativePanel, Border, Canvas, and Viewbox.",
+        blurb: "Arrange content with Grid, UniformGrid, DockPanel, StackPanel, WrapPanel and RelativePanel.",
+    },
+    Entry {
+        page: Page::Sizers,
+        kind: NavKind::Child,
+        category: Some(Page::CatLayout),
+        icon: None,
+        label: Some("Sizers"),
+        blurb: "Resize grid columns with GridSplitter or adjust a single panel with ContentSizer.",
     },
     Entry {
         page: Page::SettingsControls,
@@ -654,7 +664,7 @@ pub const ENTRIES: [Entry; 80] = [
         category: None,
         icon: Some("Font"),
         label: Some("Text"),
-        blurb: "AutoSuggestBox, NumberBox, typography, and TextBox.",
+        blurb: "AutoSuggestBox, TokenizingTextBox, NumberBox, typography, and TextBox.",
     },
     Entry {
         page: Page::Autosuggest,
@@ -663,6 +673,14 @@ pub const ENTRIES: [Entry; 80] = [
         icon: None,
         label: Some("AutoSuggestBox"),
         blurb: "",
+    },
+    Entry {
+        page: Page::TokenizingTextBox,
+        kind: NavKind::Child,
+        category: Some(Page::CatText),
+        icon: None,
+        label: Some("TokenizingTextBox"),
+        blurb: "Choose suggestions or enter tags separated by commas.",
     },
     Entry {
         page: Page::Numberbox,
@@ -738,7 +756,7 @@ pub const ENTRIES: [Entry; 80] = [
     },
 ];
 
-pub const ALIASES: [(Page, &str); 55] = [
+pub const ALIASES: [(Page, &str); 60] = [
     (Page::Player, "MediaTransportControls"),
     (Page::Player, "MediaPlaybackSource"),
     (Page::Map, "MapIcon"),
@@ -751,6 +769,11 @@ pub const ALIASES: [(Page, &str); 55] = [
     (Page::Table, "TableViewColumn"),
     (Page::Table, "TableViewGroup"),
     (Page::Panels, "Grid"),
+    (Page::Panels, "UniformGrid"),
+    (Page::Panels, "DockPanel"),
+    (Page::Sizers, "GridSplitter"),
+    (Page::Sizers, "ContentSizer"),
+    (Page::TokenizingTextBox, "Tags"),
     (Page::Panels, "StackPanel"),
     (Page::Panels, "WrapPanel"),
     (Page::Panels, "RelativePanel"),
@@ -913,6 +936,11 @@ mod tests {
         assert_eq!(find("PathIcon"), Some(Page::IconSources));
         assert_eq!(find("CopyButton"), Some(Page::Button));
         assert_eq!(find("Segment"), Some(Page::Segmented));
+        assert_eq!(find("UniformGrid"), Some(Page::Panels));
+        assert_eq!(find("DockPanel"), Some(Page::Panels));
+        assert_eq!(find("GridSplitter"), Some(Page::Sizers));
+        assert_eq!(find("ContentSizer"), Some(Page::Sizers));
+        assert_eq!(find("TokenizingTextBox"), Some(Page::TokenizingTextBox));
         for name in [
             "SettingsCard",
             "SettingsExpander",

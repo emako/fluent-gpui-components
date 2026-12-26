@@ -23,6 +23,170 @@ fn close(actual: Pixels, expected: f32) {
 }
 
 #[test]
+fn toolkit_panels_measure_edges_and_fill_uniform_slots() {
+    struct View;
+    impl Render for View {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            dock_panel()
+                .w(px(320.))
+                .h(px(180.))
+                .spacing(4.)
+                .dock(Dock::Top, div().h(px(32.)).w_full())
+                .dock_sized(Dock::Left, 72., mark("left"))
+                .child(
+                    uniform_grid()
+                        .columns(2)
+                        .spacing(4.)
+                        .child(mark("first"))
+                        .child(mark("second"))
+                        .span(1, 2, mark("last")),
+                )
+        }
+    }
+    let mut app = TestAppContext::single();
+    app.update(init);
+    let (_, cx) = app.add_window_view(|_, _| View);
+    cx.run_until_parked();
+    cx.update(|_, cx| {
+        close(rect("left", cx).top(), 36.);
+        close(rect("first", cx).left(), 76.);
+        close(rect("first", cx).size.width, 120.);
+        close(rect("second", cx).left(), 200.);
+        close(rect("last", cx).top(), 110.);
+        close(rect("last", cx).size.width, 244.);
+    });
+}
+
+#[test]
+fn toolkit_splitter_drag_leaves_grip_then_keyboard_resizes() {
+    use gpui::MouseButton;
+    struct View(Rc<Cell<f32>>);
+    impl Render for View {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let value = self.0.clone();
+            let first = value.get();
+            grid()
+                .w(px(312.))
+                .h(px(100.))
+                .columns([first, 12., 300. - first])
+                .cell(
+                    0,
+                    1,
+                    grid_splitter("resize", first, 300. - first)
+                        .after_limits(80., 260.)
+                        .on_resize(move |a, b, w, _| {
+                            assert_eq!(a + b, 300.);
+                            value.set(a);
+                            w.refresh();
+                        }),
+                )
+        }
+    }
+    let mut app = TestAppContext::single();
+    app.update(init);
+    let value = Rc::new(Cell::new(100.));
+    let (_, cx) = app.add_window_view(|_, _| View(value.clone()));
+    cx.update(|w, _| w.activate_window());
+    cx.run_until_parked();
+    let p = |x| point(px(x), px(40.));
+    let mods = Modifiers::default();
+    cx.simulate_mouse_down(p(106.), MouseButton::Left, mods);
+    cx.simulate_mouse_move(p(271.), MouseButton::Left, mods);
+    assert_eq!(value.get(), 220.);
+    cx.simulate_mouse_move(p(181.), MouseButton::Left, mods);
+    cx.simulate_mouse_up(p(181.), MouseButton::Left, mods);
+    assert_eq!(value.get(), 175.);
+    cx.simulate_keystrokes("left shift-right");
+    assert_eq!(value.get(), 184.);
+}
+
+#[test]
+fn toolkit_token_editor_commits_suggestions_paste_and_removal() {
+    use gpui::{AppContext, ClipboardItem, Entity, Focusable, SharedString};
+    use std::cell::RefCell;
+    struct View(Entity<TextInputState>, Rc<RefCell<Vec<SharedString>>>);
+    impl Render for View {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let values = self.1.clone();
+            div().w(px(410.)).child(
+                tokenizing_text_box("tags", self.0.clone())
+                    .tokens(self.1.borrow().clone())
+                    .suggestions(["Rust", "GPUI"])
+                    .on_change(move |items, w, _| {
+                        *values.borrow_mut() = items;
+                        w.refresh()
+                    }),
+            )
+        }
+    }
+    let mut app = TestAppContext::single();
+    app.update(init);
+    let values = Rc::new(RefCell::new(vec![]));
+    let input = app.new(|cx| TextInputState::new("", cx));
+    let (_, cx) = app.add_window_view(|_, _| View(input.clone(), values.clone()));
+    cx.update(|w, cx| {
+        w.activate_window();
+        w.focus(&input.read(cx).focus_handle(cx), cx);
+        cx.write_to_clipboard(ClipboardItem::new_string("GPUI,设计;draft".into()));
+    });
+    cx.run_until_parked();
+    cx.simulate_keystrokes("r down enter");
+    assert_eq!(*values.borrow(), ["Rust"].map(SharedString::from));
+    cx.simulate_keystrokes("ctrl-v");
+    assert_eq!(
+        *values.borrow(),
+        ["Rust", "GPUI", "设计"].map(SharedString::from)
+    );
+    cx.update(|_, cx| assert_eq!(input.read(cx).text(), "draft"));
+    cx.simulate_keystrokes("enter backspace");
+    assert_eq!(values.borrow().len(), 3);
+    cx.simulate_click(point(px(57.), px(18.)), Modifiers::default());
+    assert_eq!(*values.borrow(), ["GPUI", "设计"].map(SharedString::from));
+    cx.update(|w, cx| assert!(input.read(cx).focus_handle(cx).is_focused(w)));
+}
+
+#[test]
+fn toolkit_content_sizer_changes_height_only_and_stops_on_release() {
+    use gpui::MouseButton;
+    struct View(Rc<Cell<f32>>);
+    impl Render for View {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let value = self.0.clone();
+            div()
+                .flex()
+                .flex_col()
+                .w(px(200.))
+                .child(div().h(px(value.get())))
+                .child(
+                    content_sizer("height", value.get())
+                        .axis(ResizeAxis::Height)
+                        .limits(60., 180.)
+                        .increment(5.)
+                        .on_resize(move |v, w, _| {
+                            value.set(v);
+                            w.refresh()
+                        }),
+                )
+        }
+    }
+    let mut app = TestAppContext::single();
+    app.update(init);
+    let value = Rc::new(Cell::new(80.));
+    let (_, cx) = app.add_window_view(|_, _| View(value.clone()));
+    cx.update(|w, _| w.activate_window());
+    cx.run_until_parked();
+    let mods = Modifiers::default();
+    let end = point(px(290.), px(134.));
+    cx.simulate_mouse_down(point(px(130.), px(86.)), MouseButton::Left, mods);
+    cx.simulate_mouse_move(end, MouseButton::Left, mods);
+    cx.simulate_mouse_up(end, MouseButton::Left, mods);
+    cx.simulate_mouse_move(point(px(20.), px(40.)), None, mods);
+    assert_eq!(value.get(), 130.);
+    cx.simulate_keystrokes("left up");
+    assert_eq!(value.get(), 125.);
+}
+
+#[test]
 fn grid_allocates_auto_pixel_and_capped_stars_with_spans_and_real_pointer_bounds() {
     struct View(Rc<Cell<usize>>, Rc<Cell<f32>>);
     impl Render for View {
