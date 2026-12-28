@@ -11,6 +11,59 @@ use crate::motion::FluentAnimator;
 use crate::theme::{ActiveFluentTheme, metrics};
 use crate::typography::UI_FONT_FAMILY;
 
+/// Capture an active drag beyond the initial hit target without bypassing
+/// popup hit testing. Both release paths and deactivation end the gesture.
+pub(super) fn capture_drag<T: Copy + 'static>(
+    root: Stateful<Div>,
+    drag: gpui::Entity<Cell<Option<T>>>,
+    cursor: gpui::CursorStyle,
+    w: &Window,
+    cx: &App,
+    moved: impl Fn(T, gpui::Point<Pixels>, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    if !w.is_window_active() {
+        drag.read(cx).set(None);
+    }
+    let release = drag.clone();
+    let outside = drag.clone();
+    let root = root
+        .on_mouse_up(MouseButton::Left, move |_, w, cx| {
+            if release.read(cx).take().is_some() {
+                w.refresh();
+            }
+        })
+        .on_mouse_up_out(MouseButton::Left, move |_, w, cx| {
+            if outside.read(cx).take().is_some() {
+                w.refresh();
+            }
+        });
+    if drag.read(cx).get().is_none() {
+        return root;
+    }
+    let size = w.viewport_size();
+    let overlay = div()
+        .w(size.width)
+        .h(size.height)
+        .occlude()
+        .cursor(cursor)
+        .on_mouse_move(move |ev, w, cx| {
+            if !ev.dragging() {
+                drag.read(cx).set(None);
+                w.refresh();
+                return;
+            }
+            if let Some(start) = drag.read(cx).get() {
+                moved(start, ev.position, w, cx);
+                cx.stop_propagation();
+            }
+        });
+    root.child(gpui::deferred(
+        gpui::anchored()
+            .position(point(px(0.), px(0.)))
+            .child(overlay),
+    ))
+}
+
 /// Read `(hovered, pressed)` pointer flags tracked by `FluentAnimator::set_hovered`/`set_pressed`.
 #[inline]
 pub(crate) fn control_hover_press(key: u64, cx: &App) -> (bool, bool) {

@@ -44,6 +44,8 @@ pub enum Page {
     Sizers,
     FlowLayouts,
     HeaderedControls,
+    LayoutTransformControl,
+    SwitchPresenter,
     SettingsControls,
     SplitView,
     Pager,
@@ -54,6 +56,7 @@ pub enum Page {
     IconSources,
     Image,
     ImageCropper,
+    CameraPreview,
     Ink,
     Map,
     Player,
@@ -103,7 +106,7 @@ pub struct Entry {
     pub blurb: &'static str,
 }
 
-pub const ENTRIES: [Entry; 88] = [
+pub const ENTRIES: [Entry; 91] = [
     Entry {
         page: Page::Home,
         kind: NavKind::Item,
@@ -425,6 +428,22 @@ pub const ENTRIES: [Entry; 88] = [
         blurb: "Group content and lists with headers, metadata and size constraints.",
     },
     Entry {
+        page: Page::LayoutTransformControl,
+        kind: NavKind::Child,
+        category: Some(Page::CatLayout),
+        icon: None,
+        label: Some("LayoutTransformControl"),
+        blurb: "Rotate, scale and skew a vector inside its measured layout.",
+    },
+    Entry {
+        page: Page::SwitchPresenter,
+        kind: NavKind::Child,
+        category: Some(Page::CatLayout),
+        icon: None,
+        label: Some("SwitchPresenter"),
+        blurb: "Build only the content matching the current value.",
+    },
+    Entry {
         page: Page::SettingsControls,
         kind: NavKind::Child,
         category: Some(Page::CatLayout),
@@ -503,6 +522,14 @@ pub const ENTRIES: [Entry; 88] = [
         icon: None,
         label: Some("ImageCropper"),
         blurb: "Move and resize a crop region.",
+    },
+    Entry {
+        page: Page::CameraPreview,
+        kind: NavKind::Child,
+        category: Some(Page::CatMedia),
+        icon: None,
+        label: Some("CameraPreview"),
+        blurb: "Preview live frames from a color camera.",
     },
     Entry {
         page: Page::Ink,
@@ -810,7 +837,8 @@ pub const ENTRIES: [Entry; 88] = [
     },
 ];
 
-pub const ALIASES: [(Page, &str); 68] = [
+pub const ALIASES: [(Page, &str); 69] = [
+    (Page::TreeView, "HeaderedTreeView"),
     (Page::Sizers, "PropertySizer"),
     (Page::HeaderedControls, "HeaderedContentControl"),
     (Page::HeaderedControls, "HeaderedItemsControl"),
@@ -998,6 +1026,13 @@ mod tests {
         assert_eq!(find("PathIcon"), Some(Page::IconSources));
         assert_eq!(find("CopyButton"), Some(Page::Button));
         assert_eq!(find("PropertySizer"), Some(Page::Sizers));
+        assert_eq!(find("HeaderedTreeView"), Some(Page::TreeView));
+        assert_eq!(
+            find("LayoutTransformControl"),
+            Some(Page::LayoutTransformControl)
+        );
+        assert_eq!(find("SwitchPresenter"), Some(Page::SwitchPresenter));
+        assert_eq!(find("CameraPreview"), Some(Page::CameraPreview));
         assert_eq!(find("HeaderedContentControl"), Some(Page::HeaderedControls));
         assert_eq!(find("HeaderedItemsControl"), Some(Page::HeaderedControls));
         assert_eq!(find("MetadataControl"), Some(Page::HeaderedControls));

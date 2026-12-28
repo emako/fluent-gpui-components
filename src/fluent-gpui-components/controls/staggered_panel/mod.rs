@@ -38,6 +38,7 @@ struct Geometry {
     desired: f32,
     x: f32,
     y: f32,
+    height: Option<gpui::Entity<Pixels>>,
 }
 impl Arrange for Geometry {
     fn arrange(
@@ -52,34 +53,56 @@ impl Arrange for Geometry {
             AvailableSpace::Definite(px(columns.width)),
             AvailableSpace::MaxContent,
         );
-        children
+        let slots = children
             .iter_mut()
             .map(|child| {
                 let height = child.layout_as_root(measure, w, cx).height;
                 columns.push(height.into())
             })
-            .collect()
+            .collect();
+        if let Some(measured) = &self.height {
+            let height = px((columns.ends.into_iter().fold(0., f32::max) - self.y).max(0.));
+            if (height - *measured.read(cx)).abs() > px(0.01) {
+                let measured = measured.clone();
+                w.defer(cx, move |_, cx| {
+                    measured.update(cx, |old, cx| {
+                        *old = height;
+                        cx.notify();
+                    })
+                });
+            }
+        }
+        slots
     }
 }
-/// Assign a height to the panel and give its children their natural heights.
+/// With no explicit height the tallest column determines the panel height.
 #[derive(IntoElement)]
 pub struct StaggeredPanel {
+    id: gpui::ElementId,
     panel: Div,
     geometry: Geometry,
     children: Vec<AnyElement>,
 }
+#[track_caller]
 pub fn staggered_panel() -> StaggeredPanel {
     StaggeredPanel {
-        panel: div().size_full(),
+        id: gpui::ElementId::CodeLocation(*std::panic::Location::caller()),
+        panel: div().w_full(),
         geometry: Geometry {
             desired: 250.,
             x: 0.,
             y: 0.,
+            height: None,
         },
         children: vec![],
     }
 }
 impl StaggeredPanel {
+    /// Provide distinct IDs for multiple panels created by the same call site.
+    pub fn id(mut self, id: impl Into<gpui::ElementId>) -> Self {
+        self.id = id.into();
+        self
+    }
     pub fn desired_column_width(mut self, value: f32) -> Self {
         self.geometry.desired = value.max(1.);
         self
@@ -111,7 +134,16 @@ impl ParentElement for StaggeredPanel {
     }
 }
 impl RenderOnce for StaggeredPanel {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+    fn render(mut self, w: &mut Window, cx: &mut App) -> impl IntoElement {
+        if self.panel.style().size.height.is_none() {
+            let height = w.use_keyed_state(
+                ("staggered-height", crate::anim_key(&self.id)),
+                cx,
+                |_, _| px(1.),
+            );
+            self.panel = self.panel.h(*height.read(cx)).flex_shrink_0();
+            self.geometry.height = Some(height);
+        }
         self.panel.child(PanelBody {
             algorithm: self.geometry,
             children: self.children,

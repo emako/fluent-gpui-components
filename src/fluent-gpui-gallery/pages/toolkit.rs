@@ -6,6 +6,8 @@ use gpui::{
 };
 
 pub struct ToolkitDemo {
+    angle: f32,
+    mode: usize,
     gauge: f32,
     property: f64,
     tab: usize,
@@ -16,10 +18,13 @@ pub struct ToolkitDemo {
     wrap: WrapLayout,
     region: Option<CropRegion>,
     shape: CropShape,
+    widescreen: bool,
 }
 impl ToolkitDemo {
     pub fn new(cx: &mut Context<GalleryApp>) -> Self {
         Self {
+            angle: 25.,
+            mode: 0,
             gauge: 68.,
             property: 0.6,
             tab: 0,
@@ -32,6 +37,7 @@ impl ToolkitDemo {
             wrap: WrapLayout::new(|i| ([90., 126., 102., 78.][i % 4], 36.)).spacing(6.),
             region: None,
             shape: CropShape::Rectangle,
+            widescreen: false,
         }
     }
 }
@@ -42,6 +48,100 @@ fn page(title: &str, desc: &str) -> gpui::Div {
         .flex_col()
         .gap(px(16.))
         .child(page_header(title, desc))
+}
+pub fn transform(app: &GalleryApp, cx: &mut Context<GalleryApp>) -> AnyElement {
+    let angle = app.toolkit.angle;
+    let colors = cx.fluent_theme().colors.clone();
+    let owner = cx.entity().clone();
+    let dial = slider("layout-angle")
+        .show_value(false)
+        .range(-90., 90.)
+        .step(5.)
+        .value(angle)
+        .width(260.)
+        .on_change(move |v, _, cx| {
+            owner.update(cx, |a, cx| {
+                a.toolkit.angle = v;
+                cx.notify()
+            })
+        });
+    let arrow=layout_transform_control(128.,72.,move |layout|{
+        const ARROW:&[u8]=br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 72" width="128" height="72"><path d="M0 24H80V0L128 36 80 72V48H0Z"/></svg>"#;
+        layout.svg("toolkit-arrow.svg",ARROW,colors.accent_default)
+    }).scale(1.2,1.).skew(-10.,0.).rotate(angle);
+    let bounds = arrow.layout().size;
+    let sample = div()
+        .flex()
+        .items_center()
+        .gap(px(14.))
+        .h(px(200.))
+        .child(div().bg(colors.subtle_fill_secondary).child(arrow))
+        .child(
+            fluent_text(format!(
+                "{:.0} × {:.0} px",
+                f32::from(bounds.width),
+                f32::from(bounds.height)
+            ))
+            .secondary(),
+        );
+    page(
+        "LayoutTransformControl",
+        "Rotate the arrow and watch the label move with its measured bounds.",
+    )
+    .child(example_section(
+        "Scale, skew and rotation",
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(12.))
+            .child(sample)
+            .child(dial),
+        Some(format!("{angle:.0}°")),
+    ))
+    .into_any_element()
+}
+pub fn presenter(app: &GalleryApp, cx: &mut Context<GalleryApp>) -> AnyElement {
+    let mode = app.toolkit.mode;
+    let owner = cx.entity().clone();
+    let tabs = selector_bar(
+        "switch-mode",
+        ["Overview", "Files", "Activity"]
+            .map(SelectorBarItem::new)
+            .to_vec(),
+        mode,
+    )
+    .on_select(move |i, _, cx| {
+        owner.update(cx, |a, cx| {
+            a.toolkit.mode = i;
+            cx.notify()
+        })
+    });
+    let selected = switch_presenter(mode)
+        .case(0, || {
+            fluent_text("Design project").style(TypeStyle::Subtitle)
+        })
+        .case(1, || {
+            stack_panel()
+                .spacing(6.)
+                .child(fluent_text("Overview.md"))
+                .child(fluent_text("Icons.svg"))
+        })
+        .default_case(|| fluent_text("No recent edits.").secondary());
+    page(
+        "SwitchPresenter",
+        "Only the selected view is built. Activity uses the default case.",
+    )
+    .child(example_section(
+        "Project view",
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(16.))
+            .child(tabs)
+            .child(selected),
+        None,
+    ))
+    .into_any_element()
 }
 pub fn headers(app: &GalleryApp, cx: &mut Context<GalleryApp>) -> AnyElement {
     let owner = cx.entity().clone();
@@ -132,7 +232,7 @@ pub fn layouts(app: &GalleryApp, cx: &mut Context<GalleryApp>) -> AnyElement {
     let panel = staggered_panel()
         .w(px(444.))
         .max_w_full()
-        .h(px(116.))
+        .id("gallery-staggered")
         .desired_column_width(120.)
         .spacing(6.)
         .children(
@@ -297,14 +397,22 @@ pub fn cropper(app: &GalleryApp, w: &mut Window, cx: &mut Context<GalleryApp>) -
         return fluent_text("The sample image could not be decoded.").into_any_element();
     };
     let shape = app.toolkit.shape;
+    let wide = app.toolkit.widescreen && shape == CropShape::Rectangle;
     let region = app
         .toolkit
         .region
         .unwrap_or_else(|| source.initial_region(shape));
     let owner = cx.entity().clone();
     let toggle = owner.clone();
+    let ratio = owner.clone();
+    let region = if wide {
+        region.aspect_ratio(16. / 9.)
+    } else {
+        region
+    };
     let reset = owner.clone();
     let editor = image_cropper("crop-image", source, region)
+        .aspect_ratio(if wide { 16. / 9. } else { 0. })
         .shape(shape)
         .size(440., 300.)
         .on_change(move |r, _, cx| {
@@ -345,6 +453,17 @@ pub fn cropper(app: &GalleryApp, w: &mut Window, cx: &mut Context<GalleryApp>) -
                 cx.notify()
             })
         }))
+        .child(
+            button("crop-ratio", if wide { "Free aspect" } else { "16∶9" })
+                .enabled(shape == CropShape::Rectangle)
+                .on_click(move |_, cx| {
+                    ratio.update(cx, |a, cx| {
+                        a.toolkit.widescreen = !wide;
+                        a.toolkit.region = None;
+                        cx.notify();
+                    })
+                }),
+        )
         .child(fluent_text(format!("{:.0} × {:.0} px", region.width, region.height)).secondary());
     page(
         "ImageCropper",

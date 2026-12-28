@@ -21,6 +21,8 @@ impl RichSuggestion {
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RichSuggestToken {
+    /// Unique per insertion, even when two mentions have the same business ID.
+    pub token_id: u64,
     pub range: Range<usize>,
     pub item: RichSuggestion,
 }
@@ -109,7 +111,7 @@ impl RenderOnce for RichSuggestBox {
             })
             .suggestions(matches.iter().map(|v| format!("{}{}", v.prefix, v.label)))
             .on_query(move |_, idx, w, cx| {
-                let Some(item) = matches.get(idx.unwrap_or_default()) else {
+                let Some(item) = idx.and_then(|i| matches.get(i)) else {
                     return;
                 };
                 let input = self.state.read(cx);

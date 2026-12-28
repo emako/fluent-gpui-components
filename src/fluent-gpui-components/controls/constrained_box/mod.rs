@@ -40,7 +40,7 @@ impl Arrange for Constraints {
         )]
     }
 }
-/// Give the box a bounded area, like Grid. The child fills the fitted slot.
+/// In an auto-height stack, an aspect ratio derives the height from the width.
 #[derive(IntoElement)]
 pub struct ConstrainedBox {
     panel: Div,
@@ -49,7 +49,7 @@ pub struct ConstrainedBox {
 }
 pub fn constrained_box(child: impl IntoElement) -> ConstrainedBox {
     ConstrainedBox {
-        panel: div().size_full(),
+        panel: div().w_full(),
         child: div().size_full().child(child).into_any_element(),
         constraints: Constraints {
             scale: [1., 1.],
@@ -68,6 +68,10 @@ impl ConstrainedBox {
         self
     }
     pub fn aspect_ratio(mut self, width_over_height: f32) -> Self {
+        if !width_over_height.is_finite() || width_over_height <= 0. {
+            return self;
+        }
+        self.panel = self.panel.aspect_ratio(width_over_height);
         self.constraints.ratio = width_over_height;
         self
     }
@@ -78,7 +82,10 @@ impl Styled for ConstrainedBox {
     }
 }
 impl RenderOnce for ConstrainedBox {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+    fn render(mut self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        if self.constraints.ratio == 0. && self.panel.style().size.height.is_none() {
+            self.panel = self.panel.h_full();
+        }
         self.panel.child(PanelBody {
             algorithm: self.constraints,
             children: vec![self.child],

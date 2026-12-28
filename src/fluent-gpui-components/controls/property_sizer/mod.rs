@@ -6,10 +6,7 @@ use gpui::{App, ElementId, IntoElement, RenderOnce, SharedString, Window};
 pub struct PropertySizer {
     grip: ContentSizer,
     value: f64,
-    min: f64,
-    max: f64,
-    units: f64,
-    changed: Option<crate::controls::callbacks::UiEvent<f64>>,
+    bounds: std::ops::RangeInclusive<f64>,
 }
 /// Values are reported in property units. The drag origin is always the
 /// current value, so fractional steps do not accumulate pointer drift.
@@ -17,10 +14,7 @@ pub fn property_sizer(id: impl Into<ElementId>, value: f64) -> PropertySizer {
     PropertySizer {
         grip: content_sizer(id, 0.),
         value,
-        min: 0.,
-        max: 100.,
-        units: 1.,
-        changed: None,
+        bounds: 0.0..=100.0,
     }
 }
 impl PropertySizer {
@@ -28,13 +22,12 @@ impl PropertySizer {
         if !min.is_finite() || !max.is_finite() {
             return self;
         }
-        self.min = min;
-        self.max = max.max(min);
+        self.bounds = min..=max.max(min);
         self
     }
     pub fn units_per_pixel(mut self, units: f64) -> Self {
         if units.is_finite() && units > 0. {
-            self.units = units;
+            self.grip.property_step(units);
         }
         self
     }
@@ -55,13 +48,13 @@ impl PropertySizer {
         self
     }
     pub fn on_change(mut self, f: impl Fn(f64, &mut Window, &mut App) + 'static) -> Self {
-        self.changed = Some(std::rc::Rc::new(f));
+        self.grip.on_property(std::rc::Rc::new(f));
         self
     }
 }
 impl RenderOnce for PropertySizer {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+    fn render(mut self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        self.grip.set_property(self.value, self.bounds);
         self.grip
-            .property(self.value, self.min, self.max, self.units, self.changed)
     }
 }

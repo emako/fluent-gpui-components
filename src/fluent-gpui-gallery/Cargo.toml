@@ -17,6 +17,9 @@ gpui_platform = { package = "gpui-pre-platform", version = "=0.3.12" }
 [build-dependencies]
 winresource = "0.1"
 
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62.2", features = ["Foundation", "Graphics_Imaging", "Media_Capture_Frames", "Media_MediaProperties", "Storage_Streams"] }
+
 [target.'cfg(windows)'.dev-dependencies]
 fluent-gpui-components = { path = "../fluent-gpui-components", features = ["test-support"] }
 # Native host conformance tests only. The GPUI library and the Gallery

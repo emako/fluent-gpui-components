@@ -1211,14 +1211,16 @@ pub fn render_tree_view(
             "Hierarchical data flattened into a virtualized list. Chevron toggles expand; row selects and invokes.",
         ))
         .child(example_plain(
-            "Sample folder tree.",
+            "HeaderedTreeView",
             div()
                 .w_full()
                 .flex()
                 .flex_col()
                 .gap(px(12.0))
                 .child(
-                    tree_view("tv-main", app.tree_nodes.clone())
+                    fluent_gpui_components::headered_tree_view(
+                        fluent_text("Folders").style(fluent_gpui_components::TypeStyle::BodyStrong),
+                        tree_view("tv-main", app.tree_nodes.clone())
                         .height(280.0)
                         .accessible_name("Folders").selected_path(app.tree_sel.clone())
                         .on_toggle(move |path, _, cx| {
@@ -1240,7 +1242,7 @@ pub fn render_tree_view(
                             });
                         }),
                 )
-                .child(fluent_text(sel).size(13.0))
+                    .footer(fluent_text(sel).size(13.0)))
                 .child(fluent_text(inv).size(13.0)),
             None,
         ))

@@ -22,6 +22,13 @@ struct Scale {
     step: f32,
 }
 impl Scale {
+    fn adjust(self, current: f32, requested: f32) -> f32 {
+        if current == self.max && requested == self.max - self.step {
+            let ticks = ((self.max - self.min) / self.step).ceil();
+            return (self.min + (ticks - 1.) * self.step).max(self.min);
+        }
+        self.snap(requested)
+    }
     fn snap(self, v: f32) -> f32 {
         if v >= self.max {
             return self.max;
@@ -73,6 +80,9 @@ pub fn radial_gauge(id: impl Into<ElementId>, value: f32) -> RadialGauge {
 }
 impl RadialGauge {
     pub fn range(mut self, min: f32, max: f32) -> Self {
+        if !min.is_finite() || !max.is_finite() {
+            return self;
+        }
         self.scale.min = min;
         self.scale.max = max.max(min);
         self
@@ -198,7 +208,7 @@ impl RenderOnce for RadialGauge {
             step: scale.step.into(),
         };
         let update = self.changed.clone().map(|f| {
-            let cb: UiEvent<f64> = Rc::new(move |v, w, cx| f(scale.snap(v as f32), w, cx));
+            let cb: UiEvent<f64> = Rc::new(move |v, w, cx| f(scale.adjust(value, v as f32), w, cx));
             cb
         });
         let root = div()
@@ -228,10 +238,8 @@ impl RenderOnce for RadialGauge {
             })
             .read(cx)
             .clone();
-        let drag = w.use_keyed_state(("gauge-drag", key), cx, |_, _| Cell::new(false));
+        let drag = w.use_keyed_state(("gauge-drag", key), cx, |_, _| Cell::new(None::<()>));
         let down = drag.clone();
-        let up = drag.clone();
-        let outside = drag.clone();
         let f = change.clone();
         let set = move |p: Point<Pixels>, w: &mut Window, cx: &mut App| {
             if let Some(bounds) = FluentAnimator::anchor_bounds(key, cx) {
@@ -242,21 +250,13 @@ impl RenderOnce for RadialGauge {
             }
         };
         let begin = set.clone();
-        focus_target(root, key, Some(focus.clone()), w, cx)
+        let root = focus_target(root, key, Some(focus.clone()), w, cx)
             .on_mouse_down(MouseButton::Left, move |e, w, cx| {
                 w.focus(&focus, cx);
-                down.read(cx).set(true);
+                down.read(cx).set(Some(()));
+                w.refresh();
                 begin(e.position, w, cx);
                 cx.stop_propagation();
-            })
-            .on_mouse_move(move |e, w, cx| {
-                if e.dragging() && drag.read(cx).get() {
-                    set(e.position, w, cx)
-                }
-            })
-            .on_mouse_up(MouseButton::Left, move |_, _, cx| up.read(cx).set(false))
-            .on_mouse_up_out(MouseButton::Left, move |_, _, cx| {
-                outside.read(cx).set(false)
             })
             .on_key_down(move |e, w, cx| {
                 let v = match e.keystroke.key.as_str() {
@@ -266,9 +266,17 @@ impl RenderOnce for RadialGauge {
                     "end" => scale.max,
                     _ => return,
                 };
-                change(scale.snap(v), w, cx);
+                change(scale.adjust(value, v), w, cx);
                 cx.stop_propagation();
-            })
+            });
+        super::interaction::capture_drag(
+            root,
+            drag,
+            gpui::CursorStyle::ClosedHand,
+            w,
+            cx,
+            move |(), p, w, cx| set(p, w, cx),
+        )
     }
 }
 #[cfg(test)]
@@ -276,6 +284,8 @@ mod tests {
     use super::*;
     #[test]
     fn dial_clamps_dead_zone_to_nearest_end() {
+        let uneven = radial_gauge("uneven", 0.).range(0., 10.).step(3.).scale;
+        assert_eq!(uneven.adjust(10., 7.), 9.);
         let s = radial_gauge("g", 0.).range(20., 80.).scale;
         assert_eq!(s.at(0., -1.), 50.);
         assert_eq!(s.at(-0.1, 1.), 20.);

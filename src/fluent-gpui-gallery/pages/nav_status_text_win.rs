@@ -850,6 +850,7 @@ pub fn render_tokens(app: &GalleryApp, cx: &mut Context<GalleryApp>) -> AnyEleme
             .placeholder("Add a project tag")
             .delimiters(",;，；")
             .maximum_tokens(8)
+            .allow_duplicates(false)
             .on_change(move |items, _, cx| {
                 owner.update(cx, |app, cx| {
                     app.tags = items;

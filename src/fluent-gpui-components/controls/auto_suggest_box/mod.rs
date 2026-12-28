@@ -660,8 +660,21 @@ impl RenderOnce for AutoSuggestBox {
                         cx.stop_propagation();
                         true
                     }
-                    "enter" if multiline && (!show_popup || ev.keystroke.modifiers.shift) => false,
-                    "enter" => {
+                    "enter"
+                        if multiline
+                            && (!show_popup
+                                || highlight.is_none()
+                                || ev.keystroke.modifiers.shift) =>
+                    {
+                        false
+                    }
+                    "enter" | "tab"
+                        if ks == "enter"
+                            || (multiline
+                                && show_popup
+                                && highlight.is_some()
+                                && !ev.keystroke.modifiers.shift) =>
+                    {
                         let hi = AsbStore::ensure(cx)
                             .entries
                             .get(&key)

@@ -1,5 +1,6 @@
 mod animated_icon;
 pub mod basic;
+mod camera;
 pub mod collections;
 pub mod datetime_layout;
 pub mod home_settings;
@@ -71,6 +72,9 @@ pub fn render_page(
         // Layout & scrolling
         Page::Expander => datetime_layout::render_expander(app, window, cx),
         Page::Panels => panels::render(app, cx),
+        Page::LayoutTransformControl => toolkit::transform(app, cx),
+        Page::SwitchPresenter => toolkit::presenter(app, cx),
+        Page::CameraPreview => camera::render(window, cx),
         Page::HeaderedControls => toolkit::headers(app, cx),
         Page::FlowLayouts => toolkit::layouts(app, cx),
         Page::RichSuggestBox => toolkit::mentions(app, cx),

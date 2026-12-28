@@ -76,34 +76,22 @@ impl TextFormat {
 }
 
 #[derive(Clone, Default, Debug, PartialEq)]
-pub(crate) struct Formats(BTreeMap<usize, TextFormat>, Vec<crate::RichSuggestToken>);
+pub(crate) struct Formats {
+    boundaries: BTreeMap<usize, TextFormat>,
+    tokens: Vec<crate::RichSuggestToken>,
+}
 impl Formats {
     fn at(&self, byte: usize) -> TextFormat {
-        self.0
+        self.boundaries
             .range(..=byte)
             .next_back()
             .map(|(_, f)| f.clone())
             .unwrap_or_default()
     }
     pub(crate) fn runs(&self, range: Range<usize>, color: Hsla) -> Vec<TextRun> {
-        if !self.1.is_empty() {
-            let mut styled = self.clone();
-            for token in std::mem::take(&mut styled.1) {
-                let r = token.range;
-                let after = styled.at(r.end);
-                let before = styled.at(r.start);
-                styled.0.insert(r.start, before);
-                styled.0.insert(r.end, after);
-                for (_, style) in styled.0.range_mut(r) {
-                    style.weight = Some(FontWeight::SEMIBOLD);
-                    style.underline = true;
-                }
-            }
-            return styled.runs(range, color);
-        }
         let mut runs = Vec::new();
         let mut start = range.start;
-        for (&end, _) in self.0.range(range.clone()) {
+        for (&end, _) in self.boundaries.range(range.clone()) {
             if end > start {
                 runs.push(self.at(start).run(end - start, color));
             }
@@ -115,7 +103,7 @@ impl Formats {
         runs
     }
     pub(super) fn replace(&mut self, r: Range<usize>, new_len: usize, format: Option<TextFormat>) {
-        self.1.retain_mut(|t| {
+        self.tokens.retain_mut(|t| {
             if t.range.end <= r.start {
                 return true;
             }
@@ -128,7 +116,7 @@ impl Formats {
         self.replace_format(r, new_len, format);
     }
     fn replace_format(&mut self, r: Range<usize>, new_len: usize, format: Option<TextFormat>) {
-        if self.0.is_empty() && format.is_none() {
+        if self.boundaries.is_empty() && format.is_none() {
             return;
         }
         let next = self.at(r.end);
@@ -139,17 +127,17 @@ impl Formats {
                 r.start
             })
         });
-        let tail = self.0.split_off(&r.end);
-        self.0.split_off(&r.start);
+        let tail = self.boundaries.split_off(&r.end);
+        self.boundaries.split_off(&r.start);
         if new_len > 0 {
-            self.0.insert(r.start, inserted);
+            self.boundaries.insert(r.start, inserted);
         }
-        self.0.insert(r.start + new_len, next);
+        self.boundaries.insert(r.start + new_len, next);
         for (i, f) in tail {
-            self.0.insert(i - r.end + r.start + new_len, f);
+            self.boundaries.insert(i - r.end + r.start + new_len, f);
         }
         let mut prev = TextFormat::default();
-        self.0.retain(|_, f| {
+        self.boundaries.retain(|_, f| {
             if *f == prev {
                 false
             } else {
@@ -163,7 +151,7 @@ impl Formats {
 impl TextInputState {
     /// Current embedded suggestions in document order, with UTF-8 byte ranges.
     pub fn suggest_tokens(&self) -> &[crate::RichSuggestToken] {
-        &self.formats.1
+        &self.formats.tokens
     }
 
     pub(crate) fn insert_suggestion(
@@ -184,11 +172,13 @@ impl TextInputState {
         self.last_op_was_typing = false;
         self.formats
             .replace(range.clone(), text.len(), self.insertion_format.clone());
-        self.formats.1.push(crate::RichSuggestToken {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        self.formats.tokens.push(crate::RichSuggestToken {
+            token_id: NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             range: range.start..end,
             item,
         });
-        self.formats.1.sort_by_key(|t| t.range.start);
+        self.formats.tokens.sort_by_key(|t| t.range.start);
         let cursor = range.start + text.len();
         self.text.replace_range(range, &text);
         self.set_cursor(cursor, false);
@@ -217,6 +207,22 @@ impl TextInputState {
         self.format_selection(TextFormat::default(), cx);
     }
     pub(crate) fn formats(&self) -> Formats {
-        self.formats.clone()
+        // Overlay token styling once per editor layout, before wrapping and shaping rows.
+        let mut styled = Formats {
+            boundaries: self.formats.boundaries.clone(),
+            tokens: Vec::new(),
+        };
+        for token in &self.formats.tokens {
+            let r = token.range.clone();
+            let after = styled.at(r.end);
+            let before = styled.at(r.start);
+            styled.boundaries.insert(r.start, before);
+            styled.boundaries.insert(r.end, after);
+            for (_, style) in styled.boundaries.range_mut(r) {
+                style.weight = Some(FontWeight::SEMIBOLD);
+                style.underline = true;
+            }
+        }
+        styled
     }
 }

@@ -106,6 +106,20 @@ impl CropRegion {
         self.y = self.y.max(0.).min(h - self.height);
         self
     }
+    /// Fit a fixed aspect ratio inside this region while keeping its center.
+    pub fn aspect_ratio(self, ratio: f32) -> Self {
+        if !ratio.is_finite() || ratio <= 0. {
+            return self;
+        }
+        let width = self.width.min(self.height * ratio);
+        let height = width / ratio;
+        Self {
+            x: self.x + (self.width - width) * 0.5,
+            y: self.y + (self.height - height) * 0.5,
+            width,
+            height,
+        }
+    }
     fn zoom(self, factor: f32) -> Self {
         Self {
             x: self.x + self.width * (1. - factor) * 0.5,
@@ -121,6 +135,7 @@ pub struct ImageCropper {
     source: CropSource,
     region: CropRegion,
     shape: CropShape,
+    ratio: Option<f32>,
     size: (f32, f32),
     changed: Option<UiEvent<CropRegion>>,
 }
@@ -134,11 +149,17 @@ pub fn image_cropper(
         source,
         region,
         shape: CropShape::Rectangle,
+        ratio: None,
         size: (420., 280.),
         changed: None,
     }
 }
 impl ImageCropper {
+    /// Lock rectangular resize, wheel and keyboard zoom to width / height.
+    pub fn aspect_ratio(mut self, ratio: f32) -> Self {
+        self.ratio = (ratio.is_finite() && ratio > 0.).then_some(ratio);
+        self
+    }
     pub fn shape(mut self, shape: CropShape) -> Self {
         self.shape = shape;
         self
@@ -163,7 +184,20 @@ impl RenderOnce for ImageCropper {
         let key = anim_key(&self.id);
         let shape = self.shape;
         let dims = self.source.dimensions();
-        let r = self.region.fit(dims, shape);
+        let ratio = if shape == CropShape::Circle {
+            Some(1.)
+        } else {
+            self.ratio
+        };
+        let fit = move |v: CropRegion| {
+            let v = v.fit(dims, shape);
+            if let Some(ratio) = ratio {
+                v.aspect_ratio(ratio).fit(dims, shape)
+            } else {
+                v
+            }
+        };
+        let r = fit(self.region);
         let scale = (self.size.0 / dims.0 as f32).min(self.size.1 / dims.1 as f32);
         let (width, height) = (scale * dims.0 as f32, scale * dims.1 as f32);
         let (x, y, a, b) = (r.x * scale, r.y * scale, r.width * scale, r.height * scale);
@@ -251,7 +285,7 @@ impl RenderOnce for ImageCropper {
             return root;
         };
         let emit = move |v: CropRegion, w: &mut Window, cx: &mut App| {
-            let v = v.fit(dims, shape);
+            let v = fit(v);
             if v != r {
                 change(v, w, cx);
             }
@@ -259,9 +293,7 @@ impl RenderOnce for ImageCropper {
         let zoom = emit.clone();
         let keyboard = emit.clone();
         let down = drag.clone();
-        let up = drag.clone();
-        let outside = drag.clone();
-        focus_target(root, key, Some(focus.clone()), w, cx)
+        let root = focus_target(root, key, Some(focus.clone()), w, cx)
             .on_mouse_down(MouseButton::Left, move |ev, w, cx| {
                 let Some(bounds) = FluentAnimator::anchor_bounds(key, cx) else {
                     return;
@@ -275,39 +307,8 @@ impl RenderOnce for ImageCropper {
                     resize,
                 }));
                 w.focus(&focus, cx);
+                w.refresh();
                 cx.stop_propagation();
-            })
-            .on_mouse_move(move |ev, w, cx| {
-                if !ev.dragging() {
-                    drag.read(cx).set(None);
-                    return;
-                }
-                let Some(start) = drag.read(cx).get() else {
-                    return;
-                };
-                let d = ev.position - start.origin;
-                let (dx, dy) = (f32::from(d.x) / scale, f32::from(d.y) / scale);
-                let mut next = start.region;
-                if start.resize {
-                    next.width = (next.width + dx).min(dims.0 as f32 - next.x);
-                    next.height = (next.height + dy).min(dims.1 as f32 - next.y);
-                    if shape == CropShape::Circle {
-                        let side = (start.region.width + (dx + dy) * 0.5)
-                            .min(dims.0 as f32 - next.x)
-                            .min(dims.1 as f32 - next.y);
-                        next.width = side;
-                        next.height = side;
-                    }
-                } else {
-                    next.x += dx;
-                    next.y += dy;
-                }
-                emit(next, w, cx);
-                cx.stop_propagation();
-            })
-            .on_mouse_up(MouseButton::Left, move |_, _, cx| up.read(cx).set(None))
-            .on_mouse_up_out(MouseButton::Left, move |_, _, cx| {
-                outside.read(cx).set(None)
             })
             .on_scroll(move |ev, w, cx| {
                 let dy = f32::from(ev.delta.pixel_delta(px(16.)).y);
@@ -334,12 +335,60 @@ impl RenderOnce for ImageCropper {
                 }
                 keyboard(next, w, cx);
                 cx.stop_propagation();
-            })
+            });
+        let cursor = if drag.read(cx).get().is_some_and(|d| d.resize) {
+            gpui::CursorStyle::ResizeUpRightDownLeft
+        } else {
+            gpui::CursorStyle::ClosedHand
+        };
+        super::interaction::capture_drag(root, drag, cursor, w, cx, move |start, p, w, cx| {
+            let d = p - start.origin;
+            let (dx, dy) = (f32::from(d.x) / scale, f32::from(d.y) / scale);
+            let mut next = start.region;
+            if start.resize {
+                let max_w = dims.0 as f32 - next.x;
+                let max_h = dims.1 as f32 - next.y;
+                if let Some(k) = ratio {
+                    let delta = (dx * k + dy) / (k * k + 1.);
+                    next.height = (next.height + delta)
+                        .max(1f32.max(1. / k))
+                        .min(max_h)
+                        .min(max_w / k);
+                    next.width = next.height * k;
+                } else {
+                    next.width = (next.width + dx).min(max_w);
+                    next.height = (next.height + dy).min(max_h);
+                }
+            } else {
+                next.x += dx;
+                next.y += dy;
+            }
+            emit(next, w, cx);
+        })
     }
 }
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn fixed_aspect_region_preserves_center_and_scales_from_the_original() {
+        let region = CropRegion {
+            x: 10.,
+            y: 20.,
+            width: 160.,
+            height: 130.,
+        }
+        .aspect_ratio(16. / 9.);
+        assert_eq!(
+            (region.x, region.y, region.width, region.height),
+            (10., 40., 160., 90.)
+        );
+        let half = region.zoom(0.5);
+        assert_eq!(
+            (half.x, half.y, half.width, half.height),
+            (50., 62.5, 80., 45.)
+        );
+    }
     #[test]
     fn crop_uses_original_pixels_and_circular_alpha() {
         let src = CropSource {

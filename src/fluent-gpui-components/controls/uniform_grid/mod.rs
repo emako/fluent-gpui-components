@@ -37,7 +37,7 @@ impl Layout {
 
     fn place(&self, slots: &[Slot]) -> (usize, usize, Vec<Option<(usize, usize)>>) {
         let count = slots.iter().map(|s| s.rows * s.columns).sum();
-        let (rows, cols) = if self.vertical {
+        let (mut rows, mut cols) = if self.vertical {
             let transposed = Layout {
                 rows: self.columns,
                 columns: self.rows,
@@ -48,50 +48,87 @@ impl Layout {
         } else {
             self.dimensions(count)
         };
-        let mut used = vec![false; rows * cols];
+        for slot in slots {
+            let (r, c) = slot.fixed.unwrap_or_default();
+            if self.rows == 0 {
+                rows = rows.max(r.saturating_add(slot.rows));
+            }
+            if self.columns == 0 {
+                cols = cols.max(c.saturating_add(slot.columns));
+            }
+        }
+        // Area alone underestimates the number of rows when spans fragment a line.
+        loop {
+            let positions = self.place_in(slots, rows, cols);
+            let missing = slots
+                .iter()
+                .zip(&positions)
+                .filter(|(s, pos)| s.fixed.is_none() && pos.is_none());
+            let mut extra = 0;
+            let grow_rows = self.rows == 0 && (!self.vertical || self.columns != 0);
+            for (s, _) in missing {
+                extra += if grow_rows { s.rows } else { s.columns };
+            }
+            if extra == 0 || (self.rows != 0 && self.columns != 0) {
+                return (rows, cols, positions);
+            }
+            if grow_rows {
+                rows += extra;
+            } else {
+                cols += extra;
+            }
+        }
+    }
+    fn place_in(&self, slots: &[Slot], rows: usize, cols: usize) -> Vec<Option<(usize, usize)>> {
         let mut positions = vec![None; slots.len()];
-        // Reserve explicit positions before flowing the remaining children.
+        let mut used = vec![false; rows * cols];
         let line = if self.vertical { rows } else { cols };
-        let mut cursor = if self.first < line { self.first } else { 0 };
+        let mut first = if self.first < line { self.first } else { 0 };
+        let coords = |i: usize| {
+            if self.vertical {
+                (i % rows, i / rows)
+            } else {
+                (i / cols, i % cols)
+            }
+        };
+        // Reserve explicit cells first. A conflicting slot cannot cover or
+        // share pointer events with an earlier child.
         for fixed in [true, false] {
             for (i, s) in slots
                 .iter()
                 .enumerate()
                 .filter(|(_, s)| s.fixed.is_some() == fixed)
             {
-                let (r, c) = if let Some((r, c)) = s.fixed {
-                    if r >= rows || c >= cols {
-                        continue;
-                    }
-                    (r, c)
+                let h = s.rows.min(rows);
+                let w = s.columns.min(cols);
+                let available = |(r, c): (usize, usize)| {
+                    r <= rows - h
+                        && c <= cols - w
+                        && (r..r + h).all(|y| !used[y * cols + c..y * cols + c + w].contains(&true))
+                };
+                let pos = if let Some(pos) = s.fixed {
+                    available(pos).then_some(pos)
                 } else {
-                    let mut next = None;
-                    while cursor < used.len() {
-                        let (r, c) = if self.vertical {
-                            (cursor % rows, cursor / rows)
-                        } else {
-                            (cursor / cols, cursor % cols)
-                        };
-                        cursor += 1;
-                        let end = c.saturating_add(s.columns).min(cols);
-                        if (r..r.saturating_add(s.rows).min(rows))
-                            .all(|row| !used[row * cols + c..row * cols + end].contains(&true))
-                        {
-                            next = Some((r, c));
+                    // Only advance past occupied slots. Small children can
+                    // fill holes skipped while searching for a larger span.
+                    while first < used.len() {
+                        let (r, c) = coords(first);
+                        if !used[r * cols + c] {
                             break;
                         }
+                        first += 1;
                     }
-                    let Some(pos) = next else { continue };
-                    pos
+                    (first..used.len()).map(coords).find(|&p| available(p))
                 };
-                positions[i] = Some((r, c));
-                for row in r..r.saturating_add(s.rows).min(rows) {
-                    used[row * cols + c..row * cols + c.saturating_add(s.columns).min(cols)]
-                        .fill(true);
+                if let Some((r, c)) = pos {
+                    positions[i] = pos;
+                    for y in r..r + h {
+                        used[y * cols + c..y * cols + c + w].fill(true);
+                    }
                 }
             }
         }
-        (rows, cols, positions)
+        positions
     }
 }
 
@@ -239,6 +276,38 @@ mod tests {
         assert_eq!(
             layout.place(&[tall, fixed, tall]).2,
             [Some((0, 0)), Some((0, 1)), Some((0, 2))]
+        );
+    }
+    #[test]
+    fn fixed_cells_and_spans_preserve_holes_for_smaller_items() {
+        let fixed = Slot {
+            fixed: Some((0, 1)),
+            ..ONE
+        };
+        let wide = Slot { columns: 2, ..ONE };
+        let l = Layout {
+            columns: 4,
+            rows: 2,
+            ..Default::default()
+        };
+        let (_, _, spots) = l.place(&[fixed, wide, ONE, ONE, ONE, ONE, ONE, fixed]);
+        assert_eq!(spots[1], Some((0, 2)));
+        assert_eq!(spots[2], Some((0, 0)));
+        assert_eq!(spots[6], Some((1, 3)));
+        assert_eq!(spots[7], None);
+        let l = Layout {
+            columns: 3,
+            ..Default::default()
+        };
+        assert_eq!(l.place(&[ONE, ONE, wide]).2[2], Some((1, 0)));
+        assert_eq!(l.place(&[wide, wide, wide]).2[2], Some((2, 0)));
+        assert_eq!(
+            l.place(&[Slot {
+                fixed: Some((4, 1)),
+                ..ONE
+            }])
+            .0,
+            5
         );
     }
     #[test]

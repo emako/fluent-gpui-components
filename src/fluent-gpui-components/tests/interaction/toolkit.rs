@@ -99,6 +99,32 @@ fn mention_replaces_only_query_and_tracks_utf8_edits_undo_and_redo() {
     cx.run_until_parked();
     cx.simulate_keystrokes("enter");
     cx.update(|_, cx| assert_eq!(draft.read(cx).text(), "Next line\n"));
+    cx.update(|w, cx| {
+        draft.update(cx, |s, cx| s.set_text("@al", cx));
+        w.refresh();
+    });
+    cx.run_until_parked();
+    cx.simulate_keystrokes("enter");
+    cx.update(|_, cx| assert_eq!(draft.read(cx).text(), "@al\n"));
+    cx.update(|w, cx| {
+        draft.update(cx, |s, cx| s.set_text("@al", cx));
+        w.refresh();
+    });
+    cx.run_until_parked();
+    cx.simulate_keystrokes("down tab");
+    cx.update(|_, cx| assert_eq!(draft.read(cx).text(), "@Alex Chen "));
+    cx.update(|w, cx| {
+        draft.update(cx, |s, cx| s.set_selected_text("@al", cx));
+        w.refresh();
+    });
+    cx.run_until_parked();
+    cx.simulate_keystrokes("down enter");
+    cx.update(|_, cx| {
+        let tokens = draft.read(cx).suggest_tokens();
+        assert_eq!(tokens.len(), 2);
+        assert_eq!(tokens[0].item.id, tokens[1].item.id);
+        assert_ne!(tokens[0].token_id, tokens[1].token_id);
+    });
 }
 
 #[test]

@@ -136,13 +136,8 @@ impl DockPanel {
     }
     fn push(&mut self, edge: Dock, extent: Option<Pixels>, child: AnyElement) {
         self.geometry.edges.push((edge, extent));
-        self.children.push(
-            div()
-                .size_full()
-                .overflow_hidden()
-                .child(child)
-                .into_any_element(),
-        );
+        self.children
+            .push(div().size_full().child(child).into_any_element());
     }
 }
 impl Styled for DockPanel {

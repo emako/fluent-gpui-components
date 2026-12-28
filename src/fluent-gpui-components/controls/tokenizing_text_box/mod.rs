@@ -13,26 +13,44 @@ use std::rc::Rc;
 #[derive(Clone)]
 struct Tokens {
     items: Vec<SharedString>,
+    allow_duplicates: bool,
     limit: usize,
     delimiters: SharedString,
     changed: Option<UiEvent<Vec<SharedString>>>,
+}
+#[derive(Clone, Copy, PartialEq)]
+enum Input {
+    Edit,
+    Submit,
+    Chosen,
 }
 impl Tokens {
     fn contains(&self, text: &str) -> bool {
         self.items.iter().any(|v| v.eq_ignore_ascii_case(text))
     }
     // Keep the unfinished segment, including text beyond the limit, editable.
-    fn parse(&self, text: &str, submit: bool) -> (Vec<SharedString>, String) {
+    fn parse(&self, text: &str, input: Input) -> (Vec<SharedString>, String) {
         let mut items = self.items.clone();
+        if input == Input::Chosen {
+            if items.len() >= self.limit {
+                return (items, text.into());
+            }
+            if self.allow_duplicates || !self.contains(text) {
+                items.push(text.to_owned().into());
+            }
+            return (items, String::new());
+        }
         let mut rest = text;
         while !rest.is_empty() {
             let (part, tail) = match rest.split_once(|c: char| self.delimiters.contains(c)) {
                 Some(parts) => parts,
-                None if submit => (rest, ""),
+                None if input == Input::Submit => (rest, ""),
                 None => break,
             };
             let token = part.trim();
-            if !token.is_empty() && !items.iter().any(|v| v.eq_ignore_ascii_case(token)) {
+            if !token.is_empty()
+                && (self.allow_duplicates || !items.iter().any(|v| v.eq_ignore_ascii_case(token)))
+            {
                 if items.len() >= self.limit {
                     break;
                 }
@@ -46,14 +64,14 @@ impl Tokens {
         &self,
         state: &Entity<TextInputState>,
         text: &str,
-        submit: bool,
+        input: Input,
         w: &mut Window,
         cx: &mut App,
     ) {
-        if state.read(cx).is_composing() {
+        if state.read(cx).is_composing() || self.changed.is_none() {
             return;
         }
-        let (items, rest) = self.parse(text, submit);
+        let (items, rest) = self.parse(text, input);
         if rest != text {
             state.update(cx, |s, cx| s.set_text_silent(rest, cx));
         }
@@ -91,6 +109,7 @@ pub fn tokenizing_text_box(
         id: id.into(),
         input,
         tokens: Tokens {
+            allow_duplicates: true,
             items: vec![],
             limit: usize::MAX,
             delimiters: ",;".into(),
@@ -102,6 +121,11 @@ pub fn tokenizing_text_box(
     }
 }
 impl TokenizingTextBox {
+    /// When false, hide previously chosen values and ignore ASCII case when checking duplicates.
+    pub fn allow_duplicates(mut self, value: bool) -> Self {
+        self.tokens.allow_duplicates = value;
+        self
+    }
     pub fn tokens(mut self, items: impl IntoIterator<Item = impl Into<SharedString>>) -> Self {
         self.tokens.items = items.into_iter().map(Into::into).collect();
         self
@@ -158,7 +182,7 @@ impl RenderOnce for TokenizingTextBox {
         let suggestions = self.suggestions.into_iter().filter(|v| {
             !query.is_empty()
                 && tokens.items.len() < tokens.limit
-                && !tokens.contains(v)
+                && (tokens.allow_duplicates || !tokens.contains(v))
                 && v.to_lowercase().contains(&query)
         });
         let typed = tokens.clone();
@@ -171,8 +195,20 @@ impl RenderOnce for TokenizingTextBox {
             .placeholder(self.placeholder)
             .text_box_style(|tb| tb.embedded())
             .suggestions(suggestions)
-            .on_text(move |text, w, cx| typed.commit(&edit, &text, false, w, cx))
-            .on_query(move |text, _, w, cx| submitted.commit(&submit, &text, true, w, cx));
+            .on_text(move |text, w, cx| typed.commit(&edit, &text, Input::Edit, w, cx))
+            .on_query(move |text, idx, w, cx| {
+                submitted.commit(
+                    &submit,
+                    &text,
+                    if idx.is_some() {
+                        Input::Chosen
+                    } else {
+                        Input::Submit
+                    },
+                    w,
+                    cx,
+                )
+            });
         let mut row = div()
             .relative()
             .w_full()
@@ -258,15 +294,25 @@ mod tests {
     #[test]
     fn pasted_delimiters_keep_draft_and_respect_capacity() {
         let tokens = Tokens {
+            allow_duplicates: false,
             items: vec!["Rust".into()],
             limit: 3,
             delimiters: ",;，".into(),
             changed: None,
         };
-        let (items, draft) = tokens.parse("rust, ;设计，GPUI;extra,tail", false);
+        let (items, draft) = tokens.parse("rust, ;设计，GPUI;extra,tail", Input::Edit);
         assert_eq!(items, ["Rust", "设计", "GPUI"].map(SharedString::from));
         assert_eq!(draft, "extra,tail");
-        assert_eq!(tokens.parse("one,two", false).1, "two");
-        assert_eq!(tokens.parse("one,two", true).0.len(), 3);
+        assert_eq!(tokens.parse("one,two", Input::Edit).1, "two");
+        assert_eq!(tokens.parse("one,two", Input::Submit).0.len(), 3);
+        assert_eq!(
+            tokens.parse("Doe, Jane", Input::Chosen).0[1].as_ref(),
+            "Doe, Jane"
+        );
+        let repeated = Tokens {
+            allow_duplicates: true,
+            ..tokens
+        };
+        assert_eq!(repeated.parse("rust,Rust,", Input::Edit).0.len(), 3);
     }
 }

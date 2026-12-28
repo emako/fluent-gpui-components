@@ -6,8 +6,7 @@ use crate::{
 };
 use gpui::{
     App, ElementId, InteractiveElement, IntoElement, MouseButton, ParentElement, Pixels, Point,
-    RenderOnce, SharedString, StatefulInteractiveElement, Styled, Window, anchored, deferred, div,
-    point, px,
+    RenderOnce, SharedString, StatefulInteractiveElement, Styled, Window, div, px,
 };
 use std::{cell::Cell, rc::Rc};
 
@@ -65,7 +64,7 @@ pub fn content_sizer(id: impl Into<ElementId>, value: f32) -> ContentSizer {
         value: value.max(0.).into(),
         range: Range {
             min: 0.,
-            max: f64::INFINITY,
+            max: f32::MAX.into(),
             reversed: false,
             increment: 1.,
             units_per_pixel: 1.,
@@ -78,21 +77,16 @@ pub fn content_sizer(id: impl Into<ElementId>, value: f32) -> ContentSizer {
     }
 }
 impl ContentSizer {
-    pub(super) fn property(
-        mut self,
-        value: f64,
-        min: f64,
-        max: f64,
-        units: f64,
-        changed: Option<UiEvent<f64>>,
-    ) -> Self {
+    pub(super) fn set_property(&mut self, value: f64, bounds: std::ops::RangeInclusive<f64>) {
         self.value = value;
-        self.changed = changed;
-        self.range.min = min;
-        self.range.max = max;
-        self.range.increment = units;
-        self.range.units_per_pixel = units;
-        self
+        (self.range.min, self.range.max) = bounds.into_inner();
+    }
+    pub(super) fn property_step(&mut self, step: f64) {
+        self.range.increment = step;
+        self.range.units_per_pixel = step;
+    }
+    pub(super) fn on_property(&mut self, f: UiEvent<f64>) {
+        self.changed = Some(f)
     }
     pub fn accessible_name(mut self, name: impl Into<SharedString>) -> Self {
         self.name = Some(name.into());
@@ -208,9 +202,7 @@ impl RenderOnce for ContentSizer {
             ResizeAxis::Height => root.cursor_ns_resize(),
         };
         let down = drag.clone();
-        let up = drag.clone();
         let change = self.changed.clone();
-        let cancel = drag.clone();
         root = focus_target(root, key, Some(focus.clone()), w, cx)
             .hover(move |s| s.bg(colors.subtle_fill_secondary))
             .on_mouse_down(MouseButton::Left, move |ev, w, cx| {
@@ -218,16 +210,6 @@ impl RenderOnce for ContentSizer {
                 down.read(cx).set(Some((axis.position(ev.position), value)));
                 cx.stop_propagation();
                 w.refresh();
-            })
-            .on_mouse_up(MouseButton::Left, move |_, w, cx| {
-                if up.read(cx).take().is_some() {
-                    w.refresh();
-                }
-            })
-            .on_mouse_up_out(MouseButton::Left, move |_, w, cx| {
-                if cancel.read(cx).take().is_some() {
-                    w.refresh();
-                }
             })
             .on_key_down(move |ev, w, cx| {
                 let Some(sign) = axis.direction(&ev.keystroke.key) else {
@@ -246,39 +228,28 @@ impl RenderOnce for ContentSizer {
                 }
                 cx.stop_propagation();
             });
-        if let Some((origin, initial)) = start {
-            // Only while captured, keep receiving moves outside the narrow grip.
-            let size = w.viewport_size();
-            let layer = div().w(size.width).h(size.height).occlude();
-            let layer = match axis {
-                ResizeAxis::Width => layer.cursor_ew_resize(),
-                ResizeAxis::Height => layer.cursor_ns_resize(),
-            };
-            let layer = layer.on_mouse_move(move |ev, w, cx| {
-                if !ev.dragging() {
-                    drag.read(cx).set(None);
-                    w.refresh();
-                    return;
-                }
-                if drag.read(cx).get().is_none() {
-                    return;
-                }
+        let cursor = match axis {
+            ResizeAxis::Width => gpui::CursorStyle::ResizeLeftRight,
+            ResizeAxis::Height => gpui::CursorStyle::ResizeUpDown,
+        };
+        super::interaction::capture_drag(
+            root,
+            drag,
+            cursor,
+            w,
+            cx,
+            move |(origin, initial), p, w, cx| {
                 let next = range.resize(
                     initial,
-                    f64::from(axis.position(ev.position) - origin) * range.units_per_pixel,
+                    f64::from(axis.position(p) - origin) * range.units_per_pixel,
                 );
                 if next != value
                     && let Some(f) = &self.changed
                 {
                     f(next, w, cx);
                 }
-                cx.stop_propagation();
-            });
-            root = root.child(deferred(
-                anchored().position(point(px(0.), px(0.))).child(layer),
-            ));
-        }
-        root
+            },
+        )
     }
 }
 
