@@ -587,6 +587,7 @@ impl RenderOnce for AutoSuggestBox {
         if let Some(style) = self.editor_style {
             tb = style(tb);
         }
+        let multiline = tb.allows_return();
         tb = tb
             .enabled(self.enabled)
             .suggest_mode(true)
@@ -659,6 +660,7 @@ impl RenderOnce for AutoSuggestBox {
                         cx.stop_propagation();
                         true
                     }
+                    "enter" if multiline && (!show_popup || ev.keystroke.modifiers.shift) => false,
                     "enter" => {
                         let hi = AsbStore::ensure(cx)
                             .entries

@@ -76,7 +76,7 @@ impl TextFormat {
 }
 
 #[derive(Clone, Default, Debug, PartialEq)]
-pub(crate) struct Formats(BTreeMap<usize, TextFormat>);
+pub(crate) struct Formats(BTreeMap<usize, TextFormat>, Vec<crate::RichSuggestToken>);
 impl Formats {
     fn at(&self, byte: usize) -> TextFormat {
         self.0
@@ -86,6 +86,21 @@ impl Formats {
             .unwrap_or_default()
     }
     pub(crate) fn runs(&self, range: Range<usize>, color: Hsla) -> Vec<TextRun> {
+        if !self.1.is_empty() {
+            let mut styled = self.clone();
+            for token in std::mem::take(&mut styled.1) {
+                let r = token.range;
+                let after = styled.at(r.end);
+                let before = styled.at(r.start);
+                styled.0.insert(r.start, before);
+                styled.0.insert(r.end, after);
+                for (_, style) in styled.0.range_mut(r) {
+                    style.weight = Some(FontWeight::SEMIBOLD);
+                    style.underline = true;
+                }
+            }
+            return styled.runs(range, color);
+        }
         let mut runs = Vec::new();
         let mut start = range.start;
         for (&end, _) in self.0.range(range.clone()) {
@@ -100,6 +115,19 @@ impl Formats {
         runs
     }
     pub(super) fn replace(&mut self, r: Range<usize>, new_len: usize, format: Option<TextFormat>) {
+        self.1.retain_mut(|t| {
+            if t.range.end <= r.start {
+                return true;
+            }
+            if t.range.start < r.end {
+                return false;
+            }
+            t.range = t.range.start - r.len() + new_len..t.range.end - r.len() + new_len;
+            true
+        });
+        self.replace_format(r, new_len, format);
+    }
+    fn replace_format(&mut self, r: Range<usize>, new_len: usize, format: Option<TextFormat>) {
         if self.0.is_empty() && format.is_none() {
             return;
         }
@@ -133,6 +161,41 @@ impl Formats {
 }
 
 impl TextInputState {
+    /// Current embedded suggestions in document order, with UTF-8 byte ranges.
+    pub fn suggest_tokens(&self) -> &[crate::RichSuggestToken] {
+        &self.formats.1
+    }
+
+    pub(crate) fn insert_suggestion(
+        &mut self,
+        range: Range<usize>,
+        item: crate::RichSuggestion,
+        cx: &mut Context<Self>,
+    ) {
+        let label = format!("{}{}", item.prefix, item.label);
+        let end = range.start + label.len();
+        let suffix = if self.text[range.end..].starts_with(char::is_whitespace) {
+            ""
+        } else {
+            " "
+        };
+        let text = format!("{label}{suffix}");
+        self.push_undo_snapshot();
+        self.last_op_was_typing = false;
+        self.formats
+            .replace(range.clone(), text.len(), self.insertion_format.clone());
+        self.formats.1.push(crate::RichSuggestToken {
+            range: range.start..end,
+            item,
+        });
+        self.formats.1.sort_by_key(|t| t.range.start);
+        let cursor = range.start + text.len();
+        self.text.replace_range(range, &text);
+        self.set_cursor(cursor, false);
+        self.commit_pending_undo();
+        self.changed(cx);
+        cx.notify();
+    }
     pub fn format_at(&self, index: usize) -> TextFormat {
         self.formats.at(byte_index(&self.text, index))
     }
@@ -144,7 +207,8 @@ impl TextInputState {
             return;
         }
         self.push_undo_snapshot();
-        self.formats.replace(start..end, end - start, Some(format));
+        self.formats
+            .replace_format(start..end, end - start, Some(format));
         self.last_op_was_typing = false;
         self.commit_pending_undo();
         cx.notify();

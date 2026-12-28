@@ -24,7 +24,7 @@ impl ResizeAxis {
             Self::Height => p.y.into(),
         }
     }
-    fn direction(self, key: &str) -> Option<f32> {
+    fn direction(self, key: &str) -> Option<f64> {
         match (self, key) {
             (Self::Width, "left") | (Self::Height, "up") => Some(-1.),
             (Self::Width, "right") | (Self::Height, "down") => Some(1.),
@@ -34,13 +34,14 @@ impl ResizeAxis {
 }
 #[derive(Clone, Copy)]
 struct Range {
-    min: f32,
-    max: f32,
+    min: f64,
+    max: f64,
     reversed: bool,
-    increment: f32,
+    increment: f64,
+    units_per_pixel: f64,
 }
 impl Range {
-    fn resize(self, start: f32, delta: f32) -> f32 {
+    fn resize(self, start: f64, delta: f64) -> f64 {
         let delta = if self.reversed { -delta } else { delta };
         (start + (delta / self.increment).round() * self.increment).clamp(self.min, self.max)
     }
@@ -49,24 +50,25 @@ impl Range {
 #[derive(IntoElement)]
 pub struct ContentSizer {
     id: ElementId,
-    value: f32,
+    value: f64,
     range: Range,
     axis: ResizeAxis,
     thickness: f32,
     enabled: bool,
     name: Option<SharedString>,
-    changed: Option<UiEvent<f32>>,
+    changed: Option<UiEvent<f64>>,
 }
 
 pub fn content_sizer(id: impl Into<ElementId>, value: f32) -> ContentSizer {
     ContentSizer {
         id: id.into(),
-        value: value.max(0.),
+        value: value.max(0.).into(),
         range: Range {
             min: 0.,
-            max: f32::INFINITY,
+            max: f64::INFINITY,
             reversed: false,
             increment: 1.,
+            units_per_pixel: 1.,
         },
         axis: ResizeAxis::Width,
         thickness: 12.,
@@ -76,6 +78,22 @@ pub fn content_sizer(id: impl Into<ElementId>, value: f32) -> ContentSizer {
     }
 }
 impl ContentSizer {
+    pub(super) fn property(
+        mut self,
+        value: f64,
+        min: f64,
+        max: f64,
+        units: f64,
+        changed: Option<UiEvent<f64>>,
+    ) -> Self {
+        self.value = value;
+        self.changed = changed;
+        self.range.min = min;
+        self.range.max = max;
+        self.range.increment = units;
+        self.range.units_per_pixel = units;
+        self
+    }
     pub fn accessible_name(mut self, name: impl Into<SharedString>) -> Self {
         self.name = Some(name.into());
         self
@@ -85,8 +103,8 @@ impl ContentSizer {
         self
     }
     pub fn limits(mut self, min: f32, max: f32) -> Self {
-        self.range.min = min.max(0.);
-        self.range.max = max.max(self.range.min);
+        self.range.min = min.max(0.).into();
+        self.range.max = f64::from(max).max(self.range.min);
         self
     }
     /// Set for a handle on the top or left side of its target.
@@ -95,7 +113,7 @@ impl ContentSizer {
         self
     }
     pub fn increment(mut self, step: f32) -> Self {
-        self.range.increment = step.max(0.01);
+        self.range.increment = step.max(0.01).into();
         self
     }
     pub fn thickness(mut self, width: f32) -> Self {
@@ -107,7 +125,7 @@ impl ContentSizer {
         self
     }
     pub fn on_resize(mut self, f: impl Fn(f32, &mut Window, &mut App) + 'static) -> Self {
-        self.changed = Some(Rc::new(f));
+        self.changed = Some(Rc::new(move |v, w, cx| f(v as f32, w, cx)));
         self
     }
 }
@@ -115,7 +133,7 @@ impl RenderOnce for ContentSizer {
     fn render(self, w: &mut Window, cx: &mut App) -> impl IntoElement {
         let key = anim_key(&self.id);
         let drag = w.use_keyed_state(("sizer-drag", key), cx, |_, _| {
-            Cell::new(None::<(f32, f32)>)
+            Cell::new(None::<(f32, f64)>)
         });
         let focus = w
             .use_keyed_state(("sizer-focus", key), cx, |_, cx| {
@@ -162,16 +180,16 @@ impl RenderOnce for ContentSizer {
                     ResizeAxis::Height => "Resize height".into(),
                 })
             }),
-            min: range.min.into(),
-            max: range.max.into(),
-            step: range.increment.into(),
-            value: Some(value.into()),
+            min: range.min,
+            max: range.max,
+            step: range.increment,
+            value: Some(value),
             enabled: self.enabled,
         };
         let update = self.changed.clone().map(|f| {
             let update: UiEvent<f64> = Rc::new(move |next, w, cx| {
-                if next as f32 != value {
-                    f(next as f32, w, cx)
+                if next != value {
+                    f(next, w, cx)
                 }
             });
             update
@@ -245,7 +263,10 @@ impl RenderOnce for ContentSizer {
                 if drag.read(cx).get().is_none() {
                     return;
                 }
-                let next = range.resize(initial, axis.position(ev.position) - origin);
+                let next = range.resize(
+                    initial,
+                    f64::from(axis.position(ev.position) - origin) * range.units_per_pixel,
+                );
                 if next != value
                     && let Some(f) = &self.changed
                 {
@@ -271,6 +292,7 @@ mod tests {
             max: 90.,
             reversed: true,
             increment: 5.,
+            units_per_pixel: 1.,
         };
         assert_eq!(range.resize(42., 8.), 32.);
         assert_eq!(range.resize(42., -80.), 90.);

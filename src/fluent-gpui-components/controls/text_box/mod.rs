@@ -442,6 +442,9 @@ impl TextBox {
         self
     }
 
+    pub(crate) fn allows_return(&self) -> bool {
+        self.edits.accepts_return
+    }
     pub(crate) fn suggest_mode(mut self, suggest: bool) -> Self {
         self.suggest_mode = suggest;
         self

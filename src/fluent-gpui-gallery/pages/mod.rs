@@ -11,6 +11,7 @@ mod panels;
 pub(crate) mod player;
 pub mod segmented;
 pub mod settings_controls;
+pub(crate) mod toolkit;
 pub(crate) mod views;
 
 use gpui::{AnyElement, Context, Window};
@@ -70,6 +71,12 @@ pub fn render_page(
         // Layout & scrolling
         Page::Expander => datetime_layout::render_expander(app, window, cx),
         Page::Panels => panels::render(app, cx),
+        Page::HeaderedControls => toolkit::headers(app, cx),
+        Page::FlowLayouts => toolkit::layouts(app, cx),
+        Page::RichSuggestBox => toolkit::mentions(app, cx),
+        Page::RadialGauge => toolkit::gauge(app, cx),
+        Page::TabbedCommandBar => toolkit::tabs(app, cx),
+        Page::ImageCropper => toolkit::cropper(app, window, cx),
         Page::Sizers => panels::render_sizers(app, cx),
         Page::SettingsControls => settings_controls::render_settings_controls(app, cx),
         Page::SplitView => datetime_layout::render_split_view(app, window, cx),

@@ -89,7 +89,7 @@ pub(crate) fn step_ring_determinate_tween(
 
 /// Paint a round-capped circular arc (`XENT_STROKE_CAP_ROUND`) as a single seamless filled
 /// annular sector with semicircular endcaps so caps never show flat corners or seam artifacts.
-fn paint_round_arc(
+pub(super) fn paint_round_arc(
     cx: f32,
     cy: f32,
     r: f32,

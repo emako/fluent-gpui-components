@@ -16,6 +16,7 @@ pub enum Page {
     Radio,
     RadioButtons,
     Rating,
+    RadialGauge,
     Segmented,
     Slider,
     Toggle,
@@ -41,6 +42,8 @@ pub enum Page {
     Expander,
     Panels,
     Sizers,
+    FlowLayouts,
+    HeaderedControls,
     SettingsControls,
     SplitView,
     Pager,
@@ -50,6 +53,7 @@ pub enum Page {
     AnimatedIcon,
     IconSources,
     Image,
+    ImageCropper,
     Ink,
     Map,
     Player,
@@ -57,6 +61,7 @@ pub enum Page {
     Motion,
     CatMenus,
     Commandbar,
+    TabbedCommandBar,
     CommandFlyout,
     Menus,
     Dialog,
@@ -77,6 +82,7 @@ pub enum Page {
     CatText,
     Autosuggest,
     TokenizingTextBox,
+    RichSuggestBox,
     Numberbox,
     Typography,
     TextFlow,
@@ -97,7 +103,7 @@ pub struct Entry {
     pub blurb: &'static str,
 }
 
-pub const ENTRIES: [Entry; 82] = [
+pub const ENTRIES: [Entry; 88] = [
     Entry {
         page: Page::Home,
         kind: NavKind::Item,
@@ -193,6 +199,14 @@ pub const ENTRIES: [Entry; 82] = [
         icon: None,
         label: Some("RatingControl"),
         blurb: "",
+    },
+    Entry {
+        page: Page::RadialGauge,
+        kind: NavKind::Child,
+        category: Some(Page::CatBasic),
+        icon: None,
+        label: Some("RadialGauge"),
+        blurb: "Set a value on a circular scale.",
     },
     Entry {
         page: Page::Segmented,
@@ -392,7 +406,23 @@ pub const ENTRIES: [Entry; 82] = [
         category: Some(Page::CatLayout),
         icon: None,
         label: Some("Sizers"),
-        blurb: "Resize grid columns with GridSplitter or adjust a single panel with ContentSizer.",
+        blurb: "Resize grid columns with GridSplitter or adjust content and numeric values with ContentSizer and PropertySizer.",
+    },
+    Entry {
+        page: Page::FlowLayouts,
+        kind: NavKind::Child,
+        category: Some(Page::CatLayout),
+        icon: None,
+        label: Some("Staggered and wrap layouts"),
+        blurb: "Explore masonry and virtualized wrapping.",
+    },
+    Entry {
+        page: Page::HeaderedControls,
+        kind: NavKind::Child,
+        category: Some(Page::CatLayout),
+        icon: None,
+        label: Some("Headered controls"),
+        blurb: "Group content and lists with headers, metadata and size constraints.",
     },
     Entry {
         page: Page::SettingsControls,
@@ -467,6 +497,14 @@ pub const ENTRIES: [Entry; 82] = [
         blurb: "",
     },
     Entry {
+        page: Page::ImageCropper,
+        kind: NavKind::Child,
+        category: Some(Page::CatMedia),
+        icon: None,
+        label: Some("ImageCropper"),
+        blurb: "Move and resize a crop region.",
+    },
+    Entry {
         page: Page::Ink,
         kind: NavKind::Child,
         category: Some(Page::CatMedia),
@@ -521,6 +559,14 @@ pub const ENTRIES: [Entry; 82] = [
         icon: None,
         label: Some("CommandBar"),
         blurb: "",
+    },
+    Entry {
+        page: Page::TabbedCommandBar,
+        kind: NavKind::Child,
+        category: Some(Page::CatMenus),
+        icon: None,
+        label: Some("TabbedCommandBar"),
+        blurb: "Switch between groups of commands.",
     },
     Entry {
         page: Page::CommandFlyout,
@@ -683,6 +729,14 @@ pub const ENTRIES: [Entry; 82] = [
         blurb: "Choose suggestions or enter tags separated by commas.",
     },
     Entry {
+        page: Page::RichSuggestBox,
+        kind: NavKind::Child,
+        category: Some(Page::CatText),
+        icon: None,
+        label: Some("RichSuggestBox"),
+        blurb: "Insert mentions and topics into a document.",
+    },
+    Entry {
         page: Page::Numberbox,
         kind: NavKind::Child,
         category: Some(Page::CatText),
@@ -756,7 +810,15 @@ pub const ENTRIES: [Entry; 82] = [
     },
 ];
 
-pub const ALIASES: [(Page, &str); 60] = [
+pub const ALIASES: [(Page, &str); 68] = [
+    (Page::Sizers, "PropertySizer"),
+    (Page::HeaderedControls, "HeaderedContentControl"),
+    (Page::HeaderedControls, "HeaderedItemsControl"),
+    (Page::HeaderedControls, "MetadataControl"),
+    (Page::HeaderedControls, "ConstrainedBox"),
+    (Page::FlowLayouts, "StaggeredPanel"),
+    (Page::FlowLayouts, "StaggeredLayout"),
+    (Page::FlowLayouts, "WrapLayout"),
     (Page::Player, "MediaTransportControls"),
     (Page::Player, "MediaPlaybackSource"),
     (Page::Map, "MapIcon"),
@@ -935,6 +997,18 @@ mod tests {
         assert_eq!(find("AnimatedIcon"), Some(Page::AnimatedIcon));
         assert_eq!(find("PathIcon"), Some(Page::IconSources));
         assert_eq!(find("CopyButton"), Some(Page::Button));
+        assert_eq!(find("PropertySizer"), Some(Page::Sizers));
+        assert_eq!(find("HeaderedContentControl"), Some(Page::HeaderedControls));
+        assert_eq!(find("HeaderedItemsControl"), Some(Page::HeaderedControls));
+        assert_eq!(find("MetadataControl"), Some(Page::HeaderedControls));
+        assert_eq!(find("ConstrainedBox"), Some(Page::HeaderedControls));
+        assert_eq!(find("StaggeredPanel"), Some(Page::FlowLayouts));
+        assert_eq!(find("StaggeredLayout"), Some(Page::FlowLayouts));
+        assert_eq!(find("WrapLayout"), Some(Page::FlowLayouts));
+        assert_eq!(find("RadialGauge"), Some(Page::RadialGauge));
+        assert_eq!(find("ImageCropper"), Some(Page::ImageCropper));
+        assert_eq!(find("TabbedCommandBar"), Some(Page::TabbedCommandBar));
+        assert_eq!(find("RichSuggestBox"), Some(Page::RichSuggestBox));
         assert_eq!(find("Segment"), Some(Page::Segmented));
         assert_eq!(find("UniformGrid"), Some(Page::Panels));
         assert_eq!(find("DockPanel"), Some(Page::Panels));

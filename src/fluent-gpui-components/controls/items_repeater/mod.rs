@@ -1,11 +1,13 @@
 //! Virtualized regular grids and vertical lists. Only the viewport and a bounded
 //! cache are built, even when the data source contains millions of items.
+mod layout;
 use crate::controls::callbacks::UiPair;
 use crate::{ScrollViewerHandle, anim_key, scroll_viewer};
 use gpui::{
     AnyElement, App, Bounds, ElementId, InteractiveElement, IntoElement, ParentElement, Pixels,
     RenderOnce, SharedString, Styled, Window, div, px,
 };
+pub use layout::RepeaterLayout;
 use std::{
     cell::{Cell, RefCell},
     collections::{BTreeMap, HashMap},
@@ -182,6 +184,7 @@ pub struct ItemsRepeater {
     count: usize,
     item: Rc<dyn Fn(usize) -> AnyElement>,
     key: Rc<dyn Fn(usize) -> SharedString>,
+    layout: Option<RepeaterLayout>,
     cols: Option<usize>,
     width: Option<f32>,
     height: f32,
@@ -212,6 +215,7 @@ impl ItemsRepeater {
             count,
             item: Rc::new(move |i| item(i).into_any_element()),
             key: Rc::new(|i| i.to_string().into()),
+            layout: None,
             cols: None,
             width: None,
             height: 320.,
@@ -235,6 +239,12 @@ impl ItemsRepeater {
     }
     pub fn item_key(mut self, key: impl Fn(usize) -> SharedString + 'static) -> Self {
         self.key = Rc::new(key);
+        self
+    }
+    /// Clone the same layout across frames to reuse its geometry index.
+    /// Supply a new layout when item measurements change.
+    pub fn layout(mut self, layout: impl Into<RepeaterLayout>) -> Self {
+        self.layout = Some(layout.into());
         self
     }
     pub fn item_size(mut self, w: f32, h: f32) -> Self {
@@ -299,58 +309,107 @@ impl RenderOnce for ItemsRepeater {
         let scroll = crate::FluentAnimator::scroll_handle(id, cx);
         let pitch = self.row + self.gap;
         let width = f32::from(scroll.bounds().size.width);
-        let cols = self.cols.unwrap_or_else(|| {
-            self.width.map_or(1, |item| {
-                ((width + self.gap) / (item + self.gap)).floor().max(1.) as usize
-            })
+        let sideways = self.layout.as_ref().is_some_and(RepeaterLayout::sideways);
+        let viewport_len = if sideways { width } else { self.height };
+        let cross = if sideways { self.height } else { width }.max(1.);
+        let offset = move |p: gpui::Point<Pixels>| -f32::from(if sideways { p.x } else { p.y });
+        let index = self.layout.as_ref().map(|layout| {
+            let cache = w.use_keyed_state(("layout-index", id), cx, |_, _| {
+                RefCell::new(None::<Rc<layout::Index>>)
+            });
+            let mut entry = cache.read(cx).borrow_mut();
+            if let Some(idx) = entry
+                .as_ref()
+                .filter(|idx| idx.matches(layout, cross, self.count))
+            {
+                return idx.clone();
+            }
+            let idx = Rc::new(layout.measure(cross, self.count));
+            *entry = Some(idx.clone());
+            idx
         });
+        let cols = index
+            .as_ref()
+            .map(|idx| idx.columns)
+            .or(self.cols)
+            .unwrap_or_else(|| {
+                self.width.map_or(1, |item| {
+                    ((width + self.gap) / (item + self.gap)).floor().max(1.) as usize
+                })
+            });
         handle.columns.set(cols);
-        let row_count = self.count.div_ceil(cols);
-        let extent = (row_count as f32 * pitch - self.gap).max(0.);
-        let mut y = (-f32::from(scroll.offset().y)).clamp(0., (extent - self.height).max(0.));
-        if let Some(index) = handle.requested.get().filter(|i| *i < self.count)
-            && (width > 0. || self.cols.is_some() || self.width.is_none())
+        let extent = index.as_ref().map_or_else(
+            || (self.count.div_ceil(cols) as f32 * pitch - self.gap).max(0.),
+            |idx| idx.extent(),
+        );
+        let mut y = offset(scroll.offset()).clamp(0., (extent - viewport_len).max(0.));
+        if let Some(i) = handle.requested.get().filter(|i| *i < self.count)
+            && (width > 0. || (index.is_none() && (self.cols.is_some() || self.width.is_none())))
         {
-            let start = (index / cols) as f32 * pitch;
-            y = y.clamp((start + self.row - self.height).max(0.).min(start), start);
-            handle.scroll.change_view(None, Some(y), None, w);
+            let (start, end) = if let Some(idx) = &index {
+                idx.span(idx.rects[i])
+            } else {
+                let start = (i / cols) as f32 * pitch;
+                (start, start + self.row)
+            };
+            y = y.clamp((end - viewport_len).max(0.).min(start), start);
+            handle
+                .scroll
+                .change_view(sideways.then_some(y), (!sideways).then_some(y), None, w);
             handle.requested.set(None);
         }
-        let first = ((y / pitch).floor() as usize)
-            .saturating_sub(self.cache)
-            .saturating_mul(cols);
-        let end = (((y + self.height) / pitch).ceil() as usize)
-            .saturating_add(self.cache)
-            .saturating_mul(cols)
-            .min(self.count);
-        let cell_width = self
-            .width
-            .unwrap_or(((width - self.gap * (cols - 1) as f32) / cols as f32).max(1.));
-        let mut body = div().relative().w_full().h(px(extent)).flex_shrink_0();
+        let mut body = div().relative().flex_shrink_0();
+        body = if sideways {
+            body.w(px(extent)).h(px(self.height))
+        } else {
+            body.w_full().h(px(extent))
+        };
         let mut next = BTreeMap::new();
-        for i in first..end {
-            let x = (i % cols) as f32 * (cell_width + self.gap);
-            let y = (i / cols) as f32 * pitch;
+        let visible: Box<dyn Iterator<Item = (usize, Bounds<Pixels>)> + '_> =
+            if let Some(idx) = &index {
+                let pad = self.cache as f32 * pitch;
+                Box::new(idx.visible(y - pad, y + viewport_len + pad))
+            } else {
+                let first = ((y / pitch).floor() as usize)
+                    .saturating_sub(self.cache)
+                    .saturating_mul(cols);
+                let end = (((y + self.height) / pitch).ceil() as usize)
+                    .saturating_add(self.cache)
+                    .saturating_mul(cols)
+                    .min(self.count);
+                let cell_width = self
+                    .width
+                    .unwrap_or(((width - self.gap * (cols - 1) as f32) / cols as f32).max(1.));
+                Box::new((first..end).map(move |i| {
+                    let x = (i % cols) as f32 * (cell_width + self.gap);
+                    let y = (i / cols) as f32 * pitch;
+                    (
+                        i,
+                        Bounds::new(
+                            gpui::point(px(x), px(y)),
+                            gpui::size(px(cell_width), px(self.row)),
+                        ),
+                    )
+                }))
+            };
+        for (i, bounds) in visible {
             let key = (self.key)(i);
             next.insert(
                 i,
                 RealizedItem {
                     index: i,
                     key: key.clone(),
-                    bounds: Bounds::new(
-                        gpui::point(px(x), px(y)),
-                        gpui::size(px(cell_width), px(self.row)),
-                    ),
+                    bounds,
                 },
             );
             body = body.child(
                 div()
                     .id(ElementId::Name(format!("{id}-item-{key}").into()))
                     .absolute()
-                    .left(px(x))
-                    .top(px(y))
-                    .w(px(cell_width))
-                    .h(px(self.row))
+                    .left(bounds.left())
+                    .top(bounds.top())
+                    .w(bounds.size.width)
+                    .h(bounds.size.height)
                     .child((self.item)(i)),
             );
         }
@@ -401,17 +460,19 @@ impl RenderOnce for ItemsRepeater {
                     viewport,
                     columns: cols,
                     item_count: self.count,
-                    extent_height: extent,
+                    extent_height: if sideways { self.height } else { extent },
                 });
                 let actual = f32::from(viewport.size.width);
                 if (expected_width - actual).abs() > 0.5
-                    || (expected_y + f32::from(measure.offset().y)).abs() > 0.5
+                    || (expected_y - offset(measure.offset())).abs() > 0.5
                 {
                     w.request_animation_frame();
                 }
             })
             .child(
                 scroll_viewer(self.id)
+                    .vertical(!sideways)
+                    .horizontal(sideways)
                     .scroll_handle(scroll)
                     .handle(handle.scroll)
                     .h(self.height)

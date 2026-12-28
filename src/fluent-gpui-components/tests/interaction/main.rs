@@ -9,6 +9,7 @@ mod menus;
 mod notifications;
 mod panels;
 mod title;
+mod toolkit;
 mod web_view;
 
 /// GPUI synthesizes a button activation when a complete key is released.

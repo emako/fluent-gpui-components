@@ -306,5 +306,6 @@ pub fn render_sizers(app: &GalleryApp, cx: &mut Context<GalleryApp>) -> AnyEleme
             adjustable,
             None,
         ))
+        .child(super::toolkit::property(app, cx))
         .into_any_element()
 }

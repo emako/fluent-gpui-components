@@ -25,6 +25,7 @@ pub use controls::color_picker::*;
 pub use controls::combo_box::*;
 pub use controls::command::*;
 pub use controls::command_bar::*;
+pub use controls::constrained_box::*;
 pub use controls::content_dialog::*;
 pub use controls::content_sizer::*;
 pub use controls::control::*;
@@ -43,6 +44,8 @@ pub use controls::frame::*;
 pub use controls::grid::*;
 pub use controls::grid_splitter::*;
 pub use controls::grid_view::*;
+pub use controls::headered_content_control::*;
+pub use controls::headered_items_control::*;
 pub use controls::hyperlink_button::*;
 pub use controls::icon_source::*;
 pub use controls::image::store::{
@@ -52,6 +55,7 @@ pub use controls::image::{
     AlphaMask, FluentImage, ImageCastingSource, ImageStretch, NineGrid, compute_image_dest,
     fluent_image, measure_image_size,
 };
+pub use controls::image_cropper::*;
 pub use controls::info_badge::*;
 pub use controls::info_bar::*;
 pub use controls::ink_canvas::*;
@@ -67,6 +71,7 @@ pub use controls::media_player_element::*;
 pub use controls::media_transport_controls::*;
 pub use controls::menu_bar::*;
 pub use controls::menu_flyout::*;
+pub use controls::metadata_control::*;
 pub use controls::motion_surface::*;
 pub use controls::navigation_view::*;
 pub use controls::number_box::*;
@@ -78,12 +83,15 @@ pub use controls::pivot::*;
 pub use controls::primitives::*;
 pub use controls::progress_bar::*;
 pub use controls::progress_ring::*;
+pub use controls::property_sizer::*;
+pub use controls::radial_gauge::*;
 pub use controls::radio_button::*;
 pub use controls::radio_buttons::*;
 pub use controls::rating_control::*;
 pub use controls::refresh_container::*;
 pub use controls::relative_panel::*;
 pub use controls::repeat_button::*;
+pub use controls::rich_suggest_box::*;
 pub use controls::rich_text::*;
 pub use controls::scroll_bar::*;
 pub use controls::scroll_viewer::*;
@@ -97,8 +105,11 @@ pub use controls::slider::*;
 pub use controls::split_button::*;
 pub use controls::split_view::*;
 pub use controls::stack_panel::*;
+pub use controls::staggered_layout::*;
+pub use controls::staggered_panel::*;
 pub use controls::swipe_control::*;
 pub use controls::tab_view::*;
+pub use controls::tabbed_command_bar::*;
 pub use controls::table_view::*;
 pub use controls::task_dialog::*;
 pub use controls::teaching_tip::*;
@@ -117,6 +128,7 @@ pub use controls::two_pane_view::*;
 pub use controls::uniform_grid::*;
 pub use controls::viewbox::*;
 pub use controls::web_view2::*;
+pub use controls::wrap_layout::*;
 pub use controls::wrap_panel::*;
 pub use icon::{
     FLUENT_FILLED_ICONS, FLUENT_ICONS, FontIcon, ICON_FILLED_FONT_FAMILY, ICON_FONT_FAMILY,
