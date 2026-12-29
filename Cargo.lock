@@ -1518,6 +1518,7 @@ dependencies = [
  "fluent-gpui-components",
  "gpui-pre",
  "gpui-pre-platform",
+ "image",
  "raw-window-handle",
  "serde_json",
  "webview2-com",

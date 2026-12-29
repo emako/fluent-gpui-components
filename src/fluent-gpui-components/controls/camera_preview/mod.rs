@@ -1,9 +1,9 @@
 //! A latest-frame camera surface. The host opens a camera only on request
 //! and sends BGRA frames through the thread-safe sink returned by start().
-use crate::{anim_key, controls::callbacks::UiEvent, fluent_text};
+use crate::{anim_key, controls::callbacks::UiEvent, fluent_text, icon_button};
 use gpui::{
-    App, ElementId, IntoElement, ParentElement, RenderImage, RenderOnce, SharedString, Styled,
-    Window, div, img, px,
+    App, ElementId, InteractiveElement, IntoElement, ParentElement, RenderImage, RenderOnce,
+    SharedString, Styled, Window, div, img, px,
 };
 use std::{
     cell::RefCell,
@@ -23,6 +23,24 @@ pub struct CameraFrame {
     pub width: u32,
     pub height: u32,
     pub bgra: Arc<[u8]>,
+}
+impl CameraFrame {
+    /// Take an RGBA snapshot. The preview's immutable, shared BGRA bytes
+    /// remain available to any other subscribers.
+    pub fn to_rgba(&self) -> Option<image::RgbaImage> {
+        let mut image = image::RgbaImage::from_raw(self.width, self.height, self.bgra.to_vec())?;
+        for p in image.pixels_mut() {
+            p.0.swap(0, 2);
+        }
+        Some(image)
+    }
+    pub fn png(&self) -> Option<Vec<u8>> {
+        let mut data = std::io::Cursor::new(Vec::new());
+        self.to_rgba()?
+            .write_to(&mut data, image::ImageFormat::Png)
+            .ok()?;
+        Some(data.into_inner())
+    }
 }
 struct Stream {
     status: CameraStatus,
@@ -126,6 +144,11 @@ pub struct CameraPreview {
     id: ElementId,
     handle: CameraPreviewHandle,
     height: f32,
+    placeholder: Option<gpui::AnyElement>,
+    switch_visible: bool,
+    sources: usize,
+    selected: usize,
+    switch: Option<UiEvent<usize>>,
     arrived: Option<UiEvent<CameraFrame>>,
     failed: Option<UiEvent<SharedString>>,
 }
@@ -134,11 +157,35 @@ pub fn camera_preview(id: impl Into<ElementId>, handle: CameraPreviewHandle) -> 
         id: id.into(),
         handle,
         height: 260.,
+        placeholder: None,
+        switch_visible: true,
+        sources: 0,
+        selected: 0,
+        switch: None,
         arrived: None,
         failed: None,
     }
 }
 impl CameraPreview {
+    /// The host owns the camera devices. The corner button cycles through
+    /// the available color sources only when there is a real choice.
+    pub fn frame_sources(mut self, count: usize, selected: usize) -> Self {
+        self.sources = count;
+        self.selected = selected.min(count.saturating_sub(1));
+        self
+    }
+    pub fn frame_source_group_button_visible(mut self, visible: bool) -> Self {
+        self.switch_visible = visible;
+        self
+    }
+    pub fn on_switch_source(mut self, f: impl Fn(usize, &mut Window, &mut App) + 'static) -> Self {
+        self.switch = Some(Rc::new(f));
+        self
+    }
+    pub fn placeholder(mut self, el: impl IntoElement) -> Self {
+        self.placeholder = Some(el.into_any_element());
+        self
+    }
     pub fn height(mut self, height: f32) -> Self {
         self.height = height.max(1.);
         self
@@ -221,6 +268,7 @@ impl RenderOnce for CameraPreview {
             t.image.clone()
         });
         let panel = div()
+            .relative()
             .w_full()
             .h(px(self.height))
             .bg(gpui::black())
@@ -228,8 +276,13 @@ impl RenderOnce for CameraPreview {
             .items_center()
             .justify_center()
             .overflow_hidden();
-        if let Some(image) = texture {
+        let live = status == CameraStatus::Streaming;
+        let mut panel = if let Some(image) = texture {
             panel.child(img(image).size_full())
+        } else if status == CameraStatus::Stopped
+            && let Some(placeholder) = self.placeholder
+        {
+            panel.child(placeholder)
         } else {
             let label = match status {
                 CameraStatus::Stopped => "Camera off".to_owned(),
@@ -237,6 +290,23 @@ impl RenderOnce for CameraPreview {
                 _ => "Starting camera…".to_owned(),
             };
             panel.child(fluent_text(label).color(gpui::white()))
+        };
+        if self.switch_visible
+            && self.sources > 1
+            && live
+            && let Some(switch) = self.switch
+        {
+            let next = (self.selected + 1) % self.sources;
+            panel = panel.child(
+                div().absolute().top(px(8.)).right(px(8.)).occlude().child(
+                    icon_button(("switch-camera", anim_key(&self.id)), "camera_switch")
+                        .accessible_name("Switch camera")
+                        .width(40.)
+                        .height(32.)
+                        .on_click(move |w, cx| switch(next, w, cx)),
+                ),
+            );
         }
+        panel
     }
 }

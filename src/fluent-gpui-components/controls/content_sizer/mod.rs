@@ -1,8 +1,12 @@
 //! A controlled resize handle. Feed the reported width or height back into
 //! the target element and the sizer on the next render.
 use crate::{
-    ActiveFluentTheme, anim_key,
-    controls::{accessibility::NumericValue, callbacks::UiEvent, interaction::focus_target},
+    ActiveFluentTheme, Easing, FlowDirection, FluentAnimator, PanelOrientation, anim_key,
+    controls::{
+        accessibility::NumericValue,
+        callbacks::UiEvent,
+        interaction::{click_target_with_focus, control_hover_press},
+    },
 };
 use gpui::{
     App, ElementId, InteractiveElement, IntoElement, MouseButton, ParentElement, Pixels, Point,
@@ -37,22 +41,53 @@ struct Range {
     max: f64,
     reversed: bool,
     increment: f64,
+    keyboard: f64,
     units_per_pixel: f64,
 }
 impl Range {
     fn resize(self, start: f64, delta: f64) -> f64 {
+        self.apply(start, (delta / self.increment).trunc() * self.increment)
+    }
+    fn apply(self, start: f64, delta: f64) -> f64 {
         let delta = if self.reversed { -delta } else { delta };
-        (start + (delta / self.increment).round() * self.increment).clamp(self.min, self.max)
+        (start + delta * self.units_per_pixel).clamp(self.min, self.max)
     }
 }
 
+/// Shared visual attributes for ContentSizer, PropertySizer and GridSplitter.
+/// The thumb stays centered when the hit target is made wider.
+#[derive(Clone, Copy, Debug)]
+pub struct SizerStyle {
+    pub thumb_visible: bool,
+    pub thumb_width: f32,
+    pub thumb_length: f32,
+    pub thumb_radius: f32,
+    pub foreground: Option<gpui::Hsla>,
+    pub background: Option<gpui::Hsla>,
+    pub cursor: Option<gpui::CursorStyle>,
+}
+impl Default for SizerStyle {
+    fn default() -> Self {
+        Self {
+            thumb_visible: true,
+            thumb_width: 4.,
+            thumb_length: 24.,
+            thumb_radius: 2.,
+            foreground: None,
+            background: None,
+            cursor: None,
+        }
+    }
+}
 #[derive(IntoElement)]
 pub struct ContentSizer {
     id: ElementId,
     value: f64,
     range: Range,
     axis: ResizeAxis,
-    thickness: f32,
+    pub(super) thickness: f32,
+    style: SizerStyle,
+    flow: FlowDirection,
     enabled: bool,
     name: Option<SharedString>,
     changed: Option<UiEvent<f64>>,
@@ -67,10 +102,13 @@ pub fn content_sizer(id: impl Into<ElementId>, value: f32) -> ContentSizer {
             max: f32::MAX.into(),
             reversed: false,
             increment: 1.,
+            keyboard: 8.,
             units_per_pixel: 1.,
         },
         axis: ResizeAxis::Width,
         thickness: 12.,
+        style: SizerStyle::default(),
+        flow: FlowDirection::Ltr,
         enabled: true,
         name: None,
         changed: None,
@@ -82,7 +120,6 @@ impl ContentSizer {
         (self.range.min, self.range.max) = bounds.into_inner();
     }
     pub(super) fn property_step(&mut self, step: f64) {
-        self.range.increment = step;
         self.range.units_per_pixel = step;
     }
     pub(super) fn on_property(&mut self, f: UiEvent<f64>) {
@@ -106,12 +143,48 @@ impl ContentSizer {
         self.range.reversed = reversed;
         self
     }
-    pub fn increment(mut self, step: f32) -> Self {
-        self.range.increment = step.max(0.01).into();
+    /// Compatibility shortcut to set both increments.
+    pub fn increment(self, step: f32) -> Self {
+        self.drag_increment(step).keyboard_increment(step)
+    }
+    /// Snap displacement from the initial pointer location toward zero.
+    pub fn drag_increment(mut self, step: f32) -> Self {
+        if step.is_finite() && step > 0. {
+            self.range.increment = step.into();
+        }
+        self
+    }
+    pub fn keyboard_increment(mut self, step: f32) -> Self {
+        if step.is_finite() && step > 0. {
+            self.range.keyboard = step.into();
+        }
+        self
+    }
+    /// The grip is perpendicular to the direction of movement.
+    pub fn orientation(self, orientation: PanelOrientation) -> Self {
+        self.axis(match orientation {
+            PanelOrientation::Vertical => ResizeAxis::Width,
+            PanelOrientation::Horizontal => ResizeAxis::Height,
+        })
+    }
+    pub fn flow_direction(mut self, flow: FlowDirection) -> Self {
+        self.flow = flow;
+        self
+    }
+    pub fn style(mut self, style: SizerStyle) -> Self {
+        self.style = style;
+        self
+    }
+    pub fn thumb_visible(mut self, visible: bool) -> Self {
+        self.style.thumb_visible = visible;
+        self
+    }
+    pub(super) fn current(mut self, value: f32) -> Self {
+        self.value = f64::from(value);
         self
     }
     pub fn thickness(mut self, width: f32) -> Self {
-        self.thickness = width.max(4.);
+        self.thickness = width.max(8.);
         self
     }
     pub fn enabled(mut self, enabled: bool) -> Self {
@@ -141,32 +214,50 @@ impl RenderOnce for ContentSizer {
         let start = drag.read(cx).get();
         let colors = cx.fluent_theme().colors.clone();
         let axis = self.axis;
-        let range = self.range;
+        let mut range = self.range;
+        range.reversed ^= self.flow == FlowDirection::Rtl && axis == ResizeAxis::Width;
         let value = self.value;
-        let bar = div().rounded_full().bg(if !self.enabled {
-            colors.text_disabled
-        } else if start.is_some() {
-            colors.accent_default
+        let style = self.style;
+        let (hovered, pressed) = control_hover_press(key, cx);
+        let target = if !self.enabled {
+            colors.ctrl_alt_fill_disabled
+        } else if start.is_some() || pressed {
+            colors.ctrl_alt_fill_quarternary
+        } else if hovered {
+            colors.ctrl_alt_fill_tertiary
         } else {
-            colors.text_secondary
-        });
-        let mut root = div()
+            style.background.unwrap_or_else(gpui::transparent_black)
+        };
+        let bg = FluentAnimator::step_color(key, target, 0.083, Easing::Linear, w, cx);
+        let root = div()
             .id(self.id)
             .flex_none()
             .flex()
             .items_center()
             .justify_center()
-            .rounded(px(4.));
-        root = match axis {
-            ResizeAxis::Width => root
-                .w(px(self.thickness))
-                .h_full()
-                .child(bar.w(px(3.)).h(px(28.)).max_h_full()),
-            ResizeAxis::Height => root
-                .h(px(self.thickness))
-                .w_full()
-                .child(bar.h(px(3.)).w(px(28.)).max_w_full()),
+            .bg(bg);
+        let mut root = match axis {
+            ResizeAxis::Width => root.w(px(self.thickness)).h_full(),
+            ResizeAxis::Height => root.h(px(self.thickness)).w_full(),
         };
+        if style.thumb_visible {
+            let (short, long) = (
+                px(style.thumb_width.max(0.).min(self.thickness)),
+                px(style.thumb_length.max(0.)),
+            );
+            let bar = div()
+                .opacity(if self.enabled { 1. } else { 0.45 })
+                .rounded(px(style.thumb_radius.max(0.)))
+                .bg(style.foreground.unwrap_or(colors.ctrl_strong_fill_default));
+            root = root.child(match axis {
+                ResizeAxis::Width => bar.w(short).h(long).max_h_full(),
+                ResizeAxis::Height => bar.h(short).w(long).max_w_full(),
+            });
+        }
+        #[cfg(feature = "test-support")]
+        {
+            root = root.relative().child(crate::anchor_bounds_tracker(key));
+        }
         let info = NumericValue {
             name: self.name.or_else(|| {
                 Some(match axis {
@@ -176,7 +267,7 @@ impl RenderOnce for ContentSizer {
             }),
             min: range.min,
             max: range.max,
-            step: range.increment,
+            step: range.keyboard * range.units_per_pixel,
             value: Some(value),
             enabled: self.enabled,
         };
@@ -197,14 +288,15 @@ impl RenderOnce for ContentSizer {
         if !self.enabled {
             return root;
         }
-        root = match axis {
-            ResizeAxis::Width => root.cursor_ew_resize(),
-            ResizeAxis::Height => root.cursor_ns_resize(),
-        };
+        let cursor = style.cursor.unwrap_or(match axis {
+            ResizeAxis::Width => gpui::CursorStyle::ResizeLeftRight,
+            ResizeAxis::Height => gpui::CursorStyle::ResizeUpDown,
+        });
+        root = root.cursor(cursor);
         let down = drag.clone();
+        let keyboard = drag.clone();
         let change = self.changed.clone();
-        root = focus_target(root, key, Some(focus.clone()), w, cx)
-            .hover(move |s| s.bg(colors.subtle_fill_secondary))
+        root = click_target_with_focus(root, key, Some(focus.clone()), w, cx)
             .on_mouse_down(MouseButton::Left, move |ev, w, cx| {
                 w.focus(&focus, cx);
                 down.read(cx).set(Some((axis.position(ev.position), value)));
@@ -212,6 +304,9 @@ impl RenderOnce for ContentSizer {
                 w.refresh();
             })
             .on_key_down(move |ev, w, cx| {
+                if keyboard.read(cx).get().is_some() {
+                    return;
+                }
                 let Some(sign) = axis.direction(&ev.keystroke.key) else {
                     return;
                 };
@@ -220,7 +315,7 @@ impl RenderOnce for ContentSizer {
                 } else {
                     1.
                 };
-                let next = range.resize(value, sign * range.increment * step);
+                let next = range.apply(value, sign * range.keyboard * step);
                 if next != value
                     && let Some(f) = &change
                 {
@@ -228,10 +323,6 @@ impl RenderOnce for ContentSizer {
                 }
                 cx.stop_propagation();
             });
-        let cursor = match axis {
-            ResizeAxis::Width => gpui::CursorStyle::ResizeLeftRight,
-            ResizeAxis::Height => gpui::CursorStyle::ResizeUpDown,
-        };
         super::interaction::capture_drag(
             root,
             drag,
@@ -239,10 +330,7 @@ impl RenderOnce for ContentSizer {
             w,
             cx,
             move |(origin, initial), p, w, cx| {
-                let next = range.resize(
-                    initial,
-                    f64::from(axis.position(p) - origin) * range.units_per_pixel,
-                );
+                let next = range.resize(initial, f64::from(axis.position(p) - origin));
                 if next != value
                     && let Some(f) = &self.changed
                 {
@@ -263,9 +351,10 @@ mod tests {
             max: 90.,
             reversed: true,
             increment: 5.,
+            keyboard: 8.,
             units_per_pixel: 1.,
         };
-        assert_eq!(range.resize(42., 8.), 32.);
+        assert_eq!(range.resize(42., 8.), 37.);
         assert_eq!(range.resize(42., -80.), 90.);
         assert_eq!(range.resize(42., 80.), 20.);
         assert_eq!(ResizeAxis::Height.direction("right"), None);

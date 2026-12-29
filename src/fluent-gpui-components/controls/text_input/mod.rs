@@ -10,6 +10,7 @@ mod format;
 pub(crate) mod layout;
 use format::Formats;
 pub use format::TextFormat;
+pub(crate) use format::next_token_id;
 mod native;
 pub use native::*;
 use std::collections::VecDeque;
@@ -337,6 +338,7 @@ impl TextInputState {
     /// Select a range in UTF-16 units. An index inside a surrogate pair snaps
     /// to the beginning of that scalar. The existing selection() returns bytes.
     pub fn select(&mut self, start: usize, length: usize, cx: &mut Context<Self>) {
+        let before = self.selection_raw();
         self.cancel_composition();
         self.commit_pending_undo();
         self.last_op_was_typing = false;
@@ -344,6 +346,7 @@ impl TextInputState {
         self.selection_start = native::byte_index(&self.text, start);
         self.selection_end = native::byte_index(&self.text, start.saturating_add(length));
         self.cursor = self.selection_end;
+        self.select_whole_tokens(before);
         self.dragging = false;
         cx.notify();
     }
@@ -869,9 +872,10 @@ impl TextInputState {
                         } else {
                             utf8_prev(&self.text, self.cursor)
                         };
-                        self.formats.replace(prev..self.cursor, 0, None);
-                        self.text.drain(prev..self.cursor);
-                        self.set_cursor(prev, false);
+                        let cut = self.whole_tokens(prev..self.cursor);
+                        self.formats.replace(cut.clone(), 0, None);
+                        self.text.drain(cut.clone());
+                        self.set_cursor(cut.start, false);
                     }
                     self.commit_pending_undo();
                     self.changed(cx);
@@ -891,9 +895,10 @@ impl TextInputState {
                         } else {
                             utf8_next(&self.text, self.cursor)
                         };
-                        self.formats.replace(self.cursor..next, 0, None);
-                        self.text.drain(self.cursor..next);
-                        self.set_cursor(self.cursor, false);
+                        let cut = self.whole_tokens(self.cursor..next);
+                        self.formats.replace(cut.clone(), 0, None);
+                        self.text.drain(cut.clone());
+                        self.set_cursor(cut.start, false);
                     }
                     self.commit_pending_undo();
                     self.changed(cx);

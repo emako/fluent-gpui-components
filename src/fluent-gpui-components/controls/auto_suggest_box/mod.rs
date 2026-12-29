@@ -216,6 +216,7 @@ pub(crate) fn compute_asb_scroll_target(index: usize, current_scroll: f32, viewp
 /// - `40px` rows with `3×16px` `accent_default` selection indicator pill on the highlighted row.
 #[derive(IntoElement)]
 pub struct AutoSuggestBox {
+    popup: Option<SuggestionPopup>,
     id: ElementId,
     editor_style: Option<Box<dyn FnOnce(crate::TextBox) -> crate::TextBox>>,
     overlay: bool,
@@ -241,11 +242,29 @@ pub struct AutoSuggestBox {
     template: Option<ItemTemplate>,
 }
 
+/// Shared popup presentation for the rich editor, with optional measured adornments.
+pub(super) struct SuggestionPopup {
+    pub floating: bool,
+    pub radius: f32,
+    pub header: Option<(f32, gpui::AnyElement)>,
+    pub footer: Option<(f32, gpui::AnyElement)>,
+}
+impl SuggestionPopup {
+    fn extra_height(&self) -> f32 {
+        self.header.as_ref().map_or(0., |v| v.0) + self.footer.as_ref().map_or(0., |v| v.0)
+    }
+}
+
 impl AutoSuggestBox {
+    pub(super) fn popup(mut self, popup: SuggestionPopup) -> Self {
+        self.popup = Some(popup);
+        self
+    }
     pub fn new(id: impl Into<ElementId>, state: Entity<TextInputState>) -> Self {
         Self {
             id: id.into(),
             editor_style: None,
+            popup: None,
             overlay: false,
             state,
             placeholder: SharedString::from("Search"),
@@ -424,7 +443,11 @@ impl RenderOnce for AutoSuggestBox {
         let composing = self.state.read(cx).is_composing();
         let user_text = self.state.read(cx).text().to_string();
         let count = self.suggestions.len();
-        let body_h = (count as f32) * ASB_ROW_H + 2.0 * (ASB_BORDER + ASB_PAD_Y);
+        let extra = self
+            .popup
+            .as_ref()
+            .map_or(0., SuggestionPopup::extra_height);
+        let body_h = (count as f32) * ASB_ROW_H + 2.0 * (ASB_BORDER + ASB_PAD_Y) + extra;
         let viewport_limit = (f32::from(window.viewport_size().height) - 48.).max(ASB_ROW_H + 6.);
         let popup_h = body_h.min(if self.maximize {
             viewport_limit
@@ -432,7 +455,7 @@ impl RenderOnce for AutoSuggestBox {
             self.max_height.min(viewport_limit)
         });
         let mut programmatic = None;
-        let viewport_h = (popup_h - 2.0 * (ASB_BORDER + ASB_PAD_Y)).max(0.0);
+        let viewport_h = (popup_h - 2.0 * (ASB_BORDER + ASB_PAD_Y) - extra).max(0.0);
         let max_scroll = ((count as f32) * ASB_ROW_H - viewport_h).max(0.0);
 
         let (show_popup, highlight, row_alpha, row_slide, scroll_y, needs_frame) = {
@@ -617,6 +640,9 @@ impl RenderOnce for AutoSuggestBox {
                             let entry = AsbStore::ensure(cx).entries.entry(key).or_default();
                             let mut next =
                                 cycle_asb_highlight(entry.highlight, suggestions_kb.len(), forward);
+                            if multiline && suggestions_kb.len() == 1 && enabled_kb(0) {
+                                next = Some(0);
+                            }
                             while next.is_some_and(|i| !enabled_kb(i)) {
                                 next = cycle_asb_highlight(next, suggestions_kb.len(), forward);
                             }
@@ -783,7 +809,47 @@ impl RenderOnce for AutoSuggestBox {
             if let Some(mut anchor) = FluentAnimator::anchor_bounds(key, cx) {
                 anchor.size.height = anchor.size.height + px(ASB_GAP);
                 let viewport = window.viewport_size();
-                let popup_w = f32::from(anchor.size.width).max(self.width.unwrap_or(240.0));
+                let mut popup_w = f32::from(anchor.size.width).max(self.width.unwrap_or(240.0));
+                let mut radius = ASB_CORNER;
+                let mut header = None;
+                let mut footer = None;
+                let mut attached = false;
+                if let Some(popup) = self.popup {
+                    radius = popup.radius;
+                    let adorn = |(h, el)| div().w_full().h(px(h)).overflow_hidden().child(el);
+                    header = popup.header.map(adorn);
+                    footer = popup.footer.map(adorn);
+                    let field_w = f32::from(anchor.size.width);
+                    popup_w = field_w;
+                    attached = !popup.floating;
+                    if popup.floating {
+                        popup_w = self
+                            .suggestions
+                            .iter()
+                            .map(|t| {
+                                super::interaction::measure_text_w(
+                                    window,
+                                    t,
+                                    14.,
+                                    gpui::FontWeight::NORMAL,
+                                ) + 56.
+                            })
+                            .fold(180., f32::max)
+                            .min(field_w);
+                        let input = self.state.read(cx);
+                        if let Some(caret) =
+                            input.get_rect_from_character_index(input.selection_start(), false)
+                        {
+                            let portion = ((f32::from(caret.left() - anchor.left()) - 11.)
+                                / (field_w - 22.).max(1.))
+                            .clamp(0., 1.);
+                            anchor.origin.x += px((field_w - popup_w) * portion);
+                            anchor.origin.y = caret.top() - px(6.);
+                            anchor.size.height = caret.size.height + px(12.);
+                        }
+                    }
+                }
+                popup_w = popup_w.min(f32::from(viewport.width).max(1.));
                 let pos = compute_popup_position(
                     anchor,
                     popup_w,
@@ -792,6 +858,16 @@ impl RenderOnce for AutoSuggestBox {
                     viewport,
                 );
                 let upward = pos.final_placement.is_top();
+                let mut corners = Corners::all(px(radius));
+                if attached {
+                    if upward {
+                        corners.bottom_left = px(0.);
+                        corners.bottom_right = px(0.);
+                    } else {
+                        corners.top_left = px(0.);
+                        corners.top_right = px(0.);
+                    }
+                }
                 let fly_delta = (1.0 - eased) * ASB_FLYOUT_OFFSET_Y;
                 let draw_y = if upward {
                     pos.y + fly_delta
@@ -961,7 +1037,9 @@ impl RenderOnce for AutoSuggestBox {
                     .w(px(popup_w))
                     .h(px(popup_h))
                     .opacity(eased)
-                    .rounded(px(ASB_CORNER))
+                    .rounded(px(radius))
+                    .flex()
+                    .flex_col()
                     .shadow_lg()
                     .overflow_hidden()
                     .py(px(ASB_BORDER + ASB_PAD_Y))
@@ -979,7 +1057,7 @@ impl RenderOnce for AutoSuggestBox {
                     .child(inner_border_surface_layer(
                         colors.flyout_background,
                         colors.flyout_border,
-                        Corners::all(px(ASB_CORNER)),
+                        corners,
                         Edges::all(true),
                     ))
                     .child(
@@ -997,13 +1075,15 @@ impl RenderOnce for AutoSuggestBox {
                             .size_full(),
                         ),
                     )
+                    .children(header)
                     .child(
                         div()
                             .w_full()
                             .h(px(viewport_h))
                             .overflow_hidden()
                             .child(rows_col),
-                    );
+                    )
+                    .children(footer);
 
                 if self.overlay {
                     root = root.child(crate::controls::interaction::light_dismiss_overlay(

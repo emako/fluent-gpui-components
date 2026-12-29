@@ -1,0 +1,21 @@
+TokenizingTextBox	P0	9	420	输入、确认、删除与禁用
+UniformGrid	P0	9	430	列数、首列偏移与方向
+DockPanel	P0	24	96	边缘尺寸及末项填充
+GridSplitter	P0	24	96	分隔条在列间移动
+ContentSizer	P0	24	96	调整面板高度
+RichSuggestBox	P1	9	420	输入、提及文字与禁用外观
+RadialGauge	P1	41	65	显示值从 0 增至 240
+TabbedCommandBar	P1	5	730	切换标签及上下文命令
+ConstrainedBox	P1	24	96	等比例缩放与取整
+StaggeredPanel	P1	24	96	列数自适应
+StaggeredLayout	P1	24	96	虚拟化瀑布流与列宽填充
+WrapLayout	P1	24	96	可变宽度换行
+PropertySizer	P1	24	96	不透明度从 20% 到 100%
+HeaderedContentControl	P1	8	420	标题方向和内容尺寸
+HeaderedItemsControl	P1	7	420	增减项目和页脚
+MetadataControl	P1	7	420	标签、链接与分隔符
+ImageCropper	P1	11	370	原图、比例、缩放、圆形与手柄
+HeaderedTreeView	P2	6	580	展开、选择及折叠节点
+LayoutTransformControl	P2	32	85	旋转与缩放
+SwitchPresenter	P2	6	590	匹配分支及回退内容
+CameraPreview	P2	24	96	合成测试帧，不访问摄像头

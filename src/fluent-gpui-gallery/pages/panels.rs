@@ -1,10 +1,10 @@
 use super::home_settings::{example_section, page_header};
 use crate::state::GalleryApp;
 use fluent_gpui_components::{
-    ActiveFluentTheme, Dock, GridLength, GridTrack, RelativeItem, ResizeAxis, TypeStyle,
-    anchor_bounds_tracker, anim_key, border, button, canvas_panel, content_sizer, dock_panel,
-    fluent_text, font_icon, grid, grid_splitter, relative_panel, stack_panel, uniform_grid,
-    viewbox, wrap_panel,
+    ActiveFluentTheme, Dock, GridLength, GridSplitter, GridTrack, RelativeItem, ResizeAxis,
+    TypeStyle, anchor_bounds_tracker, anim_key, border, button, canvas_panel, content_sizer,
+    dock_panel, fluent_text, font_icon, grid, relative_panel, stack_panel, uniform_grid, viewbox,
+    wrap_panel,
 };
 use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, div, px};
 
@@ -194,30 +194,59 @@ pub fn render(app: &GalleryApp, cx: &mut Context<GalleryApp>) -> AnyElement {
                 .corner_radius(5.)
             }),
         );
-    let tile = |name| {
-        div()
-            .size_full()
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded(px(4.))
-            .bg(palette.subtle_fill_secondary)
-            .child(fluent_text(name))
-    };
-    let workspace = dock_panel()
+    use super::toolkit::tile;
+    let dock = dock_panel()
         .w(px(width))
         .max_w_full()
-        .h(px(184.))
+        .h(px(220.))
         .spacing(6.)
-        .dock_sized(Dock::Top, 36., tile("Toolbar"))
-        .dock_sized(Dock::Left, 92., tile("Folders"))
-        .dock_sized(Dock::Bottom, 28., tile("6 files"))
+        .dock_sized(Dock::Top, 54., tile(0, "Top"))
+        .dock_sized(Dock::Left, app.toolkit.left_width, tile(1, "Left"))
+        .dock_sized(Dock::Bottom, 44., tile(2, "Bottom"))
+        .dock_sized(Dock::Right, 78., tile(3, "Right"))
+        .fill(tile(4, "Content"));
+    let cols = cx.entity().clone();
+    let flip = cols.clone();
+    let settings = div()
+        .flex()
+        .flex_wrap()
+        .gap(px(16.))
+        .items_center()
+        .child(fluent_text("Columns"))
         .child(
-            uniform_grid()
-                .columns(if app.panel_narrow { 2 } else { 3 })
-                .spacing(6.)
-                .children(["Brief", "Cover", "Icons", "Notes", "Proof", "Slides"].map(tile)),
+            fluent_gpui_components::combo_box("grid-columns", ["3", "4", "5", "6"])
+                .width(96.)
+                .selected(Some(app.toolkit.grid_columns - 3))
+                .on_select(move |i, _, cx| {
+                    cols.update(cx, |a, cx| {
+                        a.toolkit.grid_columns = i + 3;
+                        cx.notify()
+                    })
+                }),
+        )
+        .child(
+            fluent_gpui_components::checkbox("vertical-grid", "Fill vertically")
+                .checked(app.toolkit.vertical_grid)
+                .on_change(move |v, _, cx| {
+                    flip.update(cx, |a, cx| {
+                        a.toolkit.vertical_grid = v;
+                        cx.notify()
+                    })
+                }),
         );
+    let uniform = uniform_grid()
+        .columns(app.toolkit.grid_columns)
+        .spacing(6.)
+        .w(px(width))
+        .max_w_full()
+        .h(px(210.))
+        .orientation(if app.toolkit.vertical_grid {
+            fluent_gpui_components::PanelOrientation::Vertical
+        } else {
+            fluent_gpui_components::PanelOrientation::Horizontal
+        })
+        .cell_span(1, 1, 1, 2, tile(0, "1"))
+        .children((1..11).map(|i| tile(i, (i + 1).to_string())));
     div().w_full().flex().flex_col().gap(px(16.))
         .child(page_header("Panels","Resize the example. The icon spans three rows, the action stretches, and the tags wrap."))
         .child(example_section("Grid, Border, Canvas and Viewbox",
@@ -227,7 +256,10 @@ pub fn render(app: &GalleryApp, cx: &mut Context<GalleryApp>) -> AnyElement {
                 .child(file),None))
         .child(example_section("RelativePanel, StackPanel and WrapPanel",
             stack_panel().w(px(width)).max_w_full().spacing(12.).child(form).child(tags),None))
-        .child(example_section("DockPanel and UniformGrid",workspace,None))
+        .child(example_section("DockPanel",stack_panel().w_full().spacing(10.)
+            .child(super::toolkit::setting(cx,"Left width",app.toolkit.left_width,48.,208.,4.,|d,v|d.left_width=v))
+            .child(dock),None))
+        .child(example_section("UniformGrid",stack_panel().w_full().spacing(12.).child(settings).child(uniform),None))
         .into_any_element()
 }
 
@@ -252,20 +284,20 @@ pub fn render_sizers(app: &GalleryApp, cx: &mut Context<GalleryApp>) -> AnyEleme
     let columns = grid()
         .w(px(452.))
         .h(px(146.))
-        .columns([left, 12., right])
+        .columns([
+            GridTrack::pixels(left).min(96.).max(320.),
+            GridTrack::pixels(12.),
+            GridTrack::star(1.).min(120.).max(344.),
+        ])
         .cell(0, 0, pane("Folders", left))
-        .cell(
-            0,
+        .column_splitter(
             1,
-            grid_splitter("demo-columns", left, right)
-                .before_limits(96., 320.)
-                .after_limits(120., 344.)
-                .on_resize(move |a, _, _, cx| {
-                    split.update(cx, |app, cx| {
-                        app.split_width = a;
-                        cx.notify();
-                    })
-                }),
+            GridSplitter::new("demo-columns").on_resize(move |a, _, _, cx| {
+                split.update(cx, |app, cx| {
+                    app.split_width = a;
+                    cx.notify();
+                })
+            }),
         )
         .cell(0, 2, pane("Files", right));
     let preview = cx.entity().clone();

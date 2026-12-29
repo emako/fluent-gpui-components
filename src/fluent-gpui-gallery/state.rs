@@ -529,7 +529,7 @@ impl GalleryApp {
 
             suggest_input,
             token_input: cx.new(|cx| TextInputState::new("", cx)),
-            tags: vec!["Rust".into(), "Fluent".into()],
+            tags: vec!["Account".into(), "Add friend".into()],
             suggest_query: None,
             quantity: 1.0,
             notes_input,

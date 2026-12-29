@@ -1,10 +1,12 @@
 //! WinUI-style fixed, content-sized and proportional grid tracks. Row and
 //! column indices are zero-based. Children are measured at their assigned
 //! column width before row heights are resolved.
+use super::grid_splitter::{GridResizeBehavior, GridSplitter, MeasuredPair, PairSlot};
 use super::panel_layout::{Arrange, PanelBody};
+use crate::ResizeAxis;
 use gpui::{
-    AnyElement, App, AvailableSpace, Bounds, Div, IntoElement, ParentElement, Pixels, RenderOnce,
-    Size, StyleRefinement, Styled, Window, div, point, px, size,
+    AnyElement, App, AvailableSpace, Bounds, Div, InteractiveElement, IntoElement, ParentElement,
+    Pixels, RenderOnce, Size, StyleRefinement, Styled, Window, div, point, px, size,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -178,11 +180,52 @@ struct Cell {
     columns: usize,
 }
 struct Geometry {
+    splitters: Vec<SplitterPlacement>,
     columns: Vec<GridTrack>,
     rows: Vec<GridTrack>,
     gap_x: f32,
     gap_y: f32,
     cells: Vec<Cell>,
+}
+struct SplitterPlacement {
+    at: usize,
+    axis: ResizeAxis,
+    extent: f32,
+    behavior: GridResizeBehavior,
+    slot: PairSlot,
+}
+impl SplitterPlacement {
+    fn arrange(
+        &self,
+        tracks: &[GridTrack],
+        lengths: &[f32],
+        gap: f32,
+        space: Size<Pixels>,
+    ) -> Bounds<Pixels> {
+        let Some((a, b)) = self.behavior.pair(self.at, tracks.len()) else {
+            return Bounds::default();
+        };
+        self.slot.set(Some(MeasuredPair {
+            lengths: [lengths[a], lengths[b]],
+            limits: [a, b].map(|j| (tracks[j].min, tracks[j].max)),
+        }));
+        let start = Span::bounded(self.at, 1, tracks.len()).origin(lengths, gap);
+        let remaining = (lengths[self.at] - self.extent).max(0.);
+        let origin = px(start
+            + match self.behavior {
+                GridResizeBehavior::PreviousAndNext => remaining * 0.5,
+                GridResizeBehavior::PreviousAndCurrent => 0.,
+                GridResizeBehavior::CurrentAndNext => remaining,
+            });
+        match self.axis {
+            ResizeAxis::Width => {
+                Bounds::new(point(origin, px(0.)), size(px(self.extent), space.height))
+            }
+            ResizeAxis::Height => {
+                Bounds::new(point(px(0.), origin), size(space.width, px(self.extent)))
+            }
+        }
+    }
 }
 impl Arrange for Geometry {
     fn arrange(
@@ -198,6 +241,16 @@ impl Arrange for Geometry {
             tracks[span.start..span.end]
                 .iter()
                 .any(|t| t.length == GridLength::Auto)
+        };
+        let grips = |axis, len| {
+            self.splitters
+                .iter()
+                .filter(move |g| {
+                    g.axis == axis
+                        && g.behavior == GridResizeBehavior::PreviousAndNext
+                        && g.at < len
+                })
+                .map(move |g| (Span::bounded(g.at, 1, len), g.extent))
         };
         let auto = children
             .iter_mut()
@@ -218,6 +271,7 @@ impl Arrange for Geometry {
                     )
                 })
             })
+            .chain(grips(ResizeAxis::Width, self.columns.len()))
             .collect();
         let x = resolve(&self.columns, space.width.into(), self.gap_x, auto);
         let auto = children
@@ -240,6 +294,7 @@ impl Arrange for Geometry {
                     )
                 })
             })
+            .chain(grips(ResizeAxis::Height, self.rows.len()))
             .collect();
         let y = resolve(&self.rows, space.height.into(), self.gap_y, auto);
         self.cells
@@ -257,6 +312,10 @@ impl Arrange for Geometry {
                     ),
                 )
             })
+            .chain(self.splitters.iter().map(|s| match s.axis {
+                ResizeAxis::Width => s.arrange(&self.columns, &x, self.gap_x, space),
+                ResizeAxis::Height => s.arrange(&self.rows, &y, self.gap_y, space),
+            }))
             .collect()
     }
 }
@@ -264,14 +323,17 @@ impl Arrange for Geometry {
 /// A grid fills its assigned bounds. Give it a height in an unbounded stack.
 #[derive(IntoElement)]
 pub struct Grid {
+    grips: Vec<GridSplitter>,
     panel: Div,
     geometry: Geometry,
     children: Vec<AnyElement>,
 }
 pub fn grid() -> Grid {
     Grid {
+        grips: Vec::new(),
         panel: div().size_full(),
         geometry: Geometry {
+            splitters: Vec::new(),
             columns: vec![],
             rows: vec![],
             gap_x: 0.,
@@ -282,6 +344,25 @@ pub fn grid() -> Grid {
     }
 }
 impl Grid {
+    pub fn column_splitter(self, index: usize, grip: GridSplitter) -> Self {
+        self.splitter(index, ResizeAxis::Width, grip)
+    }
+    pub fn row_splitter(self, index: usize, grip: GridSplitter) -> Self {
+        self.splitter(index, ResizeAxis::Height, grip)
+    }
+    fn splitter(mut self, at: usize, axis: ResizeAxis, mut grip: GridSplitter) -> Self {
+        let slot = PairSlot::default();
+        grip.measured = Some(slot.clone());
+        self.geometry.splitters.push(SplitterPlacement {
+            at,
+            axis,
+            extent: grip.extent(),
+            behavior: grip.behavior,
+            slot,
+        });
+        self.grips.push(grip.axis(axis));
+        self
+    }
     pub fn columns(mut self, tracks: impl IntoIterator<Item = impl Into<GridTrack>>) -> Self {
         self.geometry.columns = tracks.into_iter().map(Into::into).collect();
         self
@@ -333,6 +414,13 @@ impl RenderOnce for Grid {
         if self.geometry.rows.is_empty() {
             self.geometry.rows.push(GridTrack::star(1.))
         }
+        // A grip is measured after both sets of tracks and painted above
+        // the cells. Only its actual strip blocks underlying hit targets.
+        self.children.extend(
+            self.grips
+                .into_iter()
+                .map(|grip| div().size_full().occlude().child(grip).into_any_element()),
+        );
         self.panel.child(PanelBody {
             algorithm: self.geometry,
             children: self.children,

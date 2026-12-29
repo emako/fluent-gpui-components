@@ -10,6 +10,7 @@ use std::{cell::Cell, ops::Range};
 
 #[derive(Default)]
 pub(crate) struct TextScroll {
+    pub lines: Cell<usize>,
     pub offset: Cell<f32>,
     pub max: Cell<f32>,
     pub cursor: Cell<Option<(usize, usize)>>,
@@ -63,6 +64,9 @@ fn wrap_ranges(
     rows
 }
 impl InputLayout {
+    pub fn line_count(&self) -> usize {
+        self.rows.len()
+    }
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         text: &str,

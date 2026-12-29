@@ -1,43 +1,65 @@
+mod cropper;
+mod input;
+mod ribbon;
 use super::home_settings::{example_section, page_header};
 use crate::state::GalleryApp;
+pub(crate) use cropper::render as cropper;
 use fluent_gpui_components::*;
 use gpui::{
     AnyElement, AppContext, Context, Entity, IntoElement, ParentElement, Styled, Window, div, px,
 };
+pub(crate) use input::{gauge, mentions, tokens};
+pub(crate) use ribbon::render as tabs;
 
 pub struct ToolkitDemo {
     angle: f32,
+    scale: f32,
+    skew: f32,
+    pub(super) grid_columns: usize,
+    pub(super) vertical_grid: bool,
+    layout_width: f32,
+    stretch: bool,
+    vertical_wrap: bool,
+    metadata_count: usize,
+    header_items: usize,
+    preview_scale: f32,
+    pub(super) left_width: f32,
+    wide_header: bool,
     mode: usize,
-    gauge: f32,
+    input: input::InputDemo,
+    ribbon: ribbon::RibbonDemo,
     property: f64,
-    tab: usize,
-    command: String,
     details: bool,
-    draft: Entity<TextInputState>,
     masonry: StaggeredLayout,
     wrap: WrapLayout,
-    region: Option<CropRegion>,
-    shape: CropShape,
-    widescreen: bool,
+    crop: cropper::CropDemo,
 }
 impl ToolkitDemo {
     pub fn new(cx: &mut Context<GalleryApp>) -> Self {
         Self {
             angle: 25.,
+            scale: 1.,
+            skew: 0.,
+            grid_columns: 4,
+            vertical_grid: false,
+            layout_width: 560.,
+            stretch: false,
+            vertical_wrap: false,
+            metadata_count: 2,
+            header_items: 4,
+            preview_scale: 0.9,
+            left_width: 96.,
+            wide_header: false,
             mode: 0,
-            gauge: 68.,
+            input: input::InputDemo::new(cx),
+            ribbon: ribbon::RibbonDemo::new(cx),
             property: 0.6,
-            tab: 0,
-            command: "Choose a command".into(),
             details: false,
-            draft: cx.new(|cx| TextInputState::new("Review with ", cx)),
-            masonry: StaggeredLayout::new(|i, _| [68., 96., 48., 78., 56.][i % 5])
-                .desired_column_width(120.)
-                .spacing(6.),
-            wrap: WrapLayout::new(|i| ([90., 126., 102., 78.][i % 4], 36.)).spacing(6.),
-            region: None,
-            shape: CropShape::Rectangle,
-            widescreen: false,
+            masonry: StaggeredLayout::new(|i, _| HEIGHTS[i % HEIGHTS.len()])
+                .desired_column_width(112.)
+                .spacing(8.),
+            wrap: WrapLayout::new(|i| (WIDTHS[i % WIDTHS.len()], 42.)).spacing(8.),
+            crop: Default::default(),
         }
     }
 }
@@ -49,56 +71,107 @@ fn page(title: &str, desc: &str) -> gpui::Div {
         .gap(px(16.))
         .child(page_header(title, desc))
 }
-pub fn transform(app: &GalleryApp, cx: &mut Context<GalleryApp>) -> AnyElement {
-    let angle = app.toolkit.angle;
-    let colors = cx.fluent_theme().colors.clone();
+const HEIGHTS: [f32; 9] = [74., 52., 90., 64., 44., 56., 66., 48., 38.];
+const WIDTHS: [f32; 12] = [
+    88., 116., 132., 90., 104., 76., 126., 86., 118., 96., 104., 88.,
+];
+pub(super) fn tile(i: usize, text: impl Into<gpui::SharedString>) -> gpui::Div {
+    const PALETTE: [u32; 6] = [0xc7e5ff, 0xc3efda, 0xffd6c2, 0xded2fc, 0xffedb9, 0xc2edf2];
+    div()
+        .size_full()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(4.))
+        .bg(gpui::rgb(PALETTE[i % 6]))
+        .child(fluent_text(text).color(gpui::rgb(0x192b3a).into()))
+}
+pub(super) fn setting(
+    cx: &Context<GalleryApp>,
+    name: &'static str,
+    current: f32,
+    min: f32,
+    max: f32,
+    step: f32,
+    set: fn(&mut ToolkitDemo, f32),
+) -> gpui::Div {
     let owner = cx.entity().clone();
-    let dial = slider("layout-angle")
-        .show_value(false)
-        .range(-90., 90.)
-        .step(5.)
-        .value(angle)
-        .width(260.)
-        .on_change(move |v, _, cx| {
-            owner.update(cx, |a, cx| {
-                a.toolkit.angle = v;
-                cx.notify()
-            })
-        });
-    let arrow=layout_transform_control(128.,72.,move |layout|{
-        const ARROW:&[u8]=br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 72" width="128" height="72"><path d="M0 24H80V0L128 36 80 72V48H0Z"/></svg>"#;
-        layout.svg("toolkit-arrow.svg",ARROW,colors.accent_default)
-    }).scale(1.2,1.).skew(-10.,0.).rotate(angle);
-    let bounds = arrow.layout().size;
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(4.))
+        .child(fluent_text(format!("{name}    {current:.2}")))
+        .child(
+            div()
+                .relative()
+                .w(px(190.))
+                .child(
+                    slider(format!("toolkit-option-{name}"))
+                        .accessible_name(name)
+                        .range(min, max)
+                        .value(current)
+                        .step(step)
+                        .width(190.)
+                        .show_value(false)
+                        .on_change(move |v, _, cx| {
+                            owner.update(cx, |a, cx| {
+                                set(&mut a.toolkit, v);
+                                cx.notify();
+                            })
+                        }),
+                )
+                .child(anchor_bounds_tracker(anim_key(
+                    &format!("toolkit-option-{name}").into(),
+                ))),
+        )
+}
+pub fn transform(app: &GalleryApp, cx: &mut Context<GalleryApp>) -> AnyElement {
+    let d = &app.toolkit;
+    let colors = cx.fluent_theme().colors.clone();
+    let preview = layout_transform_control(200., 50., move |l| {
+        l.surface().background(colors.card_bg_default, 4.).text(
+            "Layout Fixed Size.",
+            14.,
+            12.,
+            colors.text_primary,
+        )
+    })
+    .rotate(d.angle)
+    .scale(d.scale, d.scale)
+    .skew(d.skew, 0.);
+    let size = preview.layout().size;
     let sample = div()
         .flex()
         .items_center()
-        .gap(px(14.))
-        .h(px(200.))
-        .child(div().bg(colors.subtle_fill_secondary).child(arrow))
+        .justify_center()
+        .min_h(px(268.))
+        .w_full()
+        .flex_wrap()
+        .gap(px(12.))
+        .child(preview)
         .child(
             fluent_text(format!(
                 "{:.0} × {:.0} px",
-                f32::from(bounds.width),
-                f32::from(bounds.height)
+                f32::from(size.width),
+                f32::from(size.height)
             ))
             .secondary(),
         );
-    page(
-        "LayoutTransformControl",
-        "Rotate the arrow and watch the label move with its measured bounds.",
-    )
-    .child(example_section(
-        "Scale, skew and rotation",
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(12.))
-            .child(sample)
-            .child(dial),
-        Some(format!("{angle:.0}°")),
-    ))
-    .into_any_element()
+    let controls = div()
+        .flex()
+        .flex_wrap()
+        .gap(px(20.))
+        .child(setting(cx, "Rotation", d.angle, -180., 180., 1., |d, v| {
+            d.angle = v
+        }))
+        .child(setting(cx, "Scale", d.scale, 0.5, 1.5, 0.05, |d, v| {
+            d.scale = v
+        }))
+        .child(setting(cx, "Skew X", d.skew, -30., 30., 1., |d, v| {
+            d.skew = v
+        }));
+    page("LayoutTransformControl","The layout reserves the transformed bounds. Change rotation, scale and skew to see where the adjacent label moves.")
+        .child(example_section("Fixed-size content",div().flex().flex_col().w_full().gap(px(20.)).child(sample).child(controls),None)).into_any_element()
 }
 pub fn presenter(app: &GalleryApp, cx: &mut Context<GalleryApp>) -> AnyElement {
     let mode = app.toolkit.mode;
@@ -144,167 +217,177 @@ pub fn presenter(app: &GalleryApp, cx: &mut Context<GalleryApp>) -> AnyElement {
     .into_any_element()
 }
 pub fn headers(app: &GalleryApp, cx: &mut Context<GalleryApp>) -> AnyElement {
-    let owner = cx.entity().clone();
+    let d = &app.toolkit;
     let colors = cx.fluent_theme().colors.clone();
-    let info = metadata_control(
-        "project-meta",
-        [
-            MetadataItem::new("Design team"),
-            MetadataItem::new("3 files"),
-            MetadataItem::new(if app.toolkit.details {
-                "Hide details"
-            } else {
-                "Show details"
-            })
-            .on_click(move |_, cx| {
-                owner.update(cx, |a, cx| {
-                    a.toolkit.details = !a.toolkit.details;
-                    cx.notify()
-                })
-            }),
-        ],
-    );
-    let title = headered_content_control(
-        fluent_text("Release notes").style(TypeStyle::Subtitle),
-        info,
-    );
-    let files = headered_items_control(fluent_text("Recent files").style(TypeStyle::BodyStrong))
-        .item_spacing(6.)
-        .children(["Overview.md", "Components.rs", "Icons.svg"].map(|name| {
+    let owner = cx.entity().clone();
+    let mut data = vec![MetadataItem::new("Project"), MetadataItem::new("Design")];
+    for i in 2..d.metadata_count {
+        data.push(
+            MetadataItem::new(if i == 2 { "Shared" } else { "Review" })
+                .accessible_label("Show details")
+                .on_click({
+                    let owner = owner.clone();
+                    move |_, cx| {
+                        owner.update(cx, |a, cx| {
+                            a.toolkit.details = !a.toolkit.details;
+                            cx.notify()
+                        })
+                    }
+                }),
+        );
+    }
+    data.truncate(d.metadata_count);
+    let add = owner.clone();
+    let clear = owner.clone();
+    let info = div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap(px(14.))
+        .child(metadata_control("project-meta", data).accessible_separator(", "))
+        .children(
+            d.details
+                .then(|| fluent_text("Shared with design and engineering").secondary()),
+        )
+        .child(
             div()
                 .flex()
                 .gap(px(8.))
-                .items_center()
-                .child(font_icon("Document"))
-                .child(fluent_text(name))
-        }))
-        .footer(fluent_text("All changes saved").secondary());
-    let mut group = div().flex().flex_col().gap(px(12.)).child(title);
-    if app.toolkit.details {
-        group =
-            group.child(fluent_text("Shared with the design and engineering teams.").secondary());
-    }
-    let frame = constrained_box(
-        div()
-            .size_full()
-            .rounded(px(6.))
-            .bg(colors.subtle_fill_tertiary)
-            .flex()
-            .items_center()
-            .justify_center()
-            .child(fluent_text("16 × 9")),
-    )
-    .scale(0.9, 0.9)
-    .multiples(8., 8.)
-    .aspect_ratio(16. / 9.)
-    .w_full()
-    .h(px(164.))
-    .bg(colors.subtle_fill_secondary);
-    page(
-        "Headered controls",
-        "Group related information and constrain a preview to a fixed aspect ratio.",
-    )
-    .child(example_section(
-        "HeaderedContentControl and MetadataControl",
-        group,
-        None,
-    ))
-    .child(example_section("HeaderedItemsControl", files, None))
-    .child(example_section("ConstrainedBox", frame, None))
-    .into_any_element()
-}
-pub fn layouts(app: &GalleryApp, cx: &mut Context<GalleryApp>) -> AnyElement {
-    let colors = cx.fluent_theme().colors.clone();
-    let tile = move |i: usize| {
-        div()
-            .size_full()
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded(px(5.))
-            .bg(if i % 3 == 0 {
-                colors.subtle_fill_tertiary
-            } else {
-                colors.subtle_fill_secondary
-            })
-            .child(fluent_text(format!("Item {}", i + 1)))
-    };
-    let panel = staggered_panel()
-        .w(px(444.))
-        .max_w_full()
-        .id("gallery-staggered")
-        .desired_column_width(120.)
-        .spacing(6.)
-        .children(
-            [66., 38., 52., 62., 52., 32.]
-                .into_iter()
-                .enumerate()
-                .map(|(i, h)| div().h(px(h)).child(tile(i))),
+                .child(
+                    button("metadata-add", "Add item")
+                        .enabled(d.metadata_count < 4)
+                        .on_click(move |_, cx| {
+                            add.update(cx, |a, cx| {
+                                a.toolkit.metadata_count += 1;
+                                cx.notify()
+                            })
+                        }),
+                )
+                .child(button("metadata-clear", "Clear").on_click(move |_, cx| {
+                    clear.update(cx, |a, cx| {
+                        a.toolkit.metadata_count = 0;
+                        a.toolkit.details = false;
+                        cx.notify()
+                    })
+                })),
         );
-    page("Staggered and wrap layouts","The first panel measures its children. Each scrollable example below contains 2,000 items.")
-        .child(example_section("StaggeredPanel",panel,None))
-        .child(example_section("StaggeredLayout",items_repeater("demo-masonry",2000,tile).layout(app.toolkit.masonry.clone()).height(178.),None))
-        .child(example_section("WrapLayout",items_repeater("demo-wrap",2000,tile).layout(app.toolkit.wrap.clone()).height(126.),None))
-        .into_any_element()
-}
-pub fn mentions(app: &GalleryApp, cx: &mut Context<GalleryApp>) -> AnyElement {
-    let draft = app.toolkit.draft.clone();
-    let tokens = draft
-        .read(cx)
-        .suggest_tokens()
-        .iter()
-        .map(|t| format!("{}{} ({})", t.item.prefix, t.item.label, t.item.id))
-        .collect::<Vec<_>>();
-    let report = if tokens.is_empty() {
-        "No mentions yet".to_owned()
-    } else {
-        tokens.join("  ·  ")
-    };
-    let editor = rich_suggest_box("review-draft", draft).suggestions([
-        RichSuggestion::new('@', "user-1", "Alex Morgan"),
-        RichSuggestion::new('@', "user-2", "Avery Chen"),
-        RichSuggestion::new('@', "user-3", "Sam Lee"),
-        RichSuggestion::new('#', "topic-1", "Design"),
-        RichSuggestion::new('#', "topic-2", "Layout"),
-    ]);
-    page("RichSuggestBox","Type @ for a teammate or # for a topic. Choose a suggestion with the arrow keys and Enter.")
-        .child(example_section("Review comment",div().w_full().flex().flex_col().gap(px(12.)).child(editor).child(fluent_text(report).secondary()),None))
-        .into_any_element()
-}
-pub fn gauge(app: &GalleryApp, cx: &mut Context<GalleryApp>) -> AnyElement {
-    let owner = cx.entity().clone();
-    let reset = cx.entity().clone();
-    page(
-        "RadialGauge",
-        "Drag the needle, click the scale or use the arrow keys to change the value.",
+    let title = headered_content_control(
+        "Rectangle content",
+        div().w(px(276.)).h(px(110.)).bg(colors.accent_default),
     )
-    .child(example_section(
-        "Fan speed",
-        div()
-            .flex()
-            .gap(px(32.))
-            .items_center()
-            .child(
-                radial_gauge("speed", app.toolkit.gauge)
-                    .accessible_name("Fan speed")
-                    .unit("%")
-                    .size(220.)
-                    .on_change(move |v, _, cx| {
-                        owner.update(cx, |a, cx| {
-                            a.toolkit.gauge = v;
-                            cx.notify()
-                        })
-                    }),
-            )
-            .child(button("reset-gauge", "Reset").on_click(move |_, cx| {
-                reset.update(cx, |a, cx| {
-                    a.toolkit.gauge = 68.;
-                    cx.notify()
+    .orientation(if d.wide_header {
+        PanelOrientation::Horizontal
+    } else {
+        PanelOrientation::Vertical
+    });
+    let horizontal = checkbox("horizontal-header", "Horizontal")
+        .checked(d.wide_header)
+        .on_change(move |v, _, cx| {
+            owner.update(cx, |a, cx| {
+                a.toolkit.wide_header = v;
+                cx.notify()
+            })
+        });
+    let lists = div()
+        .flex()
+        .flex_wrap()
+        .gap(px(60.))
+        .child(
+            headered_items_control("Header 1")
+                .items_source(1..=d.header_items, |n| format!("Item {n}"))
+                .footer("Footer 1"),
+        )
+        .child(
+            headered_items_control(fluent_text("Header 2").style(TypeStyle::BodyStrong))
+                .items_source(1..=d.header_items, |n| {
+                    fluent_text(format!("Item {n}")).secondary()
                 })
-            })),
-        None,
-    ))
-    .into_any_element()
+                .footer(fluent_text("Footer 2").style(TypeStyle::BodyStrong)),
+        );
+    let frame = constrained_box(tile(0, "16 × 9"))
+        .scale(d.preview_scale, d.preview_scale)
+        .multiples(8., 8.)
+        .ratio(16, 9)
+        .w_full()
+        .h(px(164.))
+        .bg(colors.subtle_fill_secondary);
+    page("Headered controls","Compare default and custom headers, modify an inline metadata list and size a constrained preview.")
+        .child(example_section("HeaderedContentControl",div().flex().flex_wrap().items_center().gap(px(20.)).child(title).child(horizontal),None))
+        .child(example_section("HeaderedItemsControl",div().flex().items_start().flex_wrap().gap(px(44.)).child(lists)
+            .child(setting(cx,"Items",d.header_items as f32,1.,8.,1.,|d,n|d.header_items=n as usize)),None))
+        .child(example_section("MetadataControl",info,None))
+        .child(example_section("ConstrainedBox",div().w_full().flex().flex_col().gap(px(8.))
+            .child(setting(cx,"Preview scale",d.preview_scale,0.25,1.,0.05,|d,s|d.preview_scale=s))
+            .child(frame),None)).into_any_element()
+}
+
+pub fn layouts(app: &GalleryApp, cx: &mut Context<GalleryApp>) -> AnyElement {
+    let d = &app.toolkit;
+    let width = px(d.layout_width);
+    let stretch = cx.entity().clone();
+    let axis = stretch.clone();
+    let controls = div()
+        .flex()
+        .items_center()
+        .flex_wrap()
+        .gap(px(22.))
+        .child(setting(
+            cx,
+            "Panel width",
+            d.layout_width,
+            320.,
+            740.,
+            4.,
+            |d, v| d.layout_width = v,
+        ))
+        .child(
+            checkbox("fill-columns", "Fill columns")
+                .checked(d.stretch)
+                .on_change(move |v, _, cx| {
+                    stretch.update(cx, |a, cx| {
+                        a.toolkit.stretch = v;
+                        cx.notify()
+                    })
+                }),
+        );
+    let direction = checkbox("flow-vertical", "Vertical wrap")
+        .checked(d.vertical_wrap)
+        .on_change(move |v, _, cx| {
+            axis.update(cx, |a, cx| {
+                a.toolkit.vertical_wrap = v;
+                cx.notify()
+            })
+        });
+    let number = |i: usize| tile(i, (i + 1).to_string());
+    let panel = staggered_panel()
+        .id("gallery-staggered")
+        .w(width)
+        .max_w_full()
+        .desired_column_width(112.)
+        .spacing(8.)
+        .children(HEIGHTS.iter().enumerate().map(|(i, h)| number(i).h(px(*h))));
+    let masonry = d.masonry.clone().items_stretch(if d.stretch {
+        StaggeredLayoutItemsStretch::Fill
+    } else {
+        StaggeredLayoutItemsStretch::None
+    });
+    let wrap = d.wrap.clone().orientation(if d.vertical_wrap {
+        PanelOrientation::Vertical
+    } else {
+        PanelOrientation::Horizontal
+    });
+    let viewport = |id, layout: RepeaterLayout| {
+        div()
+            .w(width)
+            .max_w_full()
+            .child(items_repeater(id, 2000, number).layout(layout).height(204.))
+    };
+    page("Staggered and wrap layouts","Each virtualized example contains 2,000 items. Adjust the width or scroll to compare placement.")
+        .child(controls)
+        .child(example_section("StaggeredPanel",panel,None))
+        .child(example_section("StaggeredLayout",viewport("demo-masonry",masonry.into()),None))
+        .child(example_section("WrapLayout",div().flex().flex_col().gap(px(10.)).child(direction).child(viewport("demo-wrap",wrap.into())),None))
+        .into_any_element()
 }
 pub fn property(app: &GalleryApp, cx: &mut Context<GalleryApp>) -> impl IntoElement + use<> {
     let owner = cx.entity().clone();
@@ -335,149 +418,12 @@ pub fn property(app: &GalleryApp, cx: &mut Context<GalleryApp>) -> impl IntoElem
                         })
                     }),
             )
-            .child(fluent_text(format!("{:.0}%", app.toolkit.property * 100.))),
+            .child(
+                div()
+                    .w(px(54.))
+                    .font_features(fluent_gpui_components::typography::winui_text_features())
+                    .child(format!("{:.0}%", app.toolkit.property * 100.)),
+            ),
         None,
     )
-}
-pub fn tabs(app: &GalleryApp, cx: &mut Context<GalleryApp>) -> AnyElement {
-    let owner = cx.entity().clone();
-    let mut tabs = vec![];
-    for (title, actions) in [
-        (
-            "Home",
-            [("Copy", "Copy"), ("Paste", "Paste"), ("Delete", "Delete")],
-        ),
-        (
-            "Insert",
-            [("Image", "Image"), ("Link", "Link"), ("Table", "Table")],
-        ),
-        (
-            "View",
-            [
-                ("Zoom in", "ZoomIn"),
-                ("Zoom out", "ZoomOut"),
-                ("Reset", "Refresh"),
-            ],
-        ),
-    ] {
-        let owner = owner.clone();
-        let bar = command_bar(
-            gpui::ElementId::Name(format!("ribbon-{title}").into()),
-            actions
-                .map(|(name, icon)| CommandBarItem::button(name, icon))
-                .to_vec(),
-        )
-        .label_position(CommandBarLabelPosition::Right)
-        .on_invoke(move |i, _, cx| {
-            owner.update(cx, |a, cx| {
-                a.toolkit.command = format!("{title} / {}", actions[i].0);
-                cx.notify()
-            })
-        });
-        tabs.push(TabbedCommandBarItem::new(title, bar));
-    }
-    let ribbon = tabbed_command_bar("ribbon", tabs, app.toolkit.tab).on_select(move |i, _, cx| {
-        owner.update(cx, |a, cx| {
-            a.toolkit.tab = i;
-            cx.notify()
-        })
-    });
-    page("TabbedCommandBar","Select a tab to switch the available commands. The sample reports the last command you chose.")
-        .child(example_section("Document commands",div().flex().flex_col().w_full().gap(px(14.)).child(ribbon).child(fluent_text(app.toolkit.command.clone()).secondary()),None))
-        .into_any_element()
-}
-pub fn cropper(app: &GalleryApp, w: &mut Window, cx: &mut Context<GalleryApp>) -> AnyElement {
-    let source = w
-        .use_keyed_state("crop-source", cx, |_, _| {
-            CropSource::load(crate::gallery_assets::wallpaper()).ok()
-        })
-        .read(cx)
-        .clone();
-    let Some(source) = source else {
-        return fluent_text("The sample image could not be decoded.").into_any_element();
-    };
-    let shape = app.toolkit.shape;
-    let wide = app.toolkit.widescreen && shape == CropShape::Rectangle;
-    let region = app
-        .toolkit
-        .region
-        .unwrap_or_else(|| source.initial_region(shape));
-    let owner = cx.entity().clone();
-    let toggle = owner.clone();
-    let ratio = owner.clone();
-    let region = if wide {
-        region.aspect_ratio(16. / 9.)
-    } else {
-        region
-    };
-    let reset = owner.clone();
-    let editor = image_cropper("crop-image", source, region)
-        .aspect_ratio(if wide { 16. / 9. } else { 0. })
-        .shape(shape)
-        .size(440., 300.)
-        .on_change(move |r, _, cx| {
-            owner.update(cx, |a, cx| {
-                a.toolkit.region = Some(r);
-                cx.notify()
-            })
-        });
-    let actions = div()
-        .flex()
-        .flex_wrap()
-        .items_center()
-        .gap(px(12.))
-        .child(
-            button(
-                "crop-shape",
-                if shape == CropShape::Rectangle {
-                    "Use circle"
-                } else {
-                    "Use rectangle"
-                },
-            )
-            .on_click(move |_, cx| {
-                toggle.update(cx, |a, cx| {
-                    a.toolkit.shape = if shape == CropShape::Rectangle {
-                        CropShape::Circle
-                    } else {
-                        CropShape::Rectangle
-                    };
-                    a.toolkit.region = None;
-                    cx.notify()
-                })
-            }),
-        )
-        .child(button("crop-reset", "Reset").on_click(move |_, cx| {
-            reset.update(cx, |a, cx| {
-                a.toolkit.region = None;
-                cx.notify()
-            })
-        }))
-        .child(
-            button("crop-ratio", if wide { "Free aspect" } else { "16∶9" })
-                .enabled(shape == CropShape::Rectangle)
-                .on_click(move |_, cx| {
-                    ratio.update(cx, |a, cx| {
-                        a.toolkit.widescreen = !wide;
-                        a.toolkit.region = None;
-                        cx.notify();
-                    })
-                }),
-        )
-        .child(fluent_text(format!("{:.0} × {:.0} px", region.width, region.height)).secondary());
-    page(
-        "ImageCropper",
-        "Drag the selection to move it, drag the lower-right handle to resize, or scroll to zoom.",
-    )
-    .child(example_section(
-        "Crop region",
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(16.))
-            .child(editor)
-            .child(actions),
-        None,
-    ))
-    .into_any_element()
 }

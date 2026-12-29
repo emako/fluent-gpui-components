@@ -8,6 +8,9 @@ pub struct WrapLayout {
     pub(crate) measure: Rc<dyn Fn(usize) -> (f32, f32)>,
 }
 impl WrapLayout {
+    pub fn fixed(width: f32, height: f32) -> Self {
+        Self::new(move |_| (width, height))
+    }
     /// Return each item's desired (width, height) without creating its view.
     pub fn new(measure: impl Fn(usize) -> (f32, f32) + 'static) -> Self {
         Self {

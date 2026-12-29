@@ -2,6 +2,8 @@
 //! GPUI's DirectX renderer, not a desktop screenshot or an emulated widget.
 mod accessibility;
 mod media;
+mod replay;
+mod toolkit;
 mod web_view2;
 use super::*;
 use crate::gallery_pages::Page;
@@ -10,6 +12,10 @@ use fluent_gpui_components::ReducedMotionOverride;
 #[test]
 #[ignore = "requires Windows DirectX and an interactive session"]
 fn render_gallery_evidence() {
+    if let Some(dir) = std::env::var_os("FLUENT_TOOLKIT_FRAMES") {
+        toolkit::run(std::path::PathBuf::from(dir));
+        return;
+    }
     let out = std::env::var_os("FLUENT_ACCEPTANCE_DIR")
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|| {
@@ -19,7 +25,7 @@ fn render_gallery_evidence() {
     let result = std::rc::Rc::new(std::cell::RefCell::new(None));
     let complete = result.clone();
     gpui_platform::application().run(move |cx| {
-        fluent_gpui_components::init(cx);
+        crate::init_gallery(cx);
         FluentAnimator::set_override(ReducedMotionOverride::ForceOff, cx);
         FluentTheme::set_mode(ThemeMode::Light, cx);
         let win = {
@@ -105,6 +111,10 @@ async fn capture_pages(
     out: &std::path::Path,
     app: &mut gpui::AsyncApp,
 ) {
+    if std::env::var_os("FLUENT_TOOLKIT_REPLAY").is_some() {
+        replay::run(win, out, app).await;
+        return;
+    }
     if std::env::var_os("FLUENT_TEST_WEBVIEW2").is_some() {
         web_view2::check(out, app).await;
     }
@@ -1473,7 +1483,7 @@ fn review_example_defers_save_and_does_not_double_submit() {
     };
     let mut app = gpui::TestAppContext::single();
     app.update(|cx| {
-        fluent_gpui_components::init(cx);
+        crate::init_gallery(cx);
         FluentAnimator::set_override(ReducedMotionOverride::ForceOff, cx)
     });
     let (view, cx) = app.add_window_view(|_, cx| {

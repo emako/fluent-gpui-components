@@ -720,12 +720,55 @@ pub fn paint_textbox_chrome(
     colors: &FluentThemeColors,
     window: &mut Window,
 ) {
+    paint_input_surface(
+        bounds,
+        fill,
+        radius,
+        InputState::new(enabled, focused),
+        colors,
+        window,
+        false,
+    )
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum InputState {
+    Disabled,
+    Rest,
+    Focused,
+}
+
+impl InputState {
+    fn new(enabled: bool, focused: bool) -> Self {
+        match (enabled, focused) {
+            (false, _) => Self::Disabled,
+            (true, true) => Self::Focused,
+            (true, false) => Self::Rest,
+        }
+    }
+}
+
+fn paint_input_surface(
+    bounds: Bounds<Pixels>,
+    fill: Hsla,
+    radius: f32,
+    state: InputState,
+    colors: &FluentThemeColors,
+    window: &mut Window,
+    toolkit: bool,
+) {
     if bounds.size.width <= px(0.0) || bounds.size.height <= px(0.0) {
         return;
     }
 
-    let stroke_w = metrics::STROKE_WIDTH;
     let scale = window.scale_factor();
+    // XAML rounds a 1 DIP border to two pixels at 150%. Existing Flux
+    // controls retain their half-toward-zero chrome.
+    let stroke_w = if toolkit {
+        scale.round().max(1.) / scale
+    } else {
+        metrics::STROKE_WIDTH
+    };
     let stroke_px = snap_stroke_px(stroke_w, scale);
     let left_px = round_to_device_px(f32::from(bounds.origin.x), scale);
     let top_px = round_to_device_px(f32::from(bounds.origin.y), scale);
@@ -765,7 +808,7 @@ pub fn paint_textbox_chrome(
     let radii = Corners::all(px(radius));
     let widths = Edges::all(px(stroke_w));
 
-    if !enabled {
+    if state == InputState::Disabled {
         let mut transparent_bg = colors.ctrl_stroke_default;
         transparent_bg.a = 0.0;
         window.paint_quad(quad(
@@ -806,7 +849,7 @@ pub fn paint_textbox_chrome(
         });
     };
 
-    if focused {
+    if state == InputState::Focused {
         // Focused: 1px default stroke above the bottom 2dp + solid 2dp accent pill clipped to the
         // rounded rectangle bounds (mathematically equivalent to `tb_focus_accent`'s
         // `pushcliprrect(bounds, radius)` + 2px stroke along the bottom edge).
@@ -872,6 +915,17 @@ pub fn textbox_chrome_layer(
     focused: bool,
     colors: FluentThemeColors,
 ) -> AnyElement {
+    input_chrome_layer(fill, radius, enabled, focused, colors, false)
+}
+
+pub(super) fn input_chrome_layer(
+    fill: Hsla,
+    radius: f32,
+    enabled: bool,
+    focused: bool,
+    colors: FluentThemeColors,
+    toolkit: bool,
+) -> AnyElement {
     div()
         .absolute()
         .inset_0()
@@ -879,7 +933,15 @@ pub fn textbox_chrome_layer(
             canvas(
                 move |_, _, _| {},
                 move |bounds, _, window, _| {
-                    paint_textbox_chrome(bounds, fill, radius, enabled, focused, &colors, window);
+                    paint_input_surface(
+                        bounds,
+                        fill,
+                        radius,
+                        InputState::new(enabled, focused),
+                        &colors,
+                        window,
+                        toolkit,
+                    );
                 },
             )
             .size_full(),

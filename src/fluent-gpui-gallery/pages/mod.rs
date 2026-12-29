@@ -1,6 +1,6 @@
 mod animated_icon;
 pub mod basic;
-mod camera;
+pub(crate) mod camera;
 pub mod collections;
 pub mod datetime_layout;
 pub mod home_settings;
@@ -120,7 +120,7 @@ pub fn render_page(
 
         // Text
         Page::Autosuggest => nav_status_text_win::render_autosuggest(app, window, cx),
-        Page::TokenizingTextBox => nav_status_text_win::render_tokens(app, cx),
+        Page::TokenizingTextBox => toolkit::tokens(app, cx),
         Page::Numberbox => nav_status_text_win::render_numberbox(app, window, cx),
         Page::Typography => nav_status_text_win::render_typography(app, window, cx),
         Page::TextFlow => nav_status_text_win::render_text_flow(window, cx),

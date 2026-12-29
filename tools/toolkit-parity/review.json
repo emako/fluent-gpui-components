@@ -1,0 +1,107 @@
+{
+  "TokenizingTextBox": {
+    "look": "输入 Att 并选中建议，检查已选标签的删除按钮、光标位置和达到上限后的输入状态。",
+    "detail": "TokenizingTextBoxHandle 可读取和修改选择、提交或删除标签。添加和移除前都能拒绝操作，成功后再发变更事件。",
+    "api": "tokenizing_text_box(\"tags\", input)\n    .header(\"Actions\")\n    .maximum_tokens(5)\n    .delimiters(\",\")\n    .allow_duplicates(false)"
+  },
+  "UniformGrid": {
+    "look": "观察首列留白、固定的跨列项和方向切换。检查窄列时自动排布的项目是否重叠。",
+    "detail": "UniformGridLayout 集中配置行列、起始列和方向。固定位置和自动放置共用占位逻辑。",
+    "api": "uniform_grid()\n    .columns(4).first_column(1)\n    .spacing(6.)\n    .cell_span(1, 1, 1, 2, featured)\n    .children(items)"
+  },
+  "DockPanel": {
+    "look": "依次观察上、左、下、右和中间内容的边缘。特别留意最后一个子项是否正好填满剩余空间。",
+    "detail": "fill 和 last_child_fill 控制末项行为。可以给停靠项固定尺寸，也可以让内容决定尺寸。",
+    "api": "dock_panel().spacing(6.)\n    .dock_sized(Dock::Top, 48., header)\n    .dock(Dock::Left, sidebar)\n    .child(content)"
+  },
+  "GridSplitter": {
+    "look": "拖动后用左右键微调。注意分隔条的手柄粗细、两侧最小宽度、按下态和键盘焦点。",
+    "detail": "Grid 可把分隔条绑定到实际行列测量值。GridResizeBehavior 选择受影响的轨道，拖动和按键步长可单独设置。",
+    "api": "grid().columns([180., 12., 320.])\n    .column_splitter(1, GridSplitter::new(\"split\")\n        .drag_increment(1.)\n        .keyboard_increment(8.))"
+  },
+  "ContentSizer": {
+    "look": "观察上下分区高度、水平手柄的朝向，以及按键在上下限的表现。",
+    "detail": "SizerStyle 共用手柄外观。limits 限制单侧尺寸，reversed 和 flow_direction 决定增长方向。",
+    "api": "content_sizer(\"height\", height)\n    .axis(ResizeAxis::Height)\n    .limits(52., 140.)\n    .thumb_visible(true)"
+  },
+  "RichSuggestBox": {
+    "look": "查看已插入的提及和禁用态。操作回放中用 @al 唤起候选，按回车确认，再换行继续输入。",
+    "detail": "RichSuggestDocument 支持带提及的导入与导出。异步候选可通过 RichSuggestQuery::is_current 检查是否仍匹配，提及可整体撤销。",
+    "api": "rich_suggest_box(\"review\", input)\n    .header(\"Review comment\")\n    .prefixes(\"@#\")\n    .description(\"Use @ for people and # for topics\")"
+  },
+  "RadialGauge": {
+    "look": "让指针经过两端和正上方，检查刻度、弧线、单位基线和命中位置。回放切换不同数值。",
+    "detail": "GaugeTicks、GaugeFace 和 GaugeNeedle 分别配置刻度、表盘和指针。顶部为零度，读数默认即时更新。可用 transition_duration 为稀疏数据开启平滑过渡。",
+    "api": "radial_gauge(\"speed\", value)\n    .range(0., 240.)\n    .angles(-150., 150.)\n    .tick_spacing(15.)\n    .unit(\"km/h\")"
+  },
+  "TabbedCommandBar": {
+    "look": "在 Home、Insert、View 和上下文标签间切换。观察选中指示条、图标和下方命令的对齐位置。",
+    "detail": "可内部维护当前标签，也能用 selected 和 on_select 外部控制。页签可按上下文显隐，搜索框、额外内容和页脚可插入。",
+    "api": "TabbedCommandBar::new(\"ribbon\")\n    .tab(TabbedCommandBarItem::new(\"Home\", home))\n    .tab(TabbedCommandBarItem::new(\"Format\", format)\n        .contextual(true))"
+  },
+  "ConstrainedBox": {
+    "look": "检查 16∶9 内容在缩放时的长宽、留白和取整顺序，观察达到可用高度后的尺寸。",
+    "detail": "ratio 接收整数比例。横纵缩放和尺寸倍数可分开配置，fitted_size 返回拟合结果。",
+    "api": "constrained_box(content)\n    .ratio(16, 9)\n    .scale(0.8, 1.)\n    .multiples(8., 4.)"
+  },
+  "StaggeredPanel": {
+    "look": "缩小容器，检查卡片逐次落入最短列，留意列数变化前后的宽度、行距和底部裁切。",
+    "detail": "通过 desired_column_width 设置目标列宽，独立配置内边距和行列间距。布局使用子项实测高度。",
+    "api": "staggered_panel()\n    .desired_column_width(112.)\n    .spacing(8.)\n    .children(cards)"
+  },
+  "StaggeredLayout": {
+    "look": "前半段按目标列宽排列，后半段填满可用宽度。检查列数切换处的项目顺序和间隙。",
+    "detail": "StaggeredLayoutItemsStretch 控制末端余量。通过高度回调做虚拟化，数据等长更新可用 ItemsRepeaterHandle::invalidate_layout 清缓存。",
+    "api": "StaggeredLayout::new(move |i, _| heights[i])\n    .desired_column_width(112.)\n    .items_stretch(StaggeredLayoutItemsStretch::Fill)\n    .spacing(8.)"
+  },
+  "WrapLayout": {
+    "look": "检查不等宽项目在临界宽度的换行、每行首项的位置和最后一行的空白。",
+    "detail": "fixed 适用于同尺寸项目。new 可按索引取每项的宽高，支持切换方向和独立行列间距。",
+    "api": "WrapLayout::new(move |i| sizes[i])\n    .horizontal_spacing(8.)\n    .vertical_spacing(8.)"
+  },
+  "PropertySizer": {
+    "look": "手柄保持在原处，左侧色块由 20% 变到 100%。观察透明度、数值基线和按键增量。",
+    "detail": "range 限制数值，units_per_pixel 控制位移对应的变化。可以分别配置拖动步长和键盘步长。",
+    "api": "property_sizer(\"opacity\", value)\n    .range(0., 100.)\n    .units_per_pixel(1.)\n    .keyboard_increment(5.)"
+  },
+  "HeaderedContentControl": {
+    "look": "比较纵向、横向的标题和内容间距。内容增高时检查标题基线和居中位置。",
+    "detail": "标题和内容可替换或隐藏，支持自定义页脚、排列方向和间距。",
+    "api": "headered_content_control(\"Preview\", content)\n    .orientation(PanelOrientation::Horizontal)\n    .spacing(8.)"
+  },
+  "HeaderedItemsControl": {
+    "look": "逐项增加文件，检查标题基线、列表行距及页脚是否随列表下移。",
+    "detail": "items_source 把迭代器和模板组合成项目，标题与页脚可独立配置，item_spacing 控制项目间距。",
+    "api": "headered_items_control(\"Documents\")\n    .items_source(1..=5, |i| format!(\"File {i}\"))\n    .footer(\"All changes saved\")"
+  },
+  "MetadataControl": {
+    "look": "先增减标签，再把分隔符由圆点换成斜杠。观察 Shared 与前后文字的颜色、间距和基线。回放中还可检查清空后重新添加的状态。",
+    "detail": "MetadataItem 可绑定命令或链接，accessible_separator 和 accessible_text 提供与视觉文本分开的朗读内容。",
+    "api": "metadata_control(\"meta\", items)\n    .separator(\" • \")\n    .accessible_separator(\", \")"
+  },
+  "ImageCropper": {
+    "look": "比较矩形、16∶9、9∶16 和圆形裁剪，观察遮罩、角点和边缘手柄。回放中拖动左上角后再用键盘微调。",
+    "detail": "CropState::new 会校验源图最小尺寸。模型维护原图坐标、约束和复位操作。手柄和遮罩可配置，支持 PNG、JPEG、BMP、GIF、TIFF 导出。",
+    "api": "image_cropper(\"owl\", source, region)\n    .aspect_ratio(16. / 9.)\n    .thumb_placement(ThumbPlacement::All)\n    .shape(CropShape::Rectangle)"
+  },
+  "HeaderedTreeView": {
+    "look": "观察展开和折叠后标题、页脚与滚动区域的关系。切换选中项，查看左侧指示条和键盘焦点。",
+    "detail": "可直接复用 TreeView，按需指定视口或标题、页脚的高度。键盘导航保留树的选择状态。",
+    "api": "headered_tree_view(\"Folders\", tree)\n    .viewport_height(272.)\n    .footer(\"Project files\")"
+  },
+  "LayoutTransformControl": {
+    "look": "对照旋转、斜切和缩放时的中心、边界与文字方向。留意小字号的抗锯齿。",
+    "detail": "TransformedLayout 提供边界和命中坐标映射。TransformSurface 可组合底色、文字和 SVG，任意 GPUI 子树不能自动整体变换。",
+    "api": "layout_transform_control(180., 42., move |l| {\n    l.surface().text(\"Title\", 14., 12., color)\n})\n.rotate(30.).scale(1.15, 1.15).skew(-10., 0.)"
+  },
+  "SwitchPresenter": {
+    "look": "在两个已知值和一个未匹配值之间切换，检查默认分支、内容尺寸和居中位置。",
+    "detail": "current_case 返回当前匹配结果。支持相等判断、谓词和延迟构建的默认内容。",
+    "api": "switch_presenter(mode)\n    .case(\"files\", || files)\n    .case(\"edit\", || editor)\n    .default_case(|| empty)"
+  },
+  "CameraPreview": {
+    "look": "同一组合成色条输入两端，观察移动标记、比例和颜色。此项不访问摄像头，不覆盖权限、硬件开关或实拍。",
+    "detail": "CameraPreviewHandle 负责启停和帧读取。通过 frame_sources 和 on_switch_source 切换来源，可从 CameraFrame 导出 PNG。",
+    "api": "camera_preview(\"preview\", handle)\n    .frame_sources(2, 0)\n    .frame_source_group_button_visible(true)\n    .height(270.)"
+  }
+}

@@ -1,7 +1,7 @@
 //! Equal star tracks with automatic placement in row or column order.
 use crate::{Grid, GridTrack, PanelOrientation, grid};
 use gpui::{
-    AnyElement, App, IntoElement, ParentElement, RenderOnce, StyleRefinement, Styled, Window,
+    AnyElement, App, IntoElement, ParentElement, RenderOnce, StyleRefinement, Styled, Window, px,
 };
 
 #[derive(Clone, Copy, Default)]
@@ -48,15 +48,8 @@ impl Layout {
         } else {
             self.dimensions(count)
         };
-        for slot in slots {
-            let (r, c) = slot.fixed.unwrap_or_default();
-            if self.rows == 0 {
-                rows = rows.max(r.saturating_add(slot.rows));
-            }
-            if self.columns == 0 {
-                cols = cols.max(c.saturating_add(slot.columns));
-            }
-        }
+        // Infer dimensions from occupied area. An explicit location outside
+        // those tracks hides that item rather than requesting more tracks.
         // Area alone underestimates the number of rows when spans fragment a line.
         loop {
             let positions = self.place_in(slots, rows, cols);
@@ -141,6 +134,13 @@ pub struct UniformGrid {
     slots: Vec<Slot>,
     children: Vec<AnyElement>,
 }
+/// Resolved grid positions before pixel layout. Hidden items have no position.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UniformGridLayout {
+    pub rows: usize,
+    pub columns: usize,
+    pub positions: Vec<Option<(usize, usize)>>,
+}
 pub fn uniform_grid() -> UniformGrid {
     UniformGrid {
         grid: grid(),
@@ -150,6 +150,18 @@ pub fn uniform_grid() -> UniformGrid {
     }
 }
 impl UniformGrid {
+    pub fn layout(&self) -> UniformGridLayout {
+        let (rows, columns, positions) = self.layout.place(&self.slots);
+        UniformGridLayout {
+            rows,
+            columns,
+            positions,
+        }
+    }
+    pub fn padding(mut self, padding: f32) -> Self {
+        self.grid = self.grid.p(px(padding.max(0.)));
+        self
+    }
     pub fn rows(mut self, rows: usize) -> Self {
         self.layout.rows = rows;
         self
@@ -306,8 +318,8 @@ mod tests {
                 fixed: Some((4, 1)),
                 ..ONE
             }])
-            .0,
-            5
+            .2,
+            [None]
         );
     }
     #[test]

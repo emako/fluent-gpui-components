@@ -2,9 +2,7 @@
 //! away drops it, invalidating the capture task's weak frame sink.
 use super::home_settings::{example_section, page_header};
 use crate::state::GalleryApp;
-use fluent_gpui_components::{
-    CameraPreviewHandle, CameraStatus, button, camera_preview, fluent_text,
-};
+use fluent_gpui_components::{CameraPreviewHandle, CameraStatus, button, camera_preview};
 use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, Window, div, px};
 
 #[derive(Default)]
@@ -27,18 +25,108 @@ impl Devices {
         selected
     }
 }
+/// Deterministic color bars for the offline preview and the DirectX capture.
+pub(crate) fn signal(progress: f32) -> Vec<u8> {
+    const COLORS: [u32; 6] = [0xc7e5ff, 0xc3efda, 0xffd6c2, 0xded2fc, 0xffedb9, 0xc2edf2];
+    let stripe = (10. + 460. * progress).round() as i32;
+    let mut bars = Vec::with_capacity(480 * 4);
+    let mut footer = Vec::with_capacity(480 * 4);
+    for x in 0..480 {
+        let mark = (x as i32 - stripe).abs() <= 3;
+        let color = if mark { 0x18334b } else { COLORS[x / 80] };
+        bars.extend([color as u8, (color >> 8) as u8, (color >> 16) as u8, 255]);
+        footer.extend(if mark {
+            [255u8; 4]
+        } else {
+            [0x42, 0x2d, 0x1e, 255]
+        });
+    }
+    let mut bytes = bars.repeat(216);
+    bytes.extend(footer.repeat(54));
+    bytes
+}
+
 pub fn render(w: &mut Window, cx: &mut Context<GalleryApp>) -> AnyElement {
     let camera = w
         .use_keyed_state("gallery-camera", cx, |_, _| CameraPreviewHandle::default())
         .read(cx)
         .clone();
     let devices = w.use_keyed_state("gallery-camera-devices", cx, |_, _| Devices::default());
-    let active = matches!(
-        camera.status(),
-        CameraStatus::Starting | CameraStatus::Streaming
+    let test = w.use_keyed_state("camera-test", cx, |_, _| false);
+    let snapshot = w.use_keyed_state("gallery-camera-still", cx, |_, _| {
+        None::<fluent_gpui_components::FluentImageSource>
+    });
+    let streaming = camera.status() == CameraStatus::Streaming;
+    let active = streaming || camera.status() == CameraStatus::Starting;
+    let mut actions = div().flex().flex_wrap().items_center().gap(px(10.));
+    let click = camera.clone();
+    let live = devices.clone();
+    let flag = test.clone();
+    actions = actions.child(
+        button("camera-power", if active { "Stop" } else { "Start camera" }).on_click(
+            move |w, cx| {
+                flag.update(cx, |value, _| *value = false);
+                if active {
+                    click.stop(w);
+                } else {
+                    start(click.start(w), live.clone(), cx);
+                }
+            },
+        ),
     );
-    let mut actions = div().flex().flex_wrap().items_center().gap(px(12.));
-    if !devices.read(cx).sources.is_empty() {
+    let demo = camera.clone();
+    let flag = test.clone();
+    actions = actions.child(
+        button("camera-signal", "Test signal")
+            .enabled(!active)
+            .on_click(move |w, cx| {
+                flag.update(cx, |value, _| *value = true);
+                let sink = demo.start(w);
+                let executor = cx.background_executor().clone();
+                cx.spawn(async move |_| {
+                    let start = std::time::Instant::now();
+                    while sink.active() {
+                        let phase = start.elapsed().as_secs_f32() / 3.;
+                        let progress = 1. - (phase.rem_euclid(2.) - 1.).abs();
+                        if !sink.submit(480, 270, signal(progress)) {
+                            break;
+                        }
+                        executor.timer(std::time::Duration::from_millis(33)).await;
+                    }
+                })
+                .detach();
+            }),
+    );
+    let still = camera.clone();
+    let display = snapshot.clone();
+    actions = actions.child(
+        button("camera-capture", "Capture")
+            .accent()
+            .enabled(streaming)
+            .on_click(move |_, cx| {
+                let Some(frame) = still.frame() else {
+                    return;
+                };
+                let display = display.clone();
+                let encoded = cx.background_executor().spawn(async move { frame.png() });
+                cx.spawn(async move |cx| {
+                    if let Some(bytes) = encoded.await {
+                        cx.update(|cx| {
+                            display.update(cx, |value, cx| {
+                                *value =
+                                    Some(fluent_gpui_components::FluentImageSource::from_bytes(
+                                        format!("camera-{:?}.png", std::time::Instant::now()),
+                                        bytes,
+                                    ));
+                                cx.notify();
+                            })
+                        });
+                    }
+                })
+                .detach();
+            }),
+    );
+    if !devices.read(cx).sources.is_empty() && !*test.read(cx) {
         let choice = devices.clone();
         actions = actions.child(
             fluent_gpui_components::combo_box(
@@ -55,32 +143,32 @@ pub fn render(w: &mut Window, cx: &mut Context<GalleryApp>) -> AnyElement {
             }),
         );
     }
-    let click = camera.clone();
-    actions = actions.child(
-        button(
-            "camera-power",
-            if active {
-                "Stop camera"
-            } else {
-                "Start camera"
-            },
-        )
-        .on_click(move |w, cx| {
-            if active {
-                click.stop(w);
-            } else {
-                start(click.start(w), devices.clone(), cx);
-            }
-        }),
-    );
-    if let Some(frame) = camera.frame() {
-        actions =
-            actions.child(fluent_text(format!("{} × {}", frame.width, frame.height)).secondary());
+    let switch = camera.clone();
+    let view = camera_preview("capture", camera)
+        .height(320.)
+        .frame_sources(devices.read(cx).sources.len(), devices.read(cx).selected)
+        .frame_source_group_button_visible(!*test.read(cx))
+        .on_switch_source(move |index, w, cx| {
+            devices.update(cx, |d, cx| {
+                d.selected = index;
+                cx.notify();
+            });
+            start(switch.start(w), devices.clone(), cx);
+        });
+    let mut body = div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap(px(12.))
+        .items_center()
+        .child(actions)
+        .child(view);
+    if let Some(frame) = snapshot.read(cx) {
+        body = body.child(fluent_gpui_components::fluent_image(frame.clone()).size(212., 120.));
     }
     div().flex().flex_col().gap(px(16.)).w_full()
-        .child(page_header("CameraPreview","Start a live preview. Stop to switch cameras. Leaving this page stops capture. No audio or video is recorded."))
-        .child(example_section("Color video",div().w_full().flex().flex_col().gap(px(12.))
-            .child(camera_preview("capture",camera)).child(actions),None)).into_any_element()
+        .child(page_header("CameraPreview","Start the camera or preview color bars without a device. Capture keeps a single still in memory. Leaving this page stops the stream."))
+        .child(example_section("Color video",body,None)).into_any_element()
 }
 
 #[cfg(not(windows))]

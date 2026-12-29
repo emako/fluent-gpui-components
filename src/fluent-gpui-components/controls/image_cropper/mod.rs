@@ -1,20 +1,15 @@
 //! Interactive crop selection in source pixels. Decoding and exporting are
 //! explicit operations so rendering never performs synchronous image I/O.
-use crate::{
-    FluentAnimator, FluentImageSource, ImageStretch, anchor_bounds_tracker, anim_key,
-    controls::{callbacks::UiEvent, interaction::focus_target},
-    fluent_image,
-};
+mod selection;
+mod surface;
+use crate::{FluentImageSource, controls::callbacks::UiEvent};
 use ::image::{ImageResult, RgbaImage};
-use gpui::{
-    App, ElementId, InteractiveElement, IntoElement, MouseButton, ParentElement, PathBuilder,
-    Pixels, Point, RenderOnce, Styled, Window, canvas, div, point, px, rgba,
-};
-use std::{cell::Cell, rc::Rc, sync::Arc};
+use gpui::{App, ElementId, Hsla, IntoElement, Window};
+pub use selection::{CropConstraints, CropError, CropThumb, ThumbPlacement};
+use std::{rc::Rc, sync::Arc};
 
 #[derive(Clone)]
 pub struct CropSource {
-    source: FluentImageSource,
     pixels: Arc<RgbaImage>,
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -38,7 +33,6 @@ impl CropSource {
             FluentImageSource::Path(path) => ::image::open(path.as_ref())?,
         };
         Ok(Self {
-            source,
             pixels: Arc::new(pixels.into_rgba8()),
         })
     }
@@ -46,20 +40,11 @@ impl CropSource {
         self.pixels.dimensions()
     }
     pub fn initial_region(&self, shape: CropShape) -> CropRegion {
-        let (w, h) = self.dimensions();
-        let (w, h) = (w as f32, h as f32);
-        let (a, b) = if shape == CropShape::Circle {
-            (w.min(h), w.min(h))
-        } else {
-            (w, h)
-        };
-        CropRegion {
-            x: (w - 0.75 * a) / 2.,
-            y: (h - 0.75 * b) / 2.,
-            width: 0.75 * a,
-            height: 0.75 * b,
+        CropConstraints {
+            shape,
+            ..Default::default()
         }
-        .fit(self.dimensions(), shape)
+        .initial(self.dimensions())
     }
     /// Crops original RGBA pixels and clears alpha outside a circular selection.
     pub fn crop(&self, region: CropRegion, shape: CropShape) -> RgbaImage {
@@ -85,12 +70,45 @@ impl CropSource {
         }
         output
     }
+    /// Encode the original pixels, not the scaled preview. Use keep_rectangular
+    /// for file formats that do not support alpha or to preserve circle corners.
+    pub fn encode(
+        &self,
+        region: CropRegion,
+        shape: CropShape,
+        format: CropFileFormat,
+        keep_rectangular: bool,
+    ) -> ImageResult<Vec<u8>> {
+        let pixels = self.crop(
+            region,
+            if keep_rectangular {
+                CropShape::Rectangle
+            } else {
+                shape
+            },
+        );
+        let mut bytes = std::io::Cursor::new(Vec::new());
+        let fmt = match format {
+            CropFileFormat::Png => image::ImageFormat::Png,
+            CropFileFormat::Jpeg => image::ImageFormat::Jpeg,
+            CropFileFormat::Bmp => image::ImageFormat::Bmp,
+            CropFileFormat::Tiff => image::ImageFormat::Tiff,
+            CropFileFormat::Gif => image::ImageFormat::Gif,
+        };
+        if format == CropFileFormat::Jpeg {
+            let rgb = image::RgbImage::from_fn(pixels.width(), pixels.height(), |x, y| {
+                let [r, g, b, a] = pixels[(x, y)].0;
+                image::Rgb([r, g, b].map(|c| ((u16::from(c) * u16::from(a) + 127) / 255) as u8))
+            });
+            rgb.write_to(&mut bytes, fmt)?;
+        } else {
+            pixels.write_to(&mut bytes, fmt)?;
+        }
+        Ok(bytes.into_inner())
+    }
     /// Encode the current selection without modifying the source file.
     pub fn crop_png(&self, region: CropRegion, shape: CropShape) -> ImageResult<Vec<u8>> {
-        let mut encoded = std::io::Cursor::new(Vec::new());
-        self.crop(region, shape)
-            .write_to(&mut encoded, ::image::ImageFormat::Png)?;
-        Ok(encoded.into_inner())
+        self.encode(region, shape, CropFileFormat::Png, false)
     }
 }
 impl CropRegion {
@@ -129,14 +147,123 @@ impl CropRegion {
         }
     }
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CropFileFormat {
+    Png,
+    Jpeg,
+    Bmp,
+    Tiff,
+    Gif,
+}
+
+/// Long-lived crop model. All regions are in source pixels, independent of DPI.
+/// Clones share the decoded source and have independent selections.
+#[derive(Clone)]
+pub struct CropState {
+    source: CropSource,
+    constraints: CropConstraints,
+    region: CropRegion,
+}
+impl CropState {
+    /// Create a model with the Toolkit's 40-pixel minimum selection.
+    pub fn new(source: CropSource) -> Result<Self, CropError> {
+        Self::with_constraints(source, CropConstraints::default())
+    }
+    /// Set a smaller minimum here when editing icons or other small sources.
+    pub fn with_constraints(
+        source: CropSource,
+        constraints: CropConstraints,
+    ) -> Result<Self, CropError> {
+        constraints.validate_source(source.dimensions())?;
+        let region = constraints.initial(source.dimensions());
+        Ok(Self {
+            source,
+            constraints,
+            region,
+        })
+    }
+    pub fn source(&self) -> &CropSource {
+        &self.source
+    }
+    /// An incompatible source leaves the existing image and selection intact.
+    pub fn replace_source(&mut self, source: CropSource) -> Result<(), CropError> {
+        *self = Self::with_constraints(source, self.constraints)?;
+        Ok(())
+    }
+    pub fn cropped_region(&self) -> CropRegion {
+        self.region
+    }
+    pub fn constraints(&self) -> CropConstraints {
+        self.constraints
+    }
+    pub fn set_constraints(&mut self, constraints: CropConstraints) -> Result<(), CropError> {
+        constraints.validate_source(self.source.dimensions())?;
+        let mut r = self.region;
+        if constraints.shape == CropShape::Circle || constraints.aspect_ratio.is_some() {
+            // Changing aspect starts with the longest side and keeps the
+            // previous focal point. Reset alone selects the whole image.
+            let side = r.width.max(r.height);
+            r.x += (r.width - side) * 0.5;
+            r.y += (r.height - side) * 0.5;
+            r.width = side;
+            r.height = side;
+        }
+        let region = constraints.fit(self.source.dimensions(), r);
+        constraints.validate(self.source.dimensions(), region)?;
+        self.constraints = constraints;
+        self.region = region;
+        Ok(())
+    }
+    pub fn reset(&mut self) {
+        self.region = self.constraints.initial(self.source.dimensions());
+    }
+    pub fn try_set_cropped_region(&mut self, region: CropRegion) -> Result<(), CropError> {
+        self.constraints
+            .validate(self.source.dimensions(), region)?;
+        self.region = region;
+        Ok(())
+    }
+    pub fn encode(&self, format: CropFileFormat, keep_rectangular: bool) -> ImageResult<Vec<u8>> {
+        self.source.encode(
+            self.region,
+            self.constraints.shape,
+            format,
+            keep_rectangular,
+        )
+    }
+    pub fn view(&self, id: impl Into<ElementId>) -> ImageCropper {
+        image_cropper(id, self.source.clone(), self.region).constraints(self.constraints)
+    }
+}
+#[derive(Clone, Copy, Debug)]
+pub struct CropThumbStyle {
+    pub size: f32,
+    pub background: Option<Hsla>,
+    pub border: Option<Hsla>,
+}
+impl Default for CropThumbStyle {
+    fn default() -> Self {
+        Self {
+            size: 24.,
+            background: None,
+            border: None,
+        }
+    }
+}
 #[derive(IntoElement)]
 pub struct ImageCropper {
     id: ElementId,
     source: CropSource,
     region: CropRegion,
-    shape: CropShape,
-    ratio: Option<f32>,
+    rules: CropConstraints,
     size: (f32, f32),
+    padding: f32,
+    placement: ThumbPlacement,
+    primary: CropThumbStyle,
+    secondary: CropThumbStyle,
+    mask: Option<Hsla>,
+    overlay: Option<Hsla>,
+    enabled: bool,
     changed: Option<UiEvent<CropRegion>>,
 }
 pub fn image_cropper(
@@ -148,20 +275,57 @@ pub fn image_cropper(
         id: id.into(),
         source,
         region,
-        shape: CropShape::Rectangle,
-        ratio: None,
-        size: (420., 280.),
+        rules: Default::default(),
+        size: (420., 360.),
+        padding: 80.,
+        placement: ThumbPlacement::All,
+        primary: Default::default(),
+        secondary: Default::default(),
+        mask: None,
+        overlay: None,
+        enabled: true,
         changed: None,
     }
 }
 impl ImageCropper {
-    /// Lock rectangular resize, wheel and keyboard zoom to width / height.
+    pub fn constraints(mut self, rules: CropConstraints) -> Self {
+        self.rules = rules;
+        self
+    }
     pub fn aspect_ratio(mut self, ratio: f32) -> Self {
-        self.ratio = (ratio.is_finite() && ratio > 0.).then_some(ratio);
+        self.rules.aspect_ratio = (ratio.is_finite() && ratio > 0.).then_some(ratio);
         self
     }
     pub fn shape(mut self, shape: CropShape) -> Self {
-        self.shape = shape;
+        self.rules.shape = shape;
+        self
+    }
+    pub fn thumb_placement(mut self, placement: ThumbPlacement) -> Self {
+        self.placement = placement;
+        self
+    }
+    pub fn primary_thumb_style(mut self, style: CropThumbStyle) -> Self {
+        self.primary = style;
+        self
+    }
+    pub fn secondary_thumb_style(mut self, style: CropThumbStyle) -> Self {
+        self.secondary = style;
+        self
+    }
+    pub fn mask(mut self, brush: Hsla) -> Self {
+        self.mask = Some(brush);
+        self
+    }
+    pub fn overlay(mut self, brush: Hsla) -> Self {
+        self.overlay = Some(brush);
+        self
+    }
+    pub fn enabled(mut self, v: bool) -> Self {
+        self.enabled = v;
+        self
+    }
+    pub fn padding(mut self, p: f32) -> Self {
+        self.padding = p.max(0.);
         self
     }
     pub fn size(mut self, w: f32, h: f32) -> Self {
@@ -171,200 +335,6 @@ impl ImageCropper {
     pub fn on_change(mut self, f: impl Fn(CropRegion, &mut Window, &mut App) + 'static) -> Self {
         self.changed = Some(Rc::new(f));
         self
-    }
-}
-#[derive(Clone, Copy)]
-struct Drag {
-    origin: Point<Pixels>,
-    region: CropRegion,
-    resize: bool,
-}
-impl RenderOnce for ImageCropper {
-    fn render(self, w: &mut Window, cx: &mut App) -> impl IntoElement {
-        let key = anim_key(&self.id);
-        let shape = self.shape;
-        let dims = self.source.dimensions();
-        let ratio = if shape == CropShape::Circle {
-            Some(1.)
-        } else {
-            self.ratio
-        };
-        let fit = move |v: CropRegion| {
-            let v = v.fit(dims, shape);
-            if let Some(ratio) = ratio {
-                v.aspect_ratio(ratio).fit(dims, shape)
-            } else {
-                v
-            }
-        };
-        let r = fit(self.region);
-        let scale = (self.size.0 / dims.0 as f32).min(self.size.1 / dims.1 as f32);
-        let (width, height) = (scale * dims.0 as f32, scale * dims.1 as f32);
-        let (x, y, a, b) = (r.x * scale, r.y * scale, r.width * scale, r.height * scale);
-        let focus = w
-            .use_keyed_state(("crop-focus", key), cx, |_, cx| {
-                cx.focus_handle().tab_stop(true)
-            })
-            .read(cx)
-            .clone();
-        let drag = w.use_keyed_state(("crop-drag", key), cx, |_, _| Cell::new(None::<Drag>));
-        let mask = canvas(
-            |_, _, _| (),
-            move |bounds, _, w, _| {
-                let p = |x, y| bounds.origin + point(px(x), px(y));
-                let mut path = PathBuilder::fill();
-                path.move_to(p(0., 0.));
-                path.line_to(p(width, 0.));
-                path.line_to(p(width, height));
-                path.line_to(p(0., height));
-                path.close();
-                if shape == CropShape::Circle {
-                    for i in 0..96 {
-                        let t = -(i as f32) * std::f32::consts::TAU / 96.;
-                        let v = p(x + a * (1. + t.cos()) * 0.5, y + b * (1. + t.sin()) * 0.5);
-                        if i == 0 {
-                            path.move_to(v)
-                        } else {
-                            path.line_to(v)
-                        }
-                    }
-                } else {
-                    path.move_to(p(x, y));
-                    path.line_to(p(x, y + b));
-                    path.line_to(p(x + a, y + b));
-                    path.line_to(p(x + a, y));
-                }
-                path.close();
-                if let Ok(path) = path.build() {
-                    w.paint_path(path, rgba(0x00000088));
-                }
-            },
-        )
-        .absolute()
-        .inset_0();
-        let outline = div()
-            .absolute()
-            .left(px(x))
-            .top(px(y))
-            .w(px(a))
-            .h(px(b))
-            .border_2()
-            .border_color(gpui::white());
-        let outline = if shape == CropShape::Circle {
-            outline.rounded_full()
-        } else {
-            outline
-        };
-        let root = div()
-            .id(self.id)
-            .relative()
-            .flex_none()
-            .w(px(width))
-            .h(px(height))
-            .child(
-                fluent_image(self.source.source)
-                    .size(width, height)
-                    .stretch(ImageStretch::Fill),
-            )
-            .child(mask)
-            .child(outline)
-            .child(
-                div()
-                    .absolute()
-                    .left(px(x + a - 6.))
-                    .top(px(y + b - 6.))
-                    .size(px(12.))
-                    .rounded_full()
-                    .bg(gpui::white())
-                    .border_1()
-                    .border_color(gpui::black())
-                    .cursor_nwse_resize(),
-            )
-            .child(anchor_bounds_tracker(key));
-        let Some(change) = self.changed else {
-            return root;
-        };
-        let emit = move |v: CropRegion, w: &mut Window, cx: &mut App| {
-            let v = fit(v);
-            if v != r {
-                change(v, w, cx);
-            }
-        };
-        let zoom = emit.clone();
-        let keyboard = emit.clone();
-        let down = drag.clone();
-        let root = focus_target(root, key, Some(focus.clone()), w, cx)
-            .on_mouse_down(MouseButton::Left, move |ev, w, cx| {
-                let Some(bounds) = FluentAnimator::anchor_bounds(key, cx) else {
-                    return;
-                };
-                let d = ev.position - bounds.origin;
-                let resize =
-                    (d.x - px(x + a)).abs() <= px(12.) && (d.y - px(y + b)).abs() <= px(12.);
-                down.read(cx).set(Some(Drag {
-                    origin: ev.position,
-                    region: r,
-                    resize,
-                }));
-                w.focus(&focus, cx);
-                w.refresh();
-                cx.stop_propagation();
-            })
-            .on_scroll(move |ev, w, cx| {
-                let dy = f32::from(ev.delta.pixel_delta(px(16.)).y);
-                if dy != 0. {
-                    zoom(r.zoom((-dy / 480.).clamp(-0.5, 0.5).exp()), w, cx);
-                    cx.stop_propagation();
-                }
-            })
-            .on_key_down(move |ev, w, cx| {
-                let mut next = r;
-                let step = if ev.keystroke.modifiers.shift {
-                    10.
-                } else {
-                    1.
-                };
-                match ev.keystroke.key.as_str() {
-                    "left" => next.x -= step,
-                    "right" => next.x += step,
-                    "up" => next.y -= step,
-                    "down" => next.y += step,
-                    "+" | "=" => next = r.zoom(0.9),
-                    "-" => next = r.zoom(1.1),
-                    _ => return,
-                }
-                keyboard(next, w, cx);
-                cx.stop_propagation();
-            });
-        let cursor = if drag.read(cx).get().is_some_and(|d| d.resize) {
-            gpui::CursorStyle::ResizeUpRightDownLeft
-        } else {
-            gpui::CursorStyle::ClosedHand
-        };
-        super::interaction::capture_drag(root, drag, cursor, w, cx, move |start, p, w, cx| {
-            let d = p - start.origin;
-            let (dx, dy) = (f32::from(d.x) / scale, f32::from(d.y) / scale);
-            let mut next = start.region;
-            if start.resize {
-                let max_w = dims.0 as f32 - next.x;
-                let max_h = dims.1 as f32 - next.y;
-                if let Some(k) = ratio {
-                    let delta = (dx * k + dy) / (k * k + 1.);
-                    next.height = (next.height + delta)
-                        .max(1f32.max(1. / k))
-                        .min(max_h)
-                        .min(max_w / k);
-                    next.width = next.height * k;
-                } else {
-                    next.width = (next.width + dx).min(max_w);
-                    next.height = (next.height + dy).min(max_h);
-                }
-            } else {
-                next.x += dx;
-                next.y += dy;
-            }
-            emit(next, w, cx);
-        })
     }
 }
 #[cfg(test)]
@@ -390,9 +360,46 @@ mod tests {
         );
     }
     #[test]
+    fn minimum_includes_ratio_and_failed_replacement_is_atomic() {
+        let source = |w, h| CropSource {
+            pixels: Arc::new(RgbaImage::new(w, h)),
+        };
+        let mut state = CropState::new(source(120, 80)).unwrap();
+        let wide = CropConstraints {
+            aspect_ratio: Some(2.),
+            ..Default::default()
+        };
+        state.set_constraints(wide).unwrap();
+        let old = state.cropped_region();
+        assert_eq!(
+            state.replace_source(source(79, 64)),
+            Err(CropError::TooSmall)
+        );
+        assert_eq!(state.source().dimensions(), (120, 80));
+        assert_eq!(state.cropped_region(), old);
+        assert_eq!(
+            state.set_constraints(CropConstraints {
+                aspect_ratio: Some(4.),
+                ..wide
+            }),
+            Err(CropError::TooSmall)
+        );
+        assert_eq!(state.constraints(), wide);
+        assert_eq!(state.cropped_region(), old);
+        state.replace_source(source(80, 40)).unwrap();
+        assert!(matches!(
+            CropState::new(source(16, 16)),
+            Err(CropError::TooSmall)
+        ));
+        let small = CropConstraints {
+            min_cropped_pixel_length: 8.,
+            ..Default::default()
+        };
+        assert!(CropState::with_constraints(source(16, 16), small).is_ok());
+    }
+    #[test]
     fn crop_uses_original_pixels_and_circular_alpha() {
         let src = CropSource {
-            source: "test".into(),
             pixels: Arc::new(RgbaImage::from_fn(20, 10, |x, y| {
                 ::image::Rgba([x as u8, y as u8, 0, 255])
             })),

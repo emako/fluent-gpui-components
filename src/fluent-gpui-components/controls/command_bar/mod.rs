@@ -598,6 +598,7 @@ fn compute_dynamic_moved(
 /// `flux_cmdbar_overflow.c`, and `flux_cmdbar_record.c`.
 #[derive(IntoElement)]
 pub struct CommandBar {
+    tabbed: Option<(crate::CommandAlignment, crate::OverflowButtonAlignment)>,
     lifecycle: crate::controls::pane::PaneEvents,
     overflow_background: Option<gpui::Hsla>,
     overflow_style: Option<Box<gpui::StyleRefinement>>,
@@ -621,8 +622,19 @@ pub struct CommandBar {
 }
 
 impl CommandBar {
+    pub(super) fn tabbed(
+        mut self,
+        alignment: crate::CommandAlignment,
+        more: crate::OverflowButtonAlignment,
+    ) -> Self {
+        self.tabbed = Some((alignment, more));
+        self.labels = CommandBarLabelPosition::Right;
+        self.dynamic = true;
+        self
+    }
     pub fn new(id: impl Into<ElementId>, items: Vec<CommandBarItem>) -> Self {
         Self {
+            tabbed: None,
             id: id.into(),
             items,
             commands: Default::default(),
@@ -757,6 +769,7 @@ enum OvfRow {
 
 fn render_primary_item(
     id_str: &str,
+    tabbed: bool,
     idx: usize,
     item: &CommandBarItem,
     source: Option<crate::AnimatedIconSource>,
@@ -895,9 +908,14 @@ fn render_primary_item(
                 inner_box = inner_box.bg(fill);
             }
             slot = slot.child(inner_box);
+            let icon_size = if tabbed && view == AppBarView::Right {
+                20.
+            } else {
+                ABB_ICON
+            };
             let (mut slot, glyph) = if let Some(source) = source {
                 let mut animated = crate::animated_icon(btn_key, source)
-                    .size(ABB_ICON)
+                    .size(icon_size)
                     .color(fg)
                     .enabled(is_enabled);
                 if item.is_toggle() {
@@ -905,7 +923,7 @@ fn render_primary_item(
                 }
                 animated.bind(slot, window, cx)
             } else {
-                action_icon(slot, icon.clone(), ABB_ICON, fg, is_enabled, window, cx)
+                action_icon(slot, icon.clone(), icon_size, fg, is_enabled, window, cx)
             };
 
             // Icon + label placement matching `abb_icon` & `abb_label` (`flux_cmdbar_record.c:70-97`).
@@ -917,8 +935,8 @@ fn render_primary_item(
                             div()
                                 .absolute()
                                 .left(px(ABB_ICON_RIGHT_LEFT))
-                                .top(px(ABB_ICON_TOP))
-                                .size(px(ABB_ICON))
+                                .top(px((item_h - icon_size) * 0.5))
+                                .size(px(icon_size))
                                 .flex()
                                 .items_center()
                                 .justify_center()
@@ -929,6 +947,7 @@ fn render_primary_item(
                                 .absolute()
                                 .left(px(label_x))
                                 .top(px(ABB_ICON_TOP))
+                                .line_height(px(ABB_LABEL_LINE))
                                 .h(px(ABB_LABEL_LINE))
                                 .flex()
                                 .items_center()
@@ -995,6 +1014,33 @@ fn render_primary_item(
 
 impl RenderOnce for CommandBar {
     fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        if self.tabbed.is_some() {
+            for item in &mut self.items {
+                if let CommandBarItem::Button {
+                    label,
+                    width,
+                    label_collapsed: false,
+                    ..
+                }
+                | CommandBarItem::Toggle {
+                    label,
+                    width,
+                    label_collapsed: false,
+                    ..
+                } = item
+                {
+                    width.get_or_insert_with(|| {
+                        let text = crate::controls::interaction::measure_text_w(
+                            window,
+                            label,
+                            ABB_LABEL_SIZE,
+                            gpui::FontWeight::NORMAL,
+                        );
+                        (text * window.scale_factor()).ceil() / window.scale_factor() + 48.
+                    });
+                }
+            }
+        }
         for (&index, cmd) in &self.commands {
             if let Some(
                 CommandBarItem::Button { enabled, accel, .. }
@@ -1209,6 +1255,7 @@ impl RenderOnce for CommandBar {
             let view = item.view_for(self.labels, is_open);
             primary_row = primary_row.child(render_primary_item(
                 &id_str,
+                self.tabbed.is_some(),
                 idx,
                 item,
                 self.animated_icons.get(&idx).copied(),
@@ -1334,10 +1381,27 @@ impl RenderOnce for CommandBar {
             .h(px(visible_h.max(0.0)))
             .overflow_hidden()
             .flex()
-            .items_start()
-            .child(left_slot)
-            .child(primary_row)
-            .child(more_el);
+            .items_start();
+        let bar_inner = if let Some((align, overflow)) = self.tabbed {
+            use crate::{CommandAlignment as Align, OverflowButtonAlignment as More};
+            let primary_row = primary_row.pl(px(CMDBAR_PAD_LEFT));
+            let bar_inner = if align == Align::Center {
+                bar_inner.child(div().flex_1())
+            } else {
+                bar_inner
+            };
+            match (align, overflow) {
+                (Align::End, More::Start) => {
+                    bar_inner.child(more_el).child(left_slot).child(primary_row)
+                }
+                (Align::End, _) => bar_inner.child(left_slot).child(primary_row).child(more_el),
+                (_, More::Start) => bar_inner.child(more_el).child(primary_row).child(left_slot),
+                (_, More::Inline) => bar_inner.child(primary_row).child(more_el).child(left_slot),
+                _ => bar_inner.child(primary_row).child(left_slot).child(more_el),
+            }
+        } else {
+            bar_inner.child(left_slot).child(primary_row).child(more_el)
+        };
 
         // Layout footprint is always `closed_h` (`flux_cmdbar.c:416`).
         let measured = mount.clone();

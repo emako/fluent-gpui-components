@@ -113,6 +113,7 @@ pub struct RealizedItem {
 }
 #[derive(Clone, Default)]
 pub struct ItemsRepeaterHandle {
+    invalidated: Rc<Cell<bool>>,
     panel: crate::TemplateSettingsHandle<ItemsPanelRoot>,
     realized: Rc<RefCell<BTreeMap<usize, RealizedItem>>>,
     scroll: ScrollViewerHandle,
@@ -147,6 +148,12 @@ impl ItemContainerGenerator<'_> {
     }
 }
 impl ItemsRepeaterHandle {
+    /// Recompute variable item sizes when data changes in place while the
+    /// callback, viewport and item count stay the same.
+    pub fn invalidate_layout(&self, w: &mut Window) {
+        self.invalidated.set(true);
+        w.refresh();
+    }
     pub fn items_panel_root(&self) -> Option<ItemsPanelRoot> {
         self.panel.get()
     }
@@ -318,9 +325,10 @@ impl RenderOnce for ItemsRepeater {
                 RefCell::new(None::<Rc<layout::Index>>)
             });
             let mut entry = cache.read(cx).borrow_mut();
-            if let Some(idx) = entry
-                .as_ref()
-                .filter(|idx| idx.matches(layout, cross, self.count))
+            if !handle.invalidated.replace(false)
+                && let Some(idx) = entry
+                    .as_ref()
+                    .filter(|idx| idx.matches(layout, cross, self.count))
             {
                 return idx.clone();
             }

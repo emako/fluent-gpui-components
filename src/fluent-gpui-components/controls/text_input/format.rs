@@ -4,6 +4,16 @@ use super::{TextInputState, native::byte_index};
 use gpui::{Context, Font, FontStyle, FontWeight, Hsla, SharedString, TextRun, px};
 use std::{collections::BTreeMap, ops::Range};
 
+pub(crate) fn next_token_id(tokens: &[crate::RichSuggestToken]) -> u64 {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    loop {
+        let id = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        if !tokens.iter().any(|token| token.token_id == id) {
+            return id;
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct TextFormat {
     pub weight: Option<FontWeight>,
@@ -149,6 +159,37 @@ impl Formats {
 }
 
 impl TextInputState {
+    /// Expand partial rich-token ranges before a selection or replacement.
+    /// Adjacent insertion points (including the trailing space) remain free.
+    pub(super) fn whole_tokens(&self, mut range: Range<usize>) -> Range<usize> {
+        let tokens = &self.formats.tokens;
+        let first = tokens.partition_point(|t| t.range.end <= range.start);
+        for token in &tokens[first..] {
+            if token.range.start >= range.end {
+                break;
+            }
+            range.start = range.start.min(token.range.start);
+            range.end = range.end.max(token.range.end);
+        }
+        range
+    }
+    pub(super) fn select_whole_tokens(&mut self, before: (usize, usize)) {
+        let (s, e) = self.selection();
+        let full = self.whole_tokens(s..e);
+        if full == (s..e) {
+            return;
+        }
+        if self.selection_start > self.selection_end || (s == e && before.1 > e) {
+            (self.selection_start, self.selection_end) = (full.end, full.start);
+        } else {
+            (self.selection_start, self.selection_end) = (full.start, full.end);
+        }
+        self.cursor = self.selection_end;
+    }
+    pub fn clear_suggest_document(&mut self, cx: &mut Context<Self>) {
+        self.clear(cx);
+        self.clear_suggestion_history();
+    }
     /// Current embedded suggestions in document order, with UTF-8 byte ranges.
     pub fn suggest_tokens(&self) -> &[crate::RichSuggestToken] {
         &self.formats.tokens
@@ -172,9 +213,8 @@ impl TextInputState {
         self.last_op_was_typing = false;
         self.formats
             .replace(range.clone(), text.len(), self.insertion_format.clone());
-        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         self.formats.tokens.push(crate::RichSuggestToken {
-            token_id: NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+            token_id: next_token_id(&self.formats.tokens),
             range: range.start..end,
             item,
         });
@@ -188,6 +228,46 @@ impl TextInputState {
     }
     pub fn format_at(&self, index: usize) -> TextFormat {
         self.formats.at(byte_index(&self.text, index))
+    }
+    /// Replace the entire document atomically. Validate all token boundaries
+    /// before changing the editor, so failed imports preserve its undo history.
+    pub fn load_suggest_document(
+        &mut self,
+        document: crate::RichSuggestDocument,
+        cx: &mut Context<Self>,
+    ) -> Result<(), crate::RichSuggestLoadError> {
+        document.validate()?;
+        self.set_text_silent(document.text, cx);
+        self.formats.tokens = document.tokens;
+        self.clear_suggestion_history();
+        self.changed(cx);
+        Ok(())
+    }
+    pub fn clear_suggestion_history(&mut self) {
+        self.undo_stack.clear();
+        self.redo_stack.clear();
+        self.pending_edit = None;
+        self.last_op_was_typing = false;
+    }
+    pub fn suggest_document(&self) -> crate::RichSuggestDocument {
+        crate::RichSuggestDocument {
+            text: self.text.clone(),
+            tokens: self.formats.tokens.clone(),
+        }
+    }
+    /// UTF-8 byte range in the committed document.
+    pub fn suggest_token_from_range(
+        &self,
+        range: Range<usize>,
+    ) -> Option<&crate::RichSuggestToken> {
+        self.formats.tokens.iter().find(|t| {
+            t.range.contains(&range.start) && range.start <= range.end && range.end <= t.range.end
+        })
+    }
+    pub fn suggest_token_rect(&self, id: u64) -> Option<gpui::Bounds<gpui::Pixels>> {
+        let token = self.formats.tokens.iter().find(|t| t.token_id == id)?;
+        let layout = self.layout.borrow().upgrade()?;
+        Some(layout.borrow().as_ref()?.bounds(token.range.clone()))
     }
     pub fn format_selection(&mut self, format: TextFormat, cx: &mut Context<Self>) {
         self.cancel_composition();
@@ -206,7 +286,7 @@ impl TextInputState {
     pub fn clear_formatting(&mut self, cx: &mut Context<Self>) {
         self.format_selection(TextFormat::default(), cx);
     }
-    pub(crate) fn formats(&self) -> Formats {
+    pub(crate) fn formats(&self, (ink, fill): (Hsla, Hsla)) -> Formats {
         // Overlay token styling once per editor layout, before wrapping and shaping rows.
         let mut styled = Formats {
             boundaries: self.formats.boundaries.clone(),
@@ -219,8 +299,9 @@ impl TextInputState {
             styled.boundaries.insert(r.start, before);
             styled.boundaries.insert(r.end, after);
             for (_, style) in styled.boundaries.range_mut(r) {
-                style.weight = Some(FontWeight::SEMIBOLD);
+                style.foreground = Some(ink);
                 style.underline = true;
+                style.background = (fill.a > 0.).then_some(fill);
             }
         }
         styled

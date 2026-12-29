@@ -301,6 +301,9 @@ impl TextInputHandler {
         self.notify(old, before, w, cx);
     }
     fn check_selection(&self, s: &mut TextInputState, before: (usize, usize)) {
+        if self.options.rich && !s.suggest_tokens().is_empty() {
+            s.select_whole_tokens(before);
+        }
         if let Some(guard) = &self.options.selecting
             && s.selection_raw() != before
         {
@@ -390,6 +393,11 @@ impl TextInputHandler {
             let target = original
                 .or_else(|| range.map(|r| bytes(&old, r)))
                 .unwrap_or(i..j);
+            let target = if self.options.rich {
+                s.whole_tokens(target)
+            } else {
+                target
+            };
             // Empty composition results cancel preedit on Windows. Deleting an
             // explicit range is a different command and is handled below.
             if clean.is_empty() && (was_marked || !text.is_empty() || pasting) {
@@ -553,7 +561,8 @@ impl TextInputHandler {
                             super::utf8_next(&old, b)
                         }
                     }
-                    Some(format!("{}{}", &old[..a], &old[b..]))
+                    let cut = s.whole_tokens(a..b);
+                    Some(format!("{}{}", &old[..cut.start], &old[cut.end..]))
                 }
                 "z" if ctrl && !ks.modifiers.shift => s
                     .pending_edit

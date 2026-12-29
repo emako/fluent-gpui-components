@@ -14,7 +14,7 @@ pub fn property_sizer(id: impl Into<ElementId>, value: f64) -> PropertySizer {
     PropertySizer {
         grip: content_sizer(id, 0.),
         value,
-        bounds: 0.0..=100.0,
+        bounds: f64::MIN..=f64::MAX,
     }
 }
 impl PropertySizer {
@@ -41,6 +41,34 @@ impl PropertySizer {
     }
     pub fn enabled(mut self, value: bool) -> Self {
         self.grip = self.grip.enabled(value);
+        self
+    }
+    pub fn orientation(mut self, orientation: crate::PanelOrientation) -> Self {
+        self.grip = self.grip.orientation(orientation);
+        self
+    }
+    pub fn flow_direction(mut self, flow: crate::FlowDirection) -> Self {
+        self.grip = self.grip.flow_direction(flow);
+        self
+    }
+    pub fn style(mut self, style: crate::SizerStyle) -> Self {
+        self.grip = self.grip.style(style);
+        self
+    }
+    pub fn thumb_visible(mut self, visible: bool) -> Self {
+        self.grip = self.grip.thumb_visible(visible);
+        self
+    }
+    pub fn drag_increment(mut self, step: f32) -> Self {
+        self.grip = self.grip.drag_increment(step);
+        self
+    }
+    pub fn keyboard_increment(mut self, step: f32) -> Self {
+        self.grip = self.grip.keyboard_increment(step);
+        self
+    }
+    pub fn thickness(mut self, width: f32) -> Self {
+        self.grip = self.grip.thickness(width);
         self
     }
     pub fn accessible_name(mut self, name: impl Into<SharedString>) -> Self {

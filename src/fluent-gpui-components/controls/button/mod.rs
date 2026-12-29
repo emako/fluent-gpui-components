@@ -340,6 +340,10 @@ impl RenderOnce for Button {
             .text_color(fg)
             .flex_shrink_0();
 
+        #[cfg(feature = "test-support")]
+        {
+            el = el.child(crate::anchor_bounds_tracker(key));
+        }
         if is_subtle {
             el = el.bg(bg);
         } else {

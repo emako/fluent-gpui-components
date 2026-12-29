@@ -1169,7 +1169,7 @@ fn measure_top_item_w(window: &Window, item: &NavItem) -> f32 {
     w.max(36.0)
 }
 
-fn compute_top_overflow(
+pub(super) fn compute_top_overflow(
     primary_indices: &[usize],
     widths: &[f32],
     avail: f32,

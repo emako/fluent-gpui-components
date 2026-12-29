@@ -273,6 +273,10 @@ impl RenderOnce for CheckBox {
             .gap(px(metrics::CHECKBOX_GAP))
             .child(box_el);
 
+        #[cfg(feature = "test-support")]
+        {
+            root = root.relative().child(crate::anchor_bounds_tracker(key));
+        }
         self.events.observe(key, self.state, window, cx);
         root = root.role(Role::CheckBox).aria_toggled(self.state.toggled());
         if !self.label.is_empty() {

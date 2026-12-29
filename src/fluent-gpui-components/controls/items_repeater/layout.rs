@@ -33,7 +33,10 @@ impl RepeaterLayout {
     fn same(&self, other: &Self) -> bool {
         match (self, other) {
             (Self::Staggered(a), Self::Staggered(b)) => {
-                a.width == b.width && a.gap == b.gap && Rc::ptr_eq(&a.height, &b.height)
+                a.stretch == b.stretch
+                    && a.width == b.width
+                    && a.gap == b.gap
+                    && Rc::ptr_eq(&a.height, &b.height)
             }
             (Self::Wrap(a), Self::Wrap(b)) => {
                 a.vertical == b.vertical && a.gap == b.gap && Rc::ptr_eq(&a.measure, &b.measure)
@@ -46,7 +49,14 @@ impl RepeaterLayout {
         let mut columns = 1;
         match self {
             Self::Staggered(s) => {
-                let mut cols = Columns::new(cross, s.width, s.gap[0], s.gap[1]);
+                let mut cols = match s.stretch {
+                    crate::StaggeredLayoutItemsStretch::Fill => {
+                        Columns::virtual_fill(cross, s.width, s.gap[0], s.gap[1])
+                    }
+                    crate::StaggeredLayoutItemsStretch::None => {
+                        Columns::fixed(cross, s.width, s.gap[0], s.gap[1])
+                    }
+                };
                 columns = cols.ends.len();
                 for i in 0..count {
                     rects.push(cols.push((s.height)(i, cols.width).max(1.)));

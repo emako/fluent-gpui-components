@@ -604,12 +604,13 @@ fn tree_scroll_to_flat(
     handle: &ScrollHandle,
     flat: usize,
     pitch: f32,
+    first_row_y: f32,
     extent: f32,
     view_h: f32,
     cx: &mut App,
 ) {
     let cur = tree_read_scroll(handle, extent, view_h);
-    let top = flat as f32 * pitch;
+    let top = first_row_y + flat as f32 * pitch;
     let bot = top + pitch;
     let next = if top < cur {
         top
@@ -1216,6 +1217,9 @@ impl TreeActivation {
 /// WinUI 3 `TreeView` hierarchical list control.
 #[derive(IntoElement)]
 pub struct TreeView {
+    header: Option<(f32, AnyElement)>,
+    footer: Option<(f32, AnyElement)>,
+    row_height_set: bool,
     accessible_name: Option<gpui::SharedString>,
     transition: Option<crate::ContentTransition>,
     handle: Option<TreeViewHandle>,
@@ -1286,6 +1290,9 @@ impl TreeView {
             transition: None,
             height: None,
             row_height: TREE_ROW_H,
+            header: None,
+            footer: None,
+            row_height_set: false,
             selection_mode: TreeSelectionMode::Single,
             selected_path: None,
             selected_flat: None,
@@ -1338,7 +1345,25 @@ impl TreeView {
 
     /// Sets the inner row height (default `32.0`, matching `FLUX_TREE_ROW_H`).
     pub fn row_height(mut self, row_height: f32) -> Self {
+        self.row_height_set = true;
         self.row_height = row_height.max(16.0);
+        self
+    }
+
+    pub(super) fn captions(
+        mut self,
+        header: (f32, AnyElement),
+        footer: Option<(f32, AnyElement)>,
+    ) -> Self {
+        self.header = Some(header);
+        self.footer = footer;
+        self
+    }
+    pub(super) fn with_header_metrics(mut self) -> Self {
+        // Toolkit uses a 32 DIP row pitch including both vertical gutters.
+        if !self.row_height_set {
+            self.row_height = 32. - 2. * TREE_ROW_MARGIN_V;
+        }
         self
     }
 
@@ -1582,7 +1607,15 @@ impl RenderOnce for TreeView {
             FluentAnimator::schedule_frame(window, cx);
         }
 
-        let extent = (flat.len() as f32 * pitch).max(0.0);
+        let first_row_y = self.header.as_ref().map_or(0., |c| c.0);
+        let footer_height = self.footer.as_ref().map_or(0., |c| c.0);
+        let content_end = first_row_y + flat.len() as f32 * pitch;
+        let footer_y = content_end.max(self.height.unwrap_or(0.) - footer_height);
+        let extent = if self.footer.is_some() {
+            footer_y + footer_height
+        } else {
+            content_end
+        };
         let scrollable = self.height.is_some();
         let view_h = self.height.unwrap_or_else(|| extent.max(pitch));
 
@@ -1601,8 +1634,10 @@ impl RenderOnce for TreeView {
         let (first, last) = if flat.is_empty() {
             (0, 0)
         } else if scrollable {
-            let f = ((scroll_y / pitch).floor() as isize - TREE_OVERSCAN as isize).max(0) as usize;
-            let l = (((scroll_y + view_h) / pitch).ceil() as isize - 1 + TREE_OVERSCAN as isize)
+            let f = (((scroll_y - first_row_y) / pitch).floor() as isize - TREE_OVERSCAN as isize)
+                .max(0) as usize;
+            let l = (((scroll_y + view_h - first_row_y) / pitch).ceil() as isize - 1
+                + TREE_OVERSCAN as isize)
                 .clamp(0, flat.len() as isize - 1) as usize;
             (f, l)
         } else {
@@ -1627,6 +1662,28 @@ impl RenderOnce for TreeView {
             invoke: self.on_invoke.clone(),
         });
         let mut canvas = div().relative().w_full().h(px(extent.max(1.0)));
+        if let Some((h, header)) = self.header {
+            canvas = canvas.child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .w_full()
+                    .h(px(h))
+                    .child(header),
+            );
+        }
+        if let Some((h, footer)) = self.footer {
+            canvas = canvas.child(
+                div()
+                    .absolute()
+                    .top(px(footer_y))
+                    .left_0()
+                    .w_full()
+                    .h(px(h))
+                    .child(footer),
+            );
+        }
 
         if !flat.is_empty() {
             for flat_idx in first..=last {
@@ -1680,7 +1737,7 @@ impl RenderOnce for TreeView {
                     pressed,
                     pressed && rt.press_on_chevron,
                     row_focused,
-                    y_pos,
+                    y_pos + first_row_y,
                     pose.map_or(0., |p| p.x),
                     opacity,
                     window,
@@ -1745,7 +1802,14 @@ impl RenderOnce for TreeView {
                         .on_a11y_action(gpui::AccessibleAction::ScrollIntoView, move |_, w, cx| {
                             if scrollable {
                                 tree_scroll_to_flat(
-                                    skey, &scroll, flat_idx, pitch, extent, view_h, cx,
+                                    skey,
+                                    &scroll,
+                                    flat_idx,
+                                    pitch,
+                                    first_row_y,
+                                    extent,
+                                    view_h,
+                                    cx,
                                 );
                                 w.refresh()
                             }
@@ -1860,6 +1924,8 @@ impl RenderOnce for TreeView {
             .overflow_hidden()
             .tab_index(0)
             .track_focus(&focus.clone().tab_stop(true))
+            .capture_any_mouse_down(move |_, _, cx| TreeStore::clear_keyboard_focus(key, cx))
+            .capture_any_mouse_up(move |_, _, cx| TreeStore::clear_keyboard_focus(key, cx))
             .on_hover(move |&hovered, window, cx| {
                 if !hovered && TreeStore::clear_hover(key, cx) {
                     window.refresh();
@@ -1889,7 +1955,7 @@ impl RenderOnce for TreeView {
                 } else {
                     0.0
                 };
-                let content_y = local_y + cur_scroll;
+                let content_y = local_y + cur_scroll - first_row_y;
                 let hit = if local_y >= 0.0 && local_y < view_h && content_y >= 0.0 {
                     let idx = (content_y / pitch).floor() as usize;
                     if idx < flat_move.len() {
@@ -1920,7 +1986,7 @@ impl RenderOnce for TreeView {
                 } else {
                     0.0
                 };
-                let content_y = local_y + cur_scroll;
+                let content_y = local_y + cur_scroll - first_row_y;
                 if local_y < 0.0 || local_y >= view_h || content_y < 0.0 {
                     return;
                 }
@@ -1970,7 +2036,7 @@ impl RenderOnce for TreeView {
                 } else {
                     0.0
                 };
-                let content_y = local_y + cur_scroll;
+                let content_y = local_y + cur_scroll - first_row_y;
                 let hit_idx = if local_y >= 0.0 && local_y < view_h && content_y >= 0.0 {
                     Some((content_y / pitch).floor() as usize)
                 } else {
@@ -2043,7 +2109,16 @@ impl RenderOnce for TreeView {
                     };
                     TreeStore::set_focused_flat(key, target as i32, true, cx);
                     if scrollable {
-                        tree_scroll_to_flat(skey, &handle_key, target, pitch, extent, view_h, cx);
+                        tree_scroll_to_flat(
+                            skey,
+                            &handle_key,
+                            target,
+                            pitch,
+                            first_row_y,
+                            extent,
+                            view_h,
+                            cx,
+                        );
                     }
                     if !ctrl && sel_mode == TreeSelectionMode::Single {
                         let row = &flat_key[target];
@@ -2202,6 +2277,10 @@ impl RenderOnce for TreeView {
             })
             .child(viewport);
 
+        #[cfg(feature = "test-support")]
+        {
+            root = root.child(crate::anchor_bounds_tracker(key));
+        }
         if scrollable {
             root = root.child(
                 scroll_bar(ElementId::Name(format!("{id_str}-vbar").into()))

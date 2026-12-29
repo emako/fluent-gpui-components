@@ -19,7 +19,7 @@ pub enum PasswordRevealMode {
     Visible,
 }
 
-use crate::controls::primitives::textbox_chrome_layer;
+use crate::controls::primitives::input_chrome_layer;
 use crate::controls::text_input::{TextInputState, pb_build_mask, pb_mask_offset_to_original};
 use crate::icon::font_icon;
 use crate::motion::{ANIM_FAST_SECS, Easing, FluentAnimator, anim_key};
@@ -139,6 +139,9 @@ pub struct TextBox {
     max_length: Option<usize>,
     suggest_mode: bool,
     embedded: bool,
+    inset: Option<f32>,
+    token_colors: Option<(Hsla, Hsla)>,
+    auto_grow_limit: Option<f32>,
     color_fonts: bool,
     changing: Option<TextCallback>,
     width: Option<f32>,
@@ -182,6 +185,9 @@ impl TextBox {
             max_length: None,
             suggest_mode: false,
             embedded: false,
+            inset: None,
+            token_colors: None,
+            auto_grow_limit: None,
             color_fonts: true,
             changing: None,
             width: Some(280.0),
@@ -235,6 +241,21 @@ impl TextBox {
     }
     pub(crate) fn embedded(mut self) -> Self {
         self.embedded = true;
+        self
+    }
+    pub(crate) fn token_editor(mut self) -> Self {
+        self.inset = Some(8.);
+        self.height = Some(30.);
+        self.embedded()
+    }
+    pub(crate) fn rich_suggestion(
+        mut self,
+        max_height: f32,
+        foreground: Hsla,
+        background: Hsla,
+    ) -> Self {
+        self.auto_grow_limit = Some(max_height.max(TB_HEIGHT));
+        self.token_colors = Some((foreground, background));
         self
     }
     pub fn prevent_keyboard_display_on_programmatic_focus(mut self, prevent: bool) -> Self {
@@ -573,7 +594,10 @@ impl RenderOnce for TextBox {
         };
 
         let formats = if self.edits.rich && !self.password {
-            self.state.read(cx).formats()
+            self.state.read(cx).formats(
+                self.token_colors
+                    .unwrap_or((colors.accent_text_primary, gpui::transparent_black())),
+            )
         } else {
             Default::default()
         };
@@ -607,9 +631,17 @@ impl RenderOnce for TextBox {
 
         let wrap = self.edits.wrap && !self.password;
         let multiline = (self.edits.accepts_return || wrap) && !self.password;
-        let height = self
-            .height
-            .unwrap_or(if multiline { 96. } else { TB_HEIGHT });
+        let edge = window.scale_factor().round().max(1.) / window.scale_factor();
+        let toolkit = self.auto_grow_limit.is_some();
+        let left_inset = self
+            .inset
+            .unwrap_or(metrics::TEXTBOX_PAD_L + if toolkit { edge } else { 0. });
+        let height = if let Some(max) = self.auto_grow_limit {
+            (10. + 2. * edge + TB_LINE_HEIGHT * scroll.lines.get().max(1) as f32).min(max)
+        } else {
+            self.height
+                .unwrap_or(if multiline { 96. } else { TB_HEIGHT })
+        };
         let mask = masked.then_some(self.mask_char);
         let marked = self.state.read(cx).composition_range();
         let align = self.order.align(&shown_text, self.align);
@@ -753,6 +785,11 @@ impl RenderOnce for TextBox {
                             text_primary,
                             window,
                         );
+                        if toolkit
+                            && scroll.lines.replace(layout.line_count()) != layout.line_count()
+                        {
+                            window.request_animation_frame();
+                        }
                         let layout = layout.with_color_fonts(self.color_fonts);
                         if (layout.scroll_x - scroll_x).abs() > 0.5 {
                             let x = layout.scroll_x;
@@ -885,7 +922,7 @@ impl RenderOnce for TextBox {
             .id(self.id)
             .relative()
             .h(px(height))
-            .pl(px(metrics::TEXTBOX_PAD_L))
+            .pl(px(left_inset))
             .pr(px(pad_r))
             .rounded(px(metrics::CORNER_RADIUS))
             .flex()
@@ -932,12 +969,13 @@ impl RenderOnce for TextBox {
             })
         }
         if !self.embedded {
-            field = field.child(textbox_chrome_layer(
+            field = field.child(input_chrome_layer(
                 bg,
                 metrics::CORNER_RADIUS,
                 self.enabled,
                 is_focused,
                 colors.clone(),
+                toolkit,
             ));
         }
 

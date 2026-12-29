@@ -110,6 +110,14 @@ pub fn dock_panel() -> DockPanel {
     }
 }
 impl DockPanel {
+    pub fn padding(mut self, padding: f32) -> Self {
+        self.panel = self.panel.p(px(padding.max(0.)));
+        self
+    }
+    /// Mark the final child as the remaining content. Add it after all docked children.
+    pub fn fill(self, child: impl IntoElement) -> Self {
+        self.last_child_fill(true).child(child)
+    }
     pub fn last_child_fill(mut self, value: bool) -> Self {
         self.geometry.fill = value;
         self

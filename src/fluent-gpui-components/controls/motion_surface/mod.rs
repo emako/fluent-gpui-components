@@ -9,48 +9,29 @@ use crate::theme::{ActiveFluentTheme, rgba_bytes};
 /// Cubic Bezier control-point factor for quarter-circle rounded corners (`4/3 * (sqrt(2) - 1)`).
 const KAPPA: f32 = 0.552_284_8;
 
-/// Apply the exact 2D node transform from `vendor/fluxent/src/render/flux_engine.c::build_node_transform`:
-/// scale `(sx, sy)` around `pivot`, then rotate clockwise by `rot_rad`, then translate `(tx, ty)`.
-#[inline]
-fn xform_pt(
-    x: f32,
-    y: f32,
-    pivot_x: f32,
-    pivot_y: f32,
-    sx: f32,
-    sy: f32,
-    cos_r: f32,
-    sin_r: f32,
-    tx: f32,
-    ty: f32,
-) -> Point<Pixels> {
-    let dx = (x - pivot_x) * sx;
-    let dy = (y - pivot_y) * sy;
-    let rx = pivot_x + tx + dx * cos_r - dy * sin_r;
-    let ry = pivot_y + ty + dx * sin_r + dy * cos_r;
-    point(px(rx), px(ry))
-}
-
-/// Build an affine-transformed rounded-rectangle path (exact Bezier corners preserved under rotation/scale).
-fn build_transformed_rounded_rect(
+/// Preserve the cubic corners as the rectangle is scaled around its pivot,
+/// rotated clockwise, then translated (flux_engine.c::build_node_transform).
+pub(super) fn build_transformed_rounded_rect(
     builder: &mut PathBuilder,
-    x0: f32,
-    y0: f32,
-    w: f32,
-    h: f32,
+    bounds: Bounds<f32>,
     radius: f32,
-    pivot_x: f32,
-    pivot_y: f32,
-    sx: f32,
-    sy: f32,
-    rot_deg: f32,
-    tx: f32,
-    ty: f32,
+    pivot: Point<f32>,
+    scale: gpui::Size<f32>,
+    degrees: f32,
+    translation: Point<f32>,
 ) {
+    let (x0, y0) = (bounds.origin.x, bounds.origin.y);
+    let (w, h) = (bounds.size.width, bounds.size.height);
     let r = radius.clamp(0.0, (w * 0.5).min(h * 0.5));
-    let rad = rot_deg.to_radians();
-    let (sin_r, cos_r) = rad.sin_cos();
-    let p = |x: f32, y: f32| xform_pt(x, y, pivot_x, pivot_y, sx, sy, cos_r, sin_r, tx, ty);
+    let (sin_r, cos_r) = degrees.to_radians().sin_cos();
+    let p = |x: f32, y: f32| {
+        let dx = (x - pivot.x) * scale.width;
+        let dy = (y - pivot.y) * scale.height;
+        point(
+            px(pivot.x + translation.x + dx * cos_r - dy * sin_r),
+            px(pivot.y + translation.y + dx * sin_r + dy * cos_r),
+        )
+    };
 
     let x1 = x0 + w;
     let y1 = y0 + h;
@@ -111,7 +92,7 @@ fn gpui_node_matrix(
 }
 
 /// Build an SVG text badge for GPU-accelerated rotated/scaled text rendering via `window.paint_svg`.
-fn build_single_line_svg(
+pub(super) fn build_single_line_svg(
     w: f32,
     h: f32,
     text: &str,
@@ -305,18 +286,12 @@ impl RenderOnce for TransformedCard {
                 let mut fill_b = PathBuilder::fill();
                 build_transformed_rounded_rect(
                     &mut fill_b,
-                    ox,
-                    oy,
-                    w,
-                    h,
+                    Bounds::new(point(ox, oy), size(w, h)),
                     radius,
-                    pivot_x,
-                    pivot_y,
-                    sx,
-                    sy,
+                    point(pivot_x, pivot_y),
+                    size(sx, sy),
                     rot,
-                    tx,
-                    ty,
+                    point(tx, ty),
                 );
                 if let Ok(path) = fill_b.build() {
                     window.paint_path(path, bg);
@@ -328,18 +303,15 @@ impl RenderOnce for TransformedCard {
                     let mut stroke_b = PathBuilder::stroke(px(bw));
                     build_transformed_rounded_rect(
                         &mut stroke_b,
-                        ox + inset,
-                        oy + inset,
-                        (w - bw).max(1.0),
-                        (h - bw).max(1.0),
+                        Bounds::new(
+                            point(ox + inset, oy + inset),
+                            size((w - bw).max(1.0), (h - bw).max(1.0)),
+                        ),
                         (radius - inset).max(0.0),
-                        pivot_x,
-                        pivot_y,
-                        sx,
-                        sy,
+                        point(pivot_x, pivot_y),
+                        size(sx, sy),
                         rot,
-                        tx,
-                        ty,
+                        point(tx, ty),
                     );
                     if let Ok(path) = stroke_b.build() {
                         window.paint_path(path, bc);
@@ -516,18 +488,12 @@ impl RenderOnce for ScaledTwoLineCard {
                     let mut fill_b = PathBuilder::fill();
                     build_transformed_rounded_rect(
                         &mut fill_b,
-                        ox,
-                        oy,
-                        w,
-                        h,
+                        Bounds::new(point(ox, oy), size(w, h)),
                         8.0,
-                        pivot_x,
-                        pivot_y,
-                        sx,
-                        sy,
+                        point(pivot_x, pivot_y),
+                        size(sx, sy),
                         0.0,
-                        tx,
-                        ty,
+                        point(tx, ty),
                     );
                     if let Ok(path) = fill_b.build() {
                         window.paint_path(path, bg);
@@ -536,18 +502,15 @@ impl RenderOnce for ScaledTwoLineCard {
                     let mut stroke_b = PathBuilder::stroke(px(1.0));
                     build_transformed_rounded_rect(
                         &mut stroke_b,
-                        ox + 0.5,
-                        oy + 0.5,
-                        (w - 1.0).max(1.0),
-                        (h - 1.0).max(1.0),
+                        Bounds::new(
+                            point(ox + 0.5, oy + 0.5),
+                            size((w - 1.0).max(1.0), (h - 1.0).max(1.0)),
+                        ),
                         7.5,
-                        pivot_x,
-                        pivot_y,
-                        sx,
-                        sy,
+                        point(pivot_x, pivot_y),
+                        size(sx, sy),
                         0.0,
-                        tx,
-                        ty,
+                        point(tx, ty),
                     );
                     if let Ok(path) = stroke_b.build() {
                         window.paint_path(path, stroke);

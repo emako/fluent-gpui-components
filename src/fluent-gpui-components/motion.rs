@@ -2734,6 +2734,19 @@ impl FluentAnimator {
         cx.refresh_windows()
     }
 
+    /// Advance a held clock for deterministic render tests without depending
+    /// on the time it takes a GPU to read back the previous frame.
+    #[cfg(feature = "test-support")]
+    pub fn advance_reference_frame(delta: std::time::Duration, cx: &mut App) {
+        let clock = Self::global_mut(cx);
+        assert!(
+            clock.reference_time.is_some(),
+            "first hold the reference frame"
+        );
+        clock.epoch -= delta;
+        cx.refresh_windows();
+    }
+
     pub fn animations_enabled(&self) -> bool {
         match self.override_mode {
             ReducedMotionOverride::ForceOff => false,

@@ -173,9 +173,17 @@ impl Render for GalleryApp {
     }
 }
 
+fn init_gallery(cx: &mut App) {
+    fluent_gpui_components::init(cx);
+    // Match XAML's grayscale antialiasing in the Gallery and its recordings.
+    // Applications embedding the component library retain their own policy.
+    #[cfg(target_os = "windows")]
+    cx.set_text_rendering_mode(gpui::TextRenderingMode::Grayscale);
+}
+
 fn main() {
     gpui_platform::application().run(|cx: &mut App| {
-        fluent_gpui_components::init(cx);
+        init_gallery(cx);
         // Give controls (e.g. text inputs) first refusal before moving between tab stops.
         cx.observe_keystrokes(|event, window, cx| {
             let key = &event.keystroke;

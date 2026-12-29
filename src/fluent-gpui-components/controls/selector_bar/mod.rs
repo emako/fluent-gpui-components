@@ -119,6 +119,7 @@ impl SelectorBarItem {
 ///   with keyboard-only focus ring (`2px` outset around item bounds)
 #[derive(IntoElement)]
 pub struct SelectorBar {
+    tab_strip: Option<Vec<bool>>,
     enabled: bool,
     template: Option<ItemTemplate<SelectorBarItem>>,
     changed: Option<crate::controls::selection::SelectionHandler>,
@@ -129,8 +130,13 @@ pub struct SelectorBar {
 }
 
 impl SelectorBar {
+    pub(super) fn tab_strip(mut self, contextual: Vec<bool>) -> Self {
+        self.tab_strip = Some(contextual);
+        self
+    }
     pub fn new(id: impl Into<ElementId>, items: Vec<SelectorBarItem>, selected: usize) -> Self {
         Self {
+            tab_strip: None,
             id: id.into(),
             items,
             enabled: true,
@@ -268,7 +274,8 @@ impl RenderOnce for SelectorBar {
         }
 
         let is_focused = focus_handle.is_focused(window);
-        let show_focus = is_focused && keyboard_focus;
+        let show_focus = is_focused && keyboard_focus && window.last_input_was_keyboard();
+        let tab_strip = self.tab_strip.is_some();
         let on_select = self.on_select;
 
         let mut host = div().flex().items_stretch().flex_shrink_0();
@@ -281,8 +288,11 @@ impl RenderOnce for SelectorBar {
             let (hovered, pressed) = control_hover_press(item_key, cx);
 
             // Exact `selector_fg` (`flux_adv_record.c:819-828`):
+            let contextual = self.tab_strip.as_ref().is_some_and(|flags| flags[i]);
             let fg = if !enabled {
                 colors.text_disabled
+            } else if contextual {
+                colors.accent_text_primary
             } else if pressed {
                 if is_sel {
                     colors.text_secondary
@@ -320,10 +330,27 @@ impl RenderOnce for SelectorBar {
                 .flex()
                 .items_center()
                 .flex_shrink_0();
+            if tab_strip {
+                btn = btn
+                    .h(px(44.))
+                    .mx(px(4.))
+                    .my(px(2.))
+                    .rounded(px(4.))
+                    .role(gpui::Role::Tab)
+                    .aria_selected(is_sel)
+                    .aria_label(item.label.clone());
+                if enabled && hovered {
+                    btn = btn.bg(if pressed {
+                        colors.subtle_fill_tertiary
+                    } else {
+                        colors.subtle_fill_secondary
+                    });
+                }
+            }
 
             // Content sits vertically centered in `bounds.h - 3.0` (`flux_adv_record.c:851,856`).
             let mut inner = div()
-                .mb(px(SB_PILL_H * 0.5))
+                .mb(px(if tab_strip { 0. } else { SB_PILL_H * 0.5 }))
                 .flex()
                 .items_center()
                 .flex_shrink_0();
@@ -353,6 +380,10 @@ impl RenderOnce for SelectorBar {
                 }
             }
             btn = btn.child(inner);
+            #[cfg(feature = "test-support")]
+            {
+                btn = btn.child(crate::anchor_bounds_tracker(item_key));
+            }
 
             // Exact `selector_draw_pill` (`flux_adv_record.c:830-839`).
             if item_pill_t > 0.001 {
@@ -366,17 +397,30 @@ impl RenderOnce for SelectorBar {
                                 let by = f32::from(bounds.origin.y);
                                 let bw = f32::from(bounds.size.width);
                                 let bh = f32::from(bounds.size.height);
-                                let px0 = bx + (bw - w) * 0.5;
-                                let py0 = by + bh - SB_PILL_H;
+                                let center = bx + (bw - w) * 0.5;
+                                let (px0, py0, height, radius) = if tab_strip {
+                                    // The top NavigationView indicator is a 3-DIP capsule.
+                                    // At fractional DPI its measured height rounds up.
+                                    let scale = window.scale_factor();
+                                    let h = (SB_PILL_H * scale).ceil() / scale;
+                                    (
+                                        (center * scale).round() / scale,
+                                        by + bh - 4. - h,
+                                        h,
+                                        h * 0.5,
+                                    )
+                                } else {
+                                    (center, by + bh - SB_PILL_H, SB_PILL_H, SB_PILL_R)
+                                };
                                 let fill = accent.opacity(item_pill_t);
                                 let mut transparent = fill;
                                 transparent.a = 0.0;
                                 window.paint_quad(quad(
                                     Bounds::from_corners(
                                         point(px(px0), px(py0)),
-                                        point(px(px0 + w), px(py0 + SB_PILL_H)),
+                                        point(px(px0 + w), px(py0 + height)),
                                     ),
-                                    Corners::all(px(SB_PILL_R)),
+                                    Corners::all(px(radius)),
                                     fill,
                                     Edges::default(),
                                     transparent,
@@ -433,12 +477,20 @@ impl RenderOnce for SelectorBar {
 
         let on_sel_kb = on_select;
         let len = disabled_flags.len();
-        div()
-            .id(self.id)
-            .py(px(SB_VIEWPORT_PAD_V))
+        let mut root = div().id(self.id);
+        if tab_strip {
+            root = root.role(gpui::Role::TabList);
+        }
+        root.py(px(if tab_strip { 0. } else { SB_VIEWPORT_PAD_V }))
             .flex()
             .items_center()
             .track_focus(&focus_handle.clone().tab_stop(self.enabled))
+            .capture_any_mouse_down(move |_, _, cx| {
+                SelectorBarStore::with_state(key, cx, |st| st.keyboard_focus = false)
+            })
+            .capture_any_mouse_up(move |_, _, cx| {
+                SelectorBarStore::with_state(key, cx, |st| st.keyboard_focus = false)
+            })
             .on_key_down(move |ev: &KeyDownEvent, window, cx| {
                 if len == 0 {
                     return;

@@ -11,6 +11,7 @@ mod panels;
 mod presenters;
 mod title;
 mod toolkit;
+mod toolkit_parity;
 mod web_view;
 
 /// GPUI synthesizes a button activation when a complete key is released.

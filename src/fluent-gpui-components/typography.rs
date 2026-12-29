@@ -28,6 +28,18 @@ use crate::theme::ActiveFluentTheme;
 /// and ignores every requested weight.
 pub const UI_FONT_FAMILY: &str = "Segoe UI Variable Text";
 
+/// OpenType features used by WinUI TextBlock for body text. Tabular figures
+/// keep labels such as a percentage or row number from shifting as they change.
+pub fn winui_text_features() -> gpui::FontFeatures {
+    static FEATURES: std::sync::LazyLock<gpui::FontFeatures> = std::sync::LazyLock::new(|| {
+        gpui::FontFeatures(std::sync::Arc::new(vec![
+            ("tnum".into(), 1),
+            ("kern".into(), 1),
+        ]))
+    });
+    FEATURES.clone()
+}
+
 /// WinUI 3 Type Ramp matching `vendor/oxent/oxent/examples/gallery/pages/typography.rs`
 /// and `vendor/fluxent/examples/gallery_decl/pages/text/typography.c`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

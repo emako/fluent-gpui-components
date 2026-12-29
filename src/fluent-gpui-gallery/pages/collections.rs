@@ -1242,7 +1242,7 @@ pub fn render_tree_view(
                             });
                         }),
                 )
-                    .footer(fluent_text(sel).size(13.0)))
+                    .viewport_height(306.).footer(fluent_text(sel).size(13.0)))
                 .child(fluent_text(inv).size(13.0)),
             None,
         ))

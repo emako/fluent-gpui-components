@@ -73,6 +73,7 @@ fn toolkit_splitter_drag_leaves_grip_then_keyboard_resizes() {
                     0,
                     1,
                     grid_splitter("resize", first, 300. - first)
+                        .keyboard_increment(1.)
                         .after_limits(80., 260.)
                         .on_resize(move |a, b, w, _| {
                             assert_eq!(a + b, 300.);
@@ -110,6 +111,7 @@ fn toolkit_token_editor_commits_suggestions_paste_and_removal() {
             let values = self.1.clone();
             div().w(px(410.)).child(
                 tokenizing_text_box("tags", self.0.clone())
+                    .delimiters(",;")
                     .tokens(self.1.borrow().clone())
                     .suggestions(["Rust", "GPUI"])
                     .on_change(move |items, w, _| {
@@ -181,9 +183,10 @@ fn toolkit_content_sizer_changes_height_only_and_stops_on_release() {
     cx.simulate_mouse_move(end, MouseButton::Left, mods);
     cx.simulate_mouse_up(end, MouseButton::Left, mods);
     cx.simulate_mouse_move(point(px(20.), px(40.)), None, mods);
-    assert_eq!(value.get(), 130.);
-    cx.simulate_keystrokes("left up");
+    // 48 DIP cumulative displacement truncates to nine 5-DIP increments.
     assert_eq!(value.get(), 125.);
+    cx.simulate_keystrokes("left up");
+    assert_eq!(value.get(), 120.);
 }
 
 #[test]

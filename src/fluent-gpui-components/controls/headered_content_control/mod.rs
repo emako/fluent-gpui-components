@@ -9,6 +9,7 @@ use gpui::{
 pub struct HeaderedContentControl {
     panel: Div,
     header: AnyElement,
+    show_header: bool,
     content: AnyElement,
     footer: Option<AnyElement>,
 }
@@ -17,13 +18,31 @@ pub fn headered_content_control(
     content: impl IntoElement,
 ) -> HeaderedContentControl {
     HeaderedContentControl {
-        panel: div().flex().flex_col().gap(px(6.)),
+        panel: div()
+            .flex()
+            .flex_col()
+            .text_size(px(14.))
+            .font_features(crate::typography::winui_text_features()),
         header: header.into_any_element(),
+        show_header: true,
         content: content.into_any_element(),
         footer: None,
     }
 }
 impl HeaderedContentControl {
+    /// Replace the header without rebuilding the content. Any element can serve as a template.
+    pub fn header(mut self, header: impl IntoElement) -> Self {
+        self.header = header.into_any_element();
+        self
+    }
+    pub fn content(mut self, content: impl IntoElement) -> Self {
+        self.content = content.into_any_element();
+        self
+    }
+    pub fn header_visible(mut self, visible: bool) -> Self {
+        self.show_header = visible;
+        self
+    }
     pub fn footer(mut self, footer: impl IntoElement) -> Self {
         self.footer = Some(footer.into_any_element());
         self
@@ -46,9 +65,11 @@ impl Styled for HeaderedContentControl {
     }
 }
 impl RenderOnce for HeaderedContentControl {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+    fn render(self, w: &mut Window, _: &mut App) -> impl IntoElement {
+        let line = (18.62 * w.scale_factor()).ceil() / w.scale_factor();
         self.panel
-            .child(self.header)
+            .line_height(px(line))
+            .children(self.show_header.then_some(self.header))
             .child(self.content)
             .children(self.footer)
     }

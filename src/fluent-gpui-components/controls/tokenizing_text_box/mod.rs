@@ -1,133 +1,89 @@
-//! A wrapping token editor backed by the same native text input and suggestion
-//! popup as AutoSuggestBox. The caller owns the committed values.
+//! Wrap tokens and a movable native editor in one text-control surface.
+//! Unbound instances keep their collection by element ID. For controlled use,
+//! pass tokens() and feed on_change's items back on the next render.
+mod model;
 use crate::{
-    ActiveFluentTheme, TextInputState, auto_suggest_box, controls::callbacks::UiEvent, icon_button,
-    metrics, textbox_chrome_layer,
+    ActiveFluentTheme, TextInputState, anim_key, auto_suggest_box,
+    controls::primitives::input_chrome_layer,
+    controls::{
+        callbacks::{ItemTemplate, RefGuard, UiEvent},
+        interaction::{focus_ring_overlay, measure_text_w},
+    },
+    font_icon, metrics,
 };
 use gpui::{
-    App, ElementId, Entity, Focusable, InteractiveElement, IntoElement, MouseButton, ParentElement,
-    RenderOnce, SharedString, Styled, Window, div, px,
+    AnyElement, App, ElementId, Entity, Focusable, FontWeight, InteractiveElement, IntoElement,
+    MouseButton, ParentElement, RenderOnce, SharedString, StatefulInteractiveElement, Styled,
+    Window, div, px,
 };
+use model::{Editor, Events, Input};
+pub use model::{TokenItemEvent, TokenizingTextBoxHandle};
 use std::rc::Rc;
-
-#[derive(Clone)]
-struct Tokens {
-    items: Vec<SharedString>,
-    allow_duplicates: bool,
-    limit: usize,
-    delimiters: SharedString,
-    changed: Option<UiEvent<Vec<SharedString>>>,
-}
-#[derive(Clone, Copy, PartialEq)]
-enum Input {
-    Edit,
-    Submit,
-    Chosen,
-}
-impl Tokens {
-    fn contains(&self, text: &str) -> bool {
-        self.items.iter().any(|v| v.eq_ignore_ascii_case(text))
-    }
-    // Keep the unfinished segment, including text beyond the limit, editable.
-    fn parse(&self, text: &str, input: Input) -> (Vec<SharedString>, String) {
-        let mut items = self.items.clone();
-        if input == Input::Chosen {
-            if items.len() >= self.limit {
-                return (items, text.into());
-            }
-            if self.allow_duplicates || !self.contains(text) {
-                items.push(text.to_owned().into());
-            }
-            return (items, String::new());
-        }
-        let mut rest = text;
-        while !rest.is_empty() {
-            let (part, tail) = match rest.split_once(|c: char| self.delimiters.contains(c)) {
-                Some(parts) => parts,
-                None if input == Input::Submit => (rest, ""),
-                None => break,
-            };
-            let token = part.trim();
-            if !token.is_empty()
-                && (self.allow_duplicates || !items.iter().any(|v| v.eq_ignore_ascii_case(token)))
-            {
-                if items.len() >= self.limit {
-                    break;
-                }
-                items.push(token.to_owned().into());
-            }
-            rest = tail;
-        }
-        (items, rest.to_owned())
-    }
-    fn commit(
-        &self,
-        state: &Entity<TextInputState>,
-        text: &str,
-        input: Input,
-        w: &mut Window,
-        cx: &mut App,
-    ) {
-        if state.read(cx).is_composing() || self.changed.is_none() {
-            return;
-        }
-        let (items, rest) = self.parse(text, input);
-        if rest != text {
-            state.update(cx, |s, cx| s.set_text_silent(rest, cx));
-        }
-        if items != self.items
-            && let Some(f) = &self.changed
-        {
-            f(items, w, cx);
-        }
-        w.refresh();
-    }
-    fn remove(&self, i: usize, w: &mut Window, cx: &mut App) {
-        if let Some(f) = &self.changed {
-            let mut items = self.items.clone();
-            items.remove(i);
-            f(items, w, cx);
-        }
-        w.refresh();
-    }
-}
 
 #[derive(IntoElement)]
 pub struct TokenizingTextBox {
     id: ElementId,
     input: Entity<TextInputState>,
-    tokens: Tokens,
+    handle: Option<TokenizingTextBoxHandle>,
+    bound: Option<Vec<SharedString>>,
     suggestions: Vec<SharedString>,
+    header: Option<AnyElement>,
     placeholder: SharedString,
+    query_icon: Option<SharedString>,
+    spacing: f32,
+    limit: usize,
+    duplicates: bool,
+    delimiter: SharedString,
+    any_delimiter: bool,
     enabled: bool,
+    tab_back: bool,
+    token_template: Option<ItemTemplate>,
+    suggestion_template: Option<ItemTemplate>,
+    events: Events,
 }
 pub fn tokenizing_text_box(
     id: impl Into<ElementId>,
     input: Entity<TextInputState>,
 ) -> TokenizingTextBox {
-    TokenizingTextBox {
-        id: id.into(),
-        input,
-        tokens: Tokens {
-            allow_duplicates: true,
-            items: vec![],
-            limit: usize::MAX,
-            delimiters: ",;".into(),
-            changed: None,
-        },
-        suggestions: vec![],
-        placeholder: "Add a tag".into(),
-        enabled: true,
-    }
+    TokenizingTextBox::new(id, input)
 }
 impl TokenizingTextBox {
-    /// When false, hide previously chosen values and ignore ASCII case when checking duplicates.
+    pub fn new(id: impl Into<ElementId>, input: Entity<TextInputState>) -> Self {
+        Self {
+            id: id.into(),
+            input,
+            handle: None,
+            bound: None,
+            suggestions: vec![],
+            header: None,
+            placeholder: "".into(),
+            query_icon: None,
+            spacing: 2.,
+            limit: usize::MAX,
+            duplicates: true,
+            delimiter: " ".into(),
+            any_delimiter: false,
+            enabled: true,
+            tab_back: false,
+            token_template: None,
+            suggestion_template: None,
+            events: Events::default(),
+        }
+    }
+    pub fn handle(mut self, h: TokenizingTextBoxHandle) -> Self {
+        self.handle = Some(h);
+        self
+    }
+    pub fn header(mut self, header: impl IntoElement) -> Self {
+        self.header = Some(header.into_any_element());
+        self
+    }
     pub fn allow_duplicates(mut self, value: bool) -> Self {
-        self.tokens.allow_duplicates = value;
+        self.duplicates = value;
         self
     }
     pub fn tokens(mut self, items: impl IntoIterator<Item = impl Into<SharedString>>) -> Self {
-        self.tokens.items = items.into_iter().map(Into::into).collect();
+        self.bound = Some(items.into_iter().map(Into::into).collect());
         self
     }
     pub fn suggestions(mut self, items: impl IntoIterator<Item = impl Into<SharedString>>) -> Self {
@@ -138,67 +94,197 @@ impl TokenizingTextBox {
         self.placeholder = text.into();
         self
     }
-    /// Each character ends a token. An empty string commits only on submission.
+    /// The entire separator must match. Use an empty string for Enter-only input.
+    pub fn token_delimiter(mut self, separator: impl Into<SharedString>) -> Self {
+        self.delimiter = separator.into();
+        self.any_delimiter = false;
+        self
+    }
+    /// Alternative for pasting data separated by any of several characters.
     pub fn delimiters(mut self, chars: impl Into<SharedString>) -> Self {
-        self.tokens.delimiters = chars.into();
+        self.delimiter = chars.into();
+        self.any_delimiter = true;
+        self
+    }
+    pub fn token_spacing(mut self, gap: f32) -> Self {
+        self.spacing = gap.max(0.);
+        self
+    }
+    pub fn query_icon(mut self, name: impl Into<SharedString>) -> Self {
+        self.query_icon = Some(name.into());
         self
     }
     pub fn maximum_tokens(mut self, count: usize) -> Self {
-        self.tokens.limit = count;
+        self.limit = count;
         self
     }
-    pub fn enabled(mut self, enabled: bool) -> Self {
-        self.enabled = enabled;
+    pub fn tab_navigate_back_on_arrow(mut self, v: bool) -> Self {
+        self.tab_back = v;
         self
     }
-    /// Store the new list and pass it to tokens() on the next render.
+    pub fn enabled(mut self, value: bool) -> Self {
+        self.enabled = value;
+        self
+    }
+    pub fn token_item_template<E: IntoElement>(
+        mut self,
+        f: impl Fn(usize, &SharedString) -> E + 'static,
+    ) -> Self {
+        self.token_template = Some(Rc::new(move |i, t| f(i, t).into_any_element()));
+        self
+    }
+    pub fn suggested_item_template<E: IntoElement>(
+        mut self,
+        f: impl Fn(usize, &SharedString) -> E + 'static,
+    ) -> Self {
+        self.suggestion_template = Some(Rc::new(move |i, t| f(i, t).into_any_element()));
+        self
+    }
     pub fn on_change(
         mut self,
         f: impl Fn(Vec<SharedString>, &mut Window, &mut App) + 'static,
     ) -> Self {
-        self.tokens.changed = Some(Rc::new(f));
+        self.events.changed = Some(Rc::new(f));
+        self
+    }
+    pub fn on_text_changed(mut self, f: impl Fn(String, &mut Window, &mut App) + 'static) -> Self {
+        self.events.text = Some(Rc::new(f));
+        self
+    }
+    pub fn on_token_adding(
+        mut self,
+        f: impl Fn(&TokenItemEvent, &mut Window, &mut App) -> bool + 'static,
+    ) -> Self {
+        self.events.adding = Some(Rc::new(f));
+        self
+    }
+    pub fn on_token_removing(
+        mut self,
+        f: impl Fn(&TokenItemEvent, &mut Window, &mut App) -> bool + 'static,
+    ) -> Self {
+        self.events.removing = Some(Rc::new(f));
+        self
+    }
+    pub fn on_token_added(
+        mut self,
+        f: impl Fn(TokenItemEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.events.added = Some(Rc::new(f));
+        self
+    }
+    pub fn on_token_removed(
+        mut self,
+        f: impl Fn(TokenItemEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.events.removed = Some(Rc::new(f));
+        self
+    }
+    pub fn on_token_click(
+        mut self,
+        f: impl Fn(TokenItemEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.events.clicked = Some(Rc::new(f));
         self
     }
 }
 impl RenderOnce for TokenizingTextBox {
     fn render(self, w: &mut Window, cx: &mut App) -> impl IntoElement {
-        let colors = cx.fluent_theme().colors.clone();
+        let c = cx.fluent_theme().colors.clone();
         let focus = self.input.read(cx).focus_handle(cx);
         let enabled = self.enabled;
         let focused = enabled && focus.is_focused(w) && w.is_window_active();
-        let fill = if !enabled {
-            colors.ctrl_fill_disabled
-        } else if focused {
-            colors.ctrl_fill_input_active
+        // The outer list keeps its normal chrome when its editable children
+        // are disabled. Only the editor and individual presenters dim.
+        let fill = if focused {
+            c.ctrl_fill_input_active
         } else {
-            colors.ctrl_fill_default
+            c.ctrl_fill_default
         };
-        let tokens = Rc::new(self.tokens);
-        let editor = auto_suggest_box(
-            ElementId::Name(format!("{}-input", self.id).into()),
+        let id = self.id.to_string();
+        let handle = self.handle.unwrap_or_else(|| {
+            w.use_keyed_state(("token-buffer", anim_key(&self.id)), cx, |_, _| {
+                TokenizingTextBoxHandle::default()
+            })
+            .read(cx)
+            .clone()
+        });
+        let mut supplied = self.bound.unwrap_or_else(|| handle.tokens());
+        // Limit reductions are forced removals, in reverse collection order.
+        // Remember an oversized controlled value until the owner feeds back
+        // the clipped list so redraws do not repeatedly send the same event.
+        let clipped = w.use_keyed_state(("token-clipped", anim_key(&self.id)), cx, |_, _| {
+            std::cell::RefCell::new(None)
+        });
+        if supplied.len() > self.limit {
+            let signature = (self.limit, supplied.clone());
+            let notify = clipped.read(cx).borrow().as_ref() != Some(&signature);
+            clipped.read(cx).replace(Some(signature));
+            let extra = supplied.split_off(self.limit);
+            if notify {
+                let removed = self.events.removed.clone();
+                let changed = self.events.changed.clone();
+                let kept = supplied.clone();
+                w.defer(cx, move |w, cx| {
+                    if let Some(f) = removed {
+                        for (i, text) in extra.into_iter().enumerate().rev() {
+                            f(
+                                TokenItemEvent {
+                                    index: kept.len() + i,
+                                    text,
+                                },
+                                w,
+                                cx,
+                            );
+                        }
+                    }
+                    if let Some(f) = changed {
+                        f(kept, w, cx);
+                    }
+                });
+            }
+        } else {
+            clipped.read(cx).take();
+        }
+        handle.bind(supplied);
+        let items = handle.tokens();
+        let selection = handle.selection();
+        let at = if selection.is_empty() {
+            handle.active()
+        } else {
+            items.len()
+        };
+        let editor = Rc::new(Editor {
+            handle: handle.clone(),
+            state: self.input.clone(),
+            events: self.events,
+            limit: self.limit,
+            delimiter: self.delimiter,
+            any_delimiter: self.any_delimiter,
+            duplicates: self.duplicates,
+            tab_back: self.tab_back,
+        });
+        let mut search = auto_suggest_box(
+            ElementId::Name(format!("{id}-input").into()),
             self.input.clone(),
         );
-        let query = editor.query_text(cx).trim().to_lowercase();
-        let suggestions = self.suggestions.into_iter().filter(|v| {
+        let query = search.query_text(cx).trim().to_lowercase();
+        let candidates = self.suggestions.into_iter().filter(|v| {
             !query.is_empty()
-                && tokens.items.len() < tokens.limit
-                && (tokens.allow_duplicates || !tokens.contains(v))
+                && items.len() - selection.len() < self.limit
+                && (self.duplicates || !items.iter().any(|item| item.eq_ignore_ascii_case(v)))
                 && v.to_lowercase().contains(&query)
         });
-        let typed = tokens.clone();
-        let submitted = tokens.clone();
-        let edit = self.input.clone();
-        let submit = self.input.clone();
-        let editor = editor
+        let typed = editor.clone();
+        let accepted = editor.clone();
+        search = search
             .query_icon("")
             .enabled(enabled)
             .placeholder(self.placeholder)
-            .text_box_style(|tb| tb.embedded())
-            .suggestions(suggestions)
-            .on_text(move |text, w, cx| typed.commit(&edit, &text, Input::Edit, w, cx))
+            .text_box_style(|tb| tb.token_editor())
+            .suggestions(candidates)
+            .on_text(move |text, w, cx| typed.commit(&text, Input::Edit, w, cx))
             .on_query(move |text, idx, w, cx| {
-                submitted.commit(
-                    &submit,
+                accepted.commit(
                     &text,
                     if idx.is_some() {
                         Input::Chosen
@@ -209,110 +295,224 @@ impl RenderOnce for TokenizingTextBox {
                     cx,
                 )
             });
+        if let Some(f) = self.suggestion_template {
+            search = search.item_template(move |i, t| f(i, t));
+        }
+        let snap = |v: f32| (v * w.scale_factor()).ceil() / w.scale_factor();
+        let hair = snap(1.);
+        let mut field = div()
+            .flex()
+            .items_center()
+            .flex_1()
+            .flex_basis(px(128.))
+            .min_w_0()
+            .h(px(28. + 2. * hair))
+            .child(div().flex_1().min_w_0().child(search));
+        if self.limit != usize::MAX {
+            let color = if items.len() >= self.limit {
+                c.info_error.icon_bg
+            } else {
+                c.text_secondary
+            };
+            field = field.child(
+                div()
+                    .text_size(px(12.))
+                    .font_features(crate::typography::winui_text_features())
+                    .line_height(px(16.))
+                    .text_color(color)
+                    .mr(px(2.))
+                    .mb(px(2.))
+                    .child(format!("{}/{}", items.len(), self.limit)),
+            );
+        }
+        if let Some(icon) = self.query_icon {
+            let submit = editor.clone();
+            let mut button = div()
+                .id(ElementId::Name(format!("{id}-query").into()))
+                .w(px(32.))
+                .h(px(28.))
+                .mr(px(2.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(4.))
+                .role(gpui::Role::Button)
+                .aria_label("Submit token")
+                .children(enabled.then(|| font_icon(icon).size(12.).color(c.text_primary)));
+            if enabled {
+                button = button
+                    .hover(move |s| s.bg(c.subtle_fill_secondary))
+                    .on_click(move |_, w, cx| {
+                        let text = submit.state.read(cx).text().to_string();
+                        submit.commit(&text, Input::Submit, w, cx);
+                        w.focus(&submit.state.read(cx).focus_handle(cx), cx);
+                    });
+            }
+            field = field.child(button);
+        }
         let mut row = div()
+            .id(self.id)
             .relative()
             .w_full()
             .flex()
             .flex_wrap()
             .items_center()
-            .gap(px(4.))
-            .px(px(5.))
-            .py(px(3.))
-            .child(textbox_chrome_layer(
+            .gap(px(self.spacing))
+            .px(px(snap(3.)))
+            .py(px(2.))
+            .child(input_chrome_layer(
                 fill,
                 metrics::CORNER_RADIUS,
-                enabled,
+                true,
                 focused,
-                colors.clone(),
+                c.clone(),
+                true,
             ));
-        for (i, text) in tokens.items.iter().enumerate() {
-            let remove = tokens.clone();
-            let restore = focus.clone();
-            let button = icon_button(
-                ElementId::Name(format!("{}-remove-{i}", self.id).into()),
-                "Close",
-            )
-            .subtle()
-            .width(26.)
-            .height(26.)
-            .enabled(enabled)
-            .accessible_name(format!("Remove {text}"))
-            .on_click(move |w, cx| {
-                remove.remove(i, w, cx);
-                w.focus(&restore, cx);
-            });
-            row = row.child(
-                div()
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .max_w_full()
-                    .h(px(28.))
-                    .pl(px(9.))
-                    .gap(px(3.))
-                    .rounded(px(4.))
-                    .bg(colors.subtle_fill_secondary)
-                    .child(
-                        div()
-                            .min_w_0()
-                            .truncate()
-                            .text_size(px(14.))
-                            .text_color(if enabled {
-                                colors.text_primary
-                            } else {
-                                colors.text_disabled
-                            })
-                            .child(text.clone()),
-                    )
-                    .child(button),
-            );
-        }
-        if enabled {
-            let click = focus.clone();
-            row = row
-                .on_mouse_down(MouseButton::Left, move |_, w, cx| w.focus(&click, cx))
-                .capture_key_down(move |ev, w, cx| {
-                    let input = self.input.read(cx);
-                    if ev.keystroke.key == "backspace"
-                        && !ev.keystroke.modifiers.modified()
-                        && focus.is_focused(w)
-                        && !input.is_composing()
-                        && input.text().is_empty()
-                        && !tokens.items.is_empty()
-                    {
-                        tokens.remove(tokens.items.len() - 1, w, cx);
+        let mut field = Some(field);
+        for (i, text) in items.iter().enumerate() {
+            if i == at {
+                row = row.children(field.take());
+            }
+            let selected = selection.contains(&i);
+            let ink = if selected {
+                c.text_on_accent_primary
+            } else {
+                c.text_primary
+            };
+            let bg = if selected {
+                c.accent_default
+            } else {
+                c.ctrl_fill_default
+            };
+            let border = if selected { bg } else { c.ctrl_stroke_default };
+            // XAML BackgroundSizing=InnerBorderEdge. A translucent border
+            // painted on top of the fill is too bright in the dark theme.
+            let surface = div()
+                .absolute()
+                .inset_0()
+                .rounded(px((2. - hair).max(0.)))
+                .bg(bg);
+            let surface = if enabled {
+                surface.group_hover("token-item", move |s| {
+                    s.bg(if selected {
+                        c.accent_secondary
+                    } else {
+                        c.ctrl_fill_secondary
+                    })
+                })
+            } else {
+                surface
+            };
+            let mut token = div()
+                .id(ElementId::Name(format!("{id}-token-{i}").into()))
+                .role(gpui::Role::ListBoxOption)
+                .aria_label(text.clone())
+                .aria_selected(selected)
+                .relative()
+                .flex()
+                .flex_none()
+                .max_w_full()
+                .h(px(26. + 2. * hair))
+                .pl(px(8.))
+                .pr(px(4.))
+                .border(px(hair))
+                .border_color(border)
+                .gap(px(8.))
+                .rounded(px(2.))
+                .group("token-item")
+                .child(surface)
+                .text_color(ink)
+                .items_center();
+            let mut label = div()
+                .min_w_0()
+                .opacity(if enabled { 1. } else { 0.3 })
+                .truncate()
+                .text_size(px(14.))
+                .line_height(px(19.));
+            if let Some(template) = &self.token_template {
+                label = label.child(template(i, text));
+            } else {
+                let width = measure_text_w(w, text, 14., FontWeight::NORMAL);
+                label = label.w(px(snap(width))).child(text.clone());
+            }
+            let mut remove = div()
+                .id(ElementId::Name(format!("{id}-remove-{i}").into()))
+                .role(gpui::Role::Button)
+                .aria_label(format!("Remove {text}"))
+                .flex()
+                .flex_none()
+                .items_center()
+                .justify_center()
+                .size(px(20.))
+                .rounded_full()
+                .child(font_icon("Close").size(12.).color(if enabled {
+                    ink
+                } else {
+                    c.text_disabled
+                }));
+            if enabled {
+                let del = editor.clone();
+                let press = editor.clone();
+                let item = text.clone();
+                remove = remove
+                    .hover(move |s| s.bg(c.subtle_fill_tertiary))
+                    .on_mouse_down(MouseButton::Left, move |_, _, cx| cx.stop_propagation())
+                    .on_click(move |_, w, cx| {
+                        del.remove(i..i + 1, w, cx);
+                        w.focus(&del.state.read(cx).focus_handle(cx), cx);
                         cx.stop_propagation();
+                    });
+                token = token.on_mouse_down(MouseButton::Left, move |ev, w, cx| {
+                    press.handle.click(i, ev.modifiers.shift, w);
+                    w.focus(&press.state.read(cx).focus_handle(cx), cx);
+                    if let Some(f) = &press.events.clicked {
+                        f(
+                            TokenItemEvent {
+                                index: i,
+                                text: item.clone(),
+                            },
+                            w,
+                            cx,
+                        );
                     }
+                    cx.stop_propagation();
                 });
+            }
+            if !enabled {
+                remove = remove.bg(c.ctrl_fill_disabled);
+            }
+            if focused && handle.keyboard() && selected && w.last_input_was_keyboard() {
+                token = token.child(focus_ring_overlay(
+                    2.,
+                    0.,
+                    c.focus_stroke_outer,
+                    c.focus_stroke_inner,
+                ));
+            }
+            row = row.child(token.child(label).child(remove));
         }
-        row.child(div().flex_1().flex_basis(px(148.)).min_w_0().child(editor))
-    }
-}
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn pasted_delimiters_keep_draft_and_respect_capacity() {
-        let tokens = Tokens {
-            allow_duplicates: false,
-            items: vec!["Rust".into()],
-            limit: 3,
-            delimiters: ",;，".into(),
-            changed: None,
-        };
-        let (items, draft) = tokens.parse("rust, ;设计，GPUI;extra,tail", Input::Edit);
-        assert_eq!(items, ["Rust", "设计", "GPUI"].map(SharedString::from));
-        assert_eq!(draft, "extra,tail");
-        assert_eq!(tokens.parse("one,two", Input::Edit).1, "two");
-        assert_eq!(tokens.parse("one,two", Input::Submit).0.len(), 3);
-        assert_eq!(
-            tokens.parse("Doe, Jane", Input::Chosen).0[1].as_ref(),
-            "Doe, Jane"
-        );
-        let repeated = Tokens {
-            allow_duplicates: true,
-            ..tokens
-        };
-        assert_eq!(repeated.parse("rust,Rust,", Input::Edit).0.len(), 3);
+        row = row.children(field);
+        if enabled {
+            let down = handle.clone();
+            let up = handle.clone();
+            row = row
+                .capture_any_mouse_down(move |_, _, _| down.pointer())
+                .capture_any_mouse_up(move |_, _, _| up.pointer())
+                .on_mouse_down(MouseButton::Left, move |_, w, cx| {
+                    let end = items.len();
+                    handle.select(end..end, w);
+                    w.focus(&focus, cx);
+                })
+                .capture_key_down(move |e, w, cx| editor.key(e, w, cx));
+        }
+        div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .gap(px(8.))
+            .text_size(px(14.))
+            .line_height(px(snap(18.62)))
+            .children(self.header)
+            .child(row)
     }
 }

@@ -206,6 +206,7 @@ fn property_sizer_maps_drag_pixels_to_signed_units() {
             let value = self.0.clone();
             div().h(px(90.)).child(
                 property_sizer("gain", value.get())
+                    .keyboard_increment(1.)
                     .range(-10., 10.)
                     .units_per_pixel(0.25)
                     .on_change(move |v, w, _| {
