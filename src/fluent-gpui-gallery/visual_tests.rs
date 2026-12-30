@@ -115,6 +115,18 @@ async fn capture_pages(
         replay::run(win, out, app).await;
         return;
     }
+    if std::env::var_os("FLUENT_PAGE_MOTION").is_some() {
+        for (mode, theme) in [(ThemeMode::Light, "light"), (ThemeMode::Dark, "dark")] {
+            let folder = out.join(theme);
+            std::fs::create_dir_all(&folder).unwrap();
+            app.update(|cx| {
+                FluentTheme::set_mode(mode, cx);
+                win.update(cx, |a, _, _| a.pivot_idx = 0).unwrap();
+            });
+            check_page_motion(win, &folder, app);
+        }
+        return;
+    }
     if std::env::var_os("FLUENT_TEST_WEBVIEW2").is_some() {
         web_view2::check(out, app).await;
     }
@@ -210,6 +222,7 @@ async fn capture_pages(
     check_popup_window(win, &out.join("scenarios"), app).await;
     check_annotated_scroll(win, &out.join("scenarios"), app);
     check_grouped_views(win, &out.join("scenarios"), app);
+    check_page_motion(win, &out.join("scenarios"), app);
     check_frame_cache(win, &out.join("scenarios"), app);
     check_panel_resize(win, &out.join("scenarios"), app);
     check_table(win, &out.join("scenarios"), app);
@@ -354,7 +367,7 @@ fn check_grouped_views(
         "PASS SemanticZoom alphabetical index, pointer selection M, detail scroll offset 492 px"
     );
     gallery.navigate(Page::Pivot, |_| ());
-    gallery.click("calendar-pivot", Some((36., 50.)));
+    gallery.click("calendar-pivot", Some((36., 71.)));
     gallery.key("right");
     gallery.capture("34-pivot-upcoming.png");
     let selected =
@@ -368,6 +381,105 @@ fn check_grouped_views(
     println!(
         "PASS Pivot pointer focus, arrow skipped disabled header, End selected last page, Right wrapped to first"
     );
+}
+
+fn check_page_motion(
+    win: gpui::WindowHandle<GalleryApp>,
+    out: &std::path::Path,
+    app: &mut gpui::AsyncApp,
+) {
+    let mut gallery = GalleryProbe { win, out, app };
+    gallery.navigate(Page::Pivot, |_| ());
+    gallery.capture("pivot.png");
+    let advance = |g: &mut GalleryProbe<'_>, ms| {
+        g.app.update(|cx| {
+            FluentAnimator::advance_reference_frame(std::time::Duration::from_millis(ms), cx)
+        });
+        g.draw();
+    };
+    gallery.app.update(|cx| {
+        FluentAnimator::hold_reference_frame(true, cx);
+        FluentAnimator::set_override(ReducedMotionOverride::ForceOn, cx);
+    });
+    gallery.click("calendar-pivot", Some((36., 71.)));
+    gallery.capture("pivot-pointer.png");
+    gallery.key("right");
+    advance(&mut gallery, 34);
+    gallery.capture("pivot-out.png");
+    advance(&mut gallery, 83);
+    gallery.capture("pivot-in.png");
+    advance(&mut gallery, 750);
+    gallery.capture("pivot-settled.png");
+    assert_eq!(
+        gallery
+            .app
+            .update(|cx| win.update(cx, |a, _, _| a.pivot_idx).unwrap()),
+        2
+    );
+
+    gallery.app.update(|cx| {
+        FluentAnimator::set_override(ReducedMotionOverride::ForceOff, cx);
+        win.update(cx, |a, _, _| a.pager_page = 0).unwrap();
+    });
+    gallery.navigate(Page::Pager, |_| ());
+    let pixel = |g: &mut GalleryProbe<'_>, x: f32| {
+        g.window(|w, cx| {
+            let panel = FluentAnimator::anchor_bounds(anim_key(&"pg-panel".into()), cx).unwrap();
+            let p = panel.bottom_left() + gpui::point(px(x), px(-1.));
+            *w.render_to_image().unwrap().get_pixel(
+                (f32::from(p.x) * w.scale_factor()).floor() as u32,
+                (f32::from(p.y) * w.scale_factor()).floor() as u32,
+            )
+        })
+    };
+    let accent = pixel(&mut gallery, 16.);
+    assert_ne!(pixel(&mut gallery, 90.), accent);
+    gallery
+        .app
+        .update(|cx| FluentAnimator::set_override(ReducedMotionOverride::ForceOn, cx));
+    gallery.click("pg-panel", Some((164., 20.)));
+    assert_eq!(
+        gallery
+            .app
+            .update(|cx| win.update(cx, |a, _, _| a.pager_page).unwrap()),
+        4
+    );
+    // Selecting 5 folds the range to [1, …, 4, 5, 6, …, 32]. The new left edge is 99.
+    assert_eq!(pixel(&mut gallery, 16.), accent);
+    advance(&mut gallery, 40);
+    gallery.capture("pager-moving.png");
+    assert_eq!(pixel(&mut gallery, 70.), accent);
+    advance(&mut gallery, 330);
+    assert_eq!(pixel(&mut gallery, 115.), accent);
+    gallery.capture("pager-settled.png");
+    gallery.app.update(|cx| {
+        FluentAnimator::set_override(ReducedMotionOverride::ForceOff, cx);
+        FluentAnimator::hold_reference_frame(false, cx);
+    });
+    gallery.click("pg-panel", Some((16., 20.)));
+    assert_eq!(pixel(&mut gallery, 16.), accent);
+    println!("PASS Pager indicator moved through the folded range and snapped with reduced motion");
+    gallery.click("pg-number-numbox", None);
+    gallery.key("ctrl-a");
+    gallery.key("backspace");
+    gallery.key("2");
+    gallery.key("3");
+    gallery.click("pg-number-numbox", Some((52., 16.)));
+    gallery.capture("pager-edit.png");
+    gallery.window(|_, cx| {
+        let input = fluent_gpui_components::NumberBox::input_state("pg-number-numbox", cx).unwrap();
+        assert_eq!(input.read(cx).text(), "23");
+        assert_eq!(input.read(cx).scroll_offset_x(), 0.);
+    });
+    gallery.key("enter");
+    gallery.capture("pager-enter.png");
+    assert_eq!(
+        gallery
+            .app
+            .update(|cx| win.update(cx, |a, _, _| a.pager_page).unwrap()),
+        22
+    );
+    println!("PASS Pager NumberBox kept both digits visible and committed page 23");
 }
 
 fn check_frame_cache(

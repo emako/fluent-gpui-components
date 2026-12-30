@@ -62,11 +62,7 @@ pub fn render_pivot(app: &GalleryApp, cx: &mut Context<GalleryApp>) -> AnyElemen
         })
         .collect();
     let control = pivot("calendar-sections", pages, app.pivot_idx)
-        .title(
-            fluent_text("My calendar")
-                .style(TypeStyle::BodyStrong)
-                .color(ink),
-        )
+        .title("My calendar")
         .header_items_carousel_enabled(true)
         .on_select(move |i, _, cx| {
             view.update(cx, |app, cx| {

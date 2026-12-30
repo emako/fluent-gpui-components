@@ -1,11 +1,12 @@
 //! Horizontally arranged page headers with controlled selection and page lifecycle events.
 use super::{interaction::focus_ring_overlay, selection::SelectionHandler};
 use crate::{
-    ActiveFluentTheme, ContentTransition, FlowDirection, SelectionChanged, anim_key, fluent_text,
+    ActiveFluentTheme, FlowDirection, FluentAnimator, SelectionChanged, anim_key, fluent_text,
+    font_icon, motion::motion_seg,
 };
 use gpui::{
     AccessibleAction, AnyElement, App, ElementId, FocusHandle, FontWeight, InteractiveElement,
-    IntoElement, MouseButton, ParentElement, RenderOnce, Role, SharedString,
+    IntoElement, MouseButton, ParentElement, RenderOnce, Role, ScrollHandle, SharedString,
     StatefulInteractiveElement, Styled, Window, canvas, div, px,
 };
 use std::rc::Rc;
@@ -231,10 +232,58 @@ impl Pivot {
 
 struct Mounted {
     handle: FocusHandle,
+    rail: ScrollHandle,
+    over_headers: bool,
     keyboard_focus: bool,
     focused: bool,
     first: bool,
     previous: Option<PivotItemEvent>,
+    arrow: Option<(usize, bool)>,
+    flight: Option<Flight>,
+}
+
+// PivotAnimator in dxaml/phone/lib/Pivot_Partial.cpp runs the two storyboards in sequence.
+struct Flight {
+    outgoing: SharedString,
+    start: f64,
+    direction: f32,
+}
+
+impl Flight {
+    fn sample(&self, now: f64) -> (bool, f32, f32) {
+        let t = (now - self.start).max(0.);
+        if t < 0.083 {
+            return (
+                true,
+                -self.direction * 7. * (t / 0.083) as f32,
+                1. - (t / 0.067).min(1.) as f32,
+            );
+        }
+        let progress = |duration| motion_seg(t, 0.083, duration, 0.1, 0.9, 0.2, 1.);
+        (
+            false,
+            self.direction * 20. * (1. - progress(0.767)),
+            progress(0.333),
+        )
+    }
+}
+
+#[test]
+fn fly_out_precedes_fly_in_and_reverses_with_direction() {
+    for direction in [-1., 1.] {
+        let flight = Flight {
+            outgoing: "old".into(),
+            start: 0.,
+            direction,
+        };
+        assert_eq!(flight.sample(0.), (true, 0., 1.));
+        let (out, x, alpha) = flight.sample(0.067);
+        assert!(out && x * direction < -5. && alpha == 0.);
+        assert_eq!(flight.sample(0.083), (false, direction * 20., 0.));
+        let (out, x, alpha) = flight.sample(0.417);
+        assert!(!out && x * direction > 0. && alpha == 1.);
+        assert_eq!(flight.sample(0.851), (false, 0., 1.));
+    }
 }
 
 fn next(
@@ -286,42 +335,153 @@ impl RenderOnce for Pivot {
             .filter_map(|(i, item)| (!self.locked && item.enabled).then_some(i))
             .collect();
         let available = !enabled.is_empty();
+        let rtl = self.direction == FlowDirection::Rtl;
+        let animator = FluentAnimator::global(cx);
+        let now = animator.now();
+        let animate = animator.animations_enabled();
         let state = w.use_keyed_state(("pivot", base), cx, |_, cx| Mounted {
             handle: cx.focus_handle().tab_stop(true),
+            rail: ScrollHandle::new(),
+            over_headers: false,
             keyboard_focus: false,
             focused: false,
             first: true,
             previous: None,
+            arrow: None,
+            flight: None,
         });
-        let (old, first, focus, show) = state.update(cx, |st, _| {
+        let (old, first, focus, show, pose) = state.update(cx, |st, _| {
             let focused = available && st.handle.is_focused(w);
             if focused != st.focused {
                 st.keyboard_focus = focused && w.last_input_was_keyboard();
                 st.focused = focused;
             }
+            let old = std::mem::replace(&mut st.previous, current.clone());
+            let arrow = st.arrow.take();
+            if !animate
+                || st.flight.as_ref().is_some_and(|f| {
+                    now - f.start >= 0.850 || !self.items.iter().any(|item| item.key == f.outgoing)
+                })
+            {
+                st.flight = None;
+            }
+            if old != current {
+                let previous = st.flight.take();
+                st.flight = old.as_ref().zip(current.as_ref()).and_then(|(from, to)| {
+                    // A second request during fly-out replaces the destination.
+                    // The intermediate page hasn't been displayed yet.
+                    if let Some(flight) = previous.filter(|f| now - f.start < 0.083) {
+                        return (flight.outgoing != to.key).then_some(flight);
+                    }
+                    let forward = arrow
+                        .filter(|(i, _)| *i == to.index)
+                        .map_or(to.index > from.index, |(_, forward)| forward);
+                    (animate
+                        && from.key != to.key
+                        && self.items.iter().any(|item| item.key == from.key))
+                    .then(|| Flight {
+                        outgoing: from.key.clone(),
+                        start: now,
+                        direction: if forward != rtl { 1. } else { -1. },
+                    })
+                });
+            }
+            let pose = st.flight.as_ref().map(|f| {
+                let (out, x, opacity) = f.sample(now);
+                (out.then(|| f.outgoing.clone()), x, opacity)
+            });
             (
-                std::mem::replace(&mut st.previous, current.clone()),
+                old,
                 std::mem::take(&mut st.first),
                 st.handle.clone(),
                 focused && st.keyboard_focus && w.last_input_was_keyboard(),
+                pose,
             )
         });
         let reveal = current != old;
-        let forward = old
-            .as_ref()
-            .is_none_or(|e| selected.is_some_and(|i| i > e.index));
+        if pose.is_some() {
+            FluentAnimator::schedule_frame(w, cx);
+        }
+        let (outgoing, x, opacity) = pose.unwrap_or((None, 0., 1.));
         self.events.dispatch(first, old, current, w, cx);
 
-        let mut root = div().id(self.id).size_full().flex().flex_col().gap(px(8.));
+        let mut root = div().id(self.id).size_full().flex().flex_col();
         if let Some(title) = self.title {
-            root = root.child(title);
+            root = root.child(
+                div()
+                    .flex_shrink_0()
+                    .ml(px(12.))
+                    .mt(px(14.))
+                    .mb(px(13.))
+                    .text_size(px(14.))
+                    .line_height(px(20.))
+                    .font_weight(FontWeight::BOLD)
+                    .child(title),
+            );
         }
-        let mut row = div().flex().items_center().flex_shrink_0().gap(px(10.));
+        let mut row = div().flex().items_center().flex_shrink_0();
         if let Some(left) = self.left {
             row = row.child(left);
         }
         let colors = cx.fluent_theme().colors.clone();
-        let rtl = self.direction == FlowDirection::Rtl;
+        let ink = gpui::Hsla {
+            a: 1.,
+            ..colors.text_primary
+        };
+        let rail = state.read(cx).rail.clone();
+        let mut arrows = Vec::new();
+        if available && state.read(cx).over_headers && rail.max_offset().x > px(0.) {
+            for (key, glyph) in [("left", "ChevronLeft"), ("right", "ChevronRight")] {
+                let Some(i) = next(&enabled, selected, key, self.carousel, rtl) else {
+                    continue;
+                };
+                let arrow = state.clone();
+                let handle = focus.clone();
+                let select = self.on_select.clone();
+                let forward = (key == "right") != rtl;
+                let button = div()
+                    .id(key)
+                    .absolute()
+                    .top(px(6.))
+                    .w(px(20.))
+                    .h(px(36.))
+                    .occlude()
+                    .role(Role::Button)
+                    .aria_label(if forward {
+                        "Next page"
+                    } else {
+                        "Previous page"
+                    })
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .bg(ink.opacity(0.4))
+                    .hover(move |s| s.bg(ink.opacity(0.6)))
+                    .active(move |s| s.bg(ink.opacity(0.8)))
+                    .child(
+                        font_icon(glyph)
+                            .size(12.)
+                            .color(colors.text_on_accent_primary.opacity(0.8)),
+                    )
+                    .on_mouse_down(MouseButton::Left, move |_, w, cx| w.focus(&handle, cx))
+                    .on_click(move |_, w, cx| {
+                        arrow.update(cx, |s, _| {
+                            s.keyboard_focus = false;
+                            s.arrow = Some((i, forward));
+                        });
+                        if let Some(select) = &select {
+                            select(i, w, cx);
+                        }
+                        w.refresh();
+                    });
+                arrows.push(if key == "left" {
+                    button.left_0()
+                } else {
+                    button.right_0()
+                });
+            }
+        }
+        let hover = state.clone();
         let mut viewport = div()
             .id("headers")
             .relative()
@@ -346,7 +506,14 @@ impl RenderOnce for Pivot {
                     if let Some(i) = next(&enabled, selected, &e.keystroke.key, self.carousel, rtl)
                     {
                         cx.stop_propagation();
-                        keys.update(cx, |s, _| s.keyboard_focus = true);
+                        keys.update(cx, |s, _| {
+                            s.keyboard_focus = true;
+                            s.arrow = match e.keystroke.key.as_str() {
+                                "right" => Some((i, !rtl)),
+                                "left" => Some((i, rtl)),
+                                _ => None,
+                            };
+                        });
                         if let Some(select) = &select {
                             select(i, w, cx)
                         }
@@ -364,12 +531,13 @@ impl RenderOnce for Pivot {
         }
         let mut headers = div()
             .id("rail")
-            .w_full()
             .flex()
             .items_center()
             .overflow_x_scroll()
-            .gap(px(18.))
-            .p(px(5.));
+            .track_scroll(&rail)
+            // Leave room in the scroll clip for the outward keyboard focus stroke.
+            .m(px(-3.))
+            .p(px(3.));
         if rtl {
             headers = headers.flex_row_reverse()
         }
@@ -382,44 +550,54 @@ impl RenderOnce for Pivot {
         for (i, item) in self.items.into_iter().enumerate() {
             let active = selected == Some(i);
             let enabled = item.enabled && !self.locked;
-            let ink = if !item.enabled || (self.locked && !active) {
-                colors.text_disabled
+            // BaseHigh, BaseMediumHigh, BaseMedium and BaseMediumLow in Pivot_themeresources.xaml.
+            let alpha = if !item.enabled {
+                0.4
             } else if active {
-                colors.text_primary
+                1.
             } else {
-                colors.text_secondary
+                0.6
             };
             let label = if let Some(template) = &self.template {
                 template(&item)
             } else {
                 fluent_text(item.header.clone())
-                    .size(21.)
-                    .weight(if active {
-                        FontWeight::SEMIBOLD
-                    } else {
-                        FontWeight::NORMAL
-                    })
+                    .size(24.)
+                    .line_height(32.)
+                    .weight(FontWeight(350.))
+                    .character_spacing(-25)
+                    .text_wrapping(false)
                     .color(ink)
                     .into_any_element()
             };
+            let mut caption = div().id("caption").opacity(alpha).child(label);
+            if enabled {
+                caption = caption
+                    .group_hover("pivot-header", |s| s.opacity(0.8))
+                    .group_active("pivot-header", |s| s.opacity(0.8));
+            } else if self.locked && !active {
+                caption = caption.invisible();
+            }
             let mut tab = div()
                 .id(i)
+                .group("pivot-header")
                 .role(Role::Tab)
                 .aria_label(item.header.clone())
                 .aria_position_in_set(i)
                 .aria_selected(active)
                 .relative()
                 .flex_shrink_0()
-                .px(px(3.))
-                .py(px(4.))
+                .h(px(48.))
+                .px(px(12.))
+                .flex()
+                .items_center()
                 .text_color(ink)
-                .child(label);
+                .child(caption);
             if enabled {
                 let (pointer, assistive) = (focus.clone(), focus.clone());
                 let cb = self.on_select.clone();
                 tab = tab
                     .cursor_pointer()
-                    .hover(move |s| s.bg(colors.subtle_fill_secondary))
                     .on_mouse_down(MouseButton::Left, move |_, w, cx| w.focus(&pointer, cx))
                     .on_click(move |_, w, cx| {
                         if !active && let Some(f) = &cb {
@@ -434,6 +612,18 @@ impl RenderOnce for Pivot {
             }
             if active {
                 tab = tab.aria_active_descendant();
+                if item.enabled {
+                    tab = tab.child(
+                        div()
+                            .absolute()
+                            .left(px(12.))
+                            .right(px(12.))
+                            .bottom(px(2.))
+                            .h(px(3.))
+                            .rounded(px(1.5))
+                            .bg(colors.accent_default),
+                    );
+                }
                 if show && self.placement == PivotHeaderFocusVisualPlacement::SelectedItemHeader {
                     tab = tab.child(focus_ring_overlay(
                         4.,
@@ -449,24 +639,40 @@ impl RenderOnce for Pivot {
                             .inset_0(),
                     );
                 }
-                let pose = ContentTransition {
-                    offset_x: if forward != rtl { 22. } else { -22. },
-                    offset_y: 0.,
-                    ..Default::default()
-                }
-                .frame(("pivot-slide", anim_key(&item.key.into()) ^ base), w, cx);
+            }
+            if outgoing.as_ref().map_or(active, |key| *key == item.key) {
                 panel = panel.aria_label(item.header).child(
                     div()
+                        .id(item.key)
                         .relative()
                         .size_full()
-                        .left(px(pose.x))
-                        .opacity(pose.opacity)
+                        .px(px(12.))
+                        .left(px(x))
+                        .opacity(opacity)
                         .child(item.content),
                 );
+                if outgoing.is_some() {
+                    panel = panel.child(div().absolute().inset_0().occlude());
+                }
             }
             headers = headers.child(tab);
         }
-        row = row.child(viewport.child(headers));
+        // Observe the whole strip above the occluding buttons so entering one
+        // doesn't dismiss it or activate a header underneath.
+        row = row.child(
+            viewport.child(headers).children(arrows).child(
+                div()
+                    .id("header-hover")
+                    .absolute()
+                    .inset_0()
+                    .on_hover(move |&over, w, cx| {
+                        hover.update(cx, |s, _| {
+                            s.over_headers = over && !w.last_input_was_touch()
+                        });
+                        w.refresh();
+                    }),
+            ),
+        );
         if let Some(right) = self.right {
             row = row.child(right);
         }

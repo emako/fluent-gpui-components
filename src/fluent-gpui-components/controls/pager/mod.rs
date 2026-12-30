@@ -1,18 +1,23 @@
+use super::interaction::focus_ring_overlay;
+use crate::motion::{Easing, FluentAnimator, MotionTween};
 use crate::theme::{ActiveFluentTheme, metrics};
-use crate::{FluentCommand, anim_key, combo_box, font_icon, number_box};
+use crate::{FluentCommand, anim_key, combo_box, font_icon, number_box, with_tooltip};
 use gpui::{
     AnyElement, App, ElementId, FocusHandle, InteractiveElement, IntoElement, KeyDownEvent,
     MouseButton, ParentElement, Refineable, RenderOnce, Role, SharedString,
-    StatefulInteractiveElement, StyleRefinement, Styled, Window, div, px,
+    StatefulInteractiveElement, StyleRefinement, Styled, Window, canvas, div, fill, px,
 };
-use std::{cell::Cell, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
 
 type IndexCallback = Rc<dyn Fn(usize, &mut Window, &mut App)>;
 
-// Exact constants from `vendor/fluxent/src/controls/data/flux_pager_data.h`.
-const PAGER_BTN: f32 = 36.0;
-const PAGER_SPACING: f32 = 4.0;
-const PAGER_HEIGHT: f32 = 36.0;
+// controls/dev/PagerControl/PagerControl{,_themeresources}.xaml
+const NAV_SIZE: f32 = 40.;
+const PAGE_MIN_WIDTH: f32 = 32.;
+const PAGER_SPACING: f32 = 5.;
 const PAGER_AUTO_PAGES: usize = 10;
 
 /// WinUI 3 `PagerControl` display mode matching `FluxPagerDisplayMode`.
@@ -159,6 +164,7 @@ struct PagerState {
     focused: Cell<Option<Part>>,
     keyboard_focus: Cell<bool>,
     was_focused: Cell<bool>,
+    indicator: RefCell<MotionTween>,
 }
 impl PagerState {
     fn pointer(&self, part: Part, w: &mut Window, cx: &mut App) {
@@ -197,8 +203,8 @@ impl Actions {
 
 /// Controlled WinUI-style pager. on_select requests a page. The separate
 /// index-changed notification observes the value the application renders.
-/// - `ButtonPanel`: `36x36` nav buttons (`First`/`Previous`/`Next`/`Last`) & number cells (`4px` gap)
-///   with exact 7-cell ellipsis folding (`flux_pager_data.h:107-153`) and `2px` bottom accent indicator
+/// - `ButtonPanel`: 40px navigation buttons, up to seven number/ellipsis cells
+///   spaced 5px apart and a single repositioning 2px indicator
 /// - `NumberBox`: `Prefix` ("Page") + editable numeric box (Up/Down `±1`, PageUp/PageDown `±5`,
 ///   Enter/blur commit, no spin buttons) + `Suffix` ("of") + total count
 /// - `ComboBox`: `Prefix` ("Page") + interactive `ComboBox` (`1..=N`) + `Suffix` ("of") + total count
@@ -284,11 +290,8 @@ impl PagerControl {
         } else if selected < 3 {
             (1..=5).map(PagerCell::Page).collect()
         } else {
-            let mut cells = vec![];
-            if !self.hide_ends {
-                cells.extend([PagerCell::Page(1), PagerCell::Ellipsis]);
-            }
-            cells.extend((selected..=selected + 2).map(PagerCell::Page));
+            let mut cells = vec![PagerCell::Page(1), PagerCell::Ellipsis];
+            cells.extend((selected..=(selected + 2).min(total)).map(PagerCell::Page));
             cells
         };
         PagerTemplateSettings {
@@ -403,24 +406,11 @@ impl PagerControl {
     }
 }
 
-fn focus_ring_overlay(colors: &crate::theme::FluentThemeColors) -> AnyElement {
-    div()
-        .absolute()
-        .top(px(-3.0))
-        .bottom(px(-3.0))
-        .left(px(-3.0))
-        .right(px(-3.0))
-        .rounded(px(metrics::CORNER_RADIUS + 3.0))
-        .border_2()
-        .border_color(colors.focus_stroke_outer)
-        .child(
-            div()
-                .size_full()
-                .rounded(px(metrics::CORNER_RADIUS + 1.0))
-                .border_1()
-                .border_color(colors.focus_stroke_inner),
-        )
-        .into_any_element()
+// RepositionThemeTransition translates the rectangle, while its width follows
+// the destination immediately (PagerControl::MoveIdentifierToElement).
+fn reposition(tween: &mut MotionTween, x: f32, now: f64, animate: bool) -> (f32, bool) {
+    tween.step(now);
+    tween.update(x, 0.367, now, Easing::Bezier(0.1, 0.9, 0.2, 1.), animate)
 }
 
 impl RenderOnce for PagerControl {
@@ -437,6 +427,7 @@ impl RenderOnce for PagerControl {
                     focused: Cell::new(None),
                     keyboard_focus: Cell::new(false),
                     was_focused: Cell::new(false),
+                    indicator: RefCell::default(),
                 })
             })
             .read(cx)
@@ -468,6 +459,9 @@ impl RenderOnce for PagerControl {
         });
         let input_enabled = enabled && actions.can_execute(4, cx);
         let panel = settings.display_mode == PagerDisplayMode::ButtonPanel;
+        if !panel || total == 0 {
+            state.indicator.take();
+        }
         let combo = settings.display_mode == PagerDisplayMode::ComboBox;
         if !combo || !input_enabled {
             state.combo_open.set(false)
@@ -515,16 +509,22 @@ impl RenderOnce for PagerControl {
         }
         let focused = state.focus.is_focused(window);
         if state.was_focused.replace(focused) != focused {
-            state.keyboard_focus.set(focused);
+            state
+                .keyboard_focus
+                .set(focused && window.last_input_was_keyboard());
         }
         if !parts.iter().any(|(p, _)| Some(*p) == state.focused.get()) {
             state.focused.set(parts.first().map(|(p, _)| *p));
         }
-        let focus_on = |p| focused && state.keyboard_focus.get() && state.focused.get() == Some(p);
+        let focus_on = |p| {
+            focused
+                && window.last_input_was_keyboard()
+                && state.keyboard_focus.get()
+                && state.focused.get() == Some(p)
+        };
         let make_button =
             |part: Part, target: usize, button: gpui::Stateful<gpui::Div>, active: bool| {
                 let pointer = state.clone();
-                let clicked = state.clone();
                 let cb = actions.clone();
                 let mut b = button.role(Role::Button);
                 if active {
@@ -538,12 +538,18 @@ impl RenderOnce for PagerControl {
                             if matches!(ev, gpui::ClickEvent::Keyboard(_)) {
                                 return;
                             }
-                            clicked.keyboard_focus.set(false);
                             cb.select(part, target, w, cx)
                         });
                     if focus_on(part) {
-                        b = b.child(focus_ring_overlay(&colors))
+                        b = b.child(focus_ring_overlay(
+                            metrics::CORNER_RADIUS,
+                            0.,
+                            colors.focus_stroke_outer,
+                            colors.focus_stroke_inner,
+                        ))
                     }
+                } else {
+                    b = b.a11y_synthetic_children(|s| s.parent_node().set_disabled());
                 }
                 b
             };
@@ -561,7 +567,7 @@ impl RenderOnce for PagerControl {
             let mut b = div()
                 .id(ElementId::Name(format!("{id_str}-{suffix}").into()))
                 .relative()
-                .size(px(PAGER_BTN))
+                .size(px(NAV_SIZE))
                 .rounded(px(metrics::CORNER_RADIUS))
                 .flex()
                 .items_center()
@@ -576,16 +582,31 @@ impl RenderOnce for PagerControl {
             let active = status == PagerNavState::Enabled;
             b = b
                 .aria_label(label)
-                .child(font_icon(glyph).size(16.).color(if active {
+                .child(font_icon(glyph).size(14.).color(if active {
                     colors.text_primary
                 } else {
                     colors.text_disabled
                 }));
-            Some(make_button(Part::Nav(index), targets[index], b, active).into_any_element())
+            let button = make_button(Part::Nav(index), targets[index], b, active);
+            Some(
+                with_tooltip(format!("{id_str}-{suffix}-tip"), button, label)
+                    .enabled(active)
+                    .into_any_element(),
+            )
         };
+        let (down, up) = (state.clone(), state.clone());
         let mut row = div()
             .id(self.id)
-            .min_h(px(PAGER_HEIGHT))
+            .capture_any_mouse_down(move |_, w, _| {
+                if down.keyboard_focus.replace(false) {
+                    w.refresh();
+                }
+            })
+            .capture_any_mouse_up(move |_, w, _| {
+                if up.keyboard_focus.replace(false) {
+                    w.refresh();
+                }
+            })
             .flex()
             .items_center()
             .track_focus(&state.focus.clone().tab_stop(!parts.is_empty()))
@@ -597,26 +618,28 @@ impl RenderOnce for PagerControl {
             colors.text_disabled
         };
         if panel {
+            let destination = Rc::new(Cell::new(None));
             let mut group = div()
-                .h(px(PAGER_HEIGHT))
+                .relative()
+                .min_h(px(20.))
+                .self_stretch()
                 .flex()
-                .items_center()
                 .gap(px(PAGER_SPACING));
+            #[cfg(feature = "test-support")]
+            {
+                group = group.child(crate::anchor_bounds_tracker(key));
+            }
             for cell in settings.number_panel_items {
                 match cell {
                     PagerCell::Ellipsis => {
                         group = group.child(
                             div()
-                                .size(px(PAGER_BTN))
+                                .w(px(20.))
                                 .flex()
                                 .items_center()
                                 .justify_center()
                                 .flex_shrink_0()
-                                .child(font_icon("More").size(16.).color(if enabled {
-                                    colors.text_secondary
-                                } else {
-                                    colors.text_disabled
-                                })),
+                                .child(font_icon("More").size(20.).color(label_fg)),
                         )
                     }
                     PagerCell::Page(n) => {
@@ -624,34 +647,67 @@ impl RenderOnce for PagerControl {
                         let mut b = div()
                             .id(ElementId::Name(format!("{id_str}-p-{n}").into()))
                             .relative()
-                            .min_w(px(PAGER_BTN))
-                            .h(px(PAGER_HEIGHT))
-                            .px(px(6.))
-                            .rounded(px(metrics::CORNER_RADIUS))
+                            .min_w(px(PAGE_MIN_WIDTH))
+                            .min_h(px(20.))
                             .flex()
                             .items_center()
                             .justify_center()
                             .flex_shrink_0()
                             .text_size(px(metrics::FONT_SIZE_DEFAULT))
                             .text_color(label_fg)
+                            .aria_label(format!("Page {n}"))
+                            .aria_position_in_set(n - 1)
                             .aria_selected(selected)
                             .child(n.to_string());
+                        if !self.unbounded {
+                            b = b.aria_size_of_set(total);
+                        }
                         if selected {
+                            let target = destination.clone();
                             b = b.child(
-                                div()
-                                    .absolute()
-                                    .left_0()
-                                    .right_0()
-                                    .bottom_0()
-                                    .h(px(2.))
-                                    .bg(colors.accent_default),
+                                canvas(
+                                    move |bounds, _, _| target.set(Some(bounds)),
+                                    |_, _, _, _| {},
+                                )
+                                .absolute()
+                                .inset_0(),
                             );
                         }
                         group = group.child(make_button(Part::Page(n - 1), n - 1, b, input_enabled))
                     }
                 }
             }
-            row = row.child(group);
+            // Measure the actual cell after layout, including wide numbers and folded
+            // ranges. Keep the translation local so scrolling the host never animates it.
+            let indicator = state.clone();
+            row = row.child(
+                group.child(
+                    canvas(
+                        |_, _, _| (),
+                        move |bounds, _, w, cx| {
+                            let Some(mut rect) = destination.get() else {
+                                return;
+                            };
+                            let animator = FluentAnimator::global(cx);
+                            let (offset, moving) = reposition(
+                                &mut indicator.indicator.borrow_mut(),
+                                (rect.origin.x - bounds.origin.x).into(),
+                                animator.now(),
+                                animator.animations_enabled(),
+                            );
+                            if moving {
+                                FluentAnimator::schedule_frame(w, cx);
+                            }
+                            rect.origin.x = bounds.origin.x + px(offset);
+                            rect.origin.y = bounds.bottom() - px(2.);
+                            rect.size.height = px(2.);
+                            w.paint_quad(fill(rect, colors.accent_default).corner_radii(px(1.)));
+                        },
+                    )
+                    .absolute()
+                    .inset_0(),
+                ),
+            );
         } else {
             let cb = actions.clone();
             let picker = if combo {
@@ -685,7 +741,7 @@ impl RenderOnce for PagerControl {
                 .precision(0)
                 .large_change(5.)
                 .enabled(input_enabled)
-                .width(68.)
+                .width(64.)
                 .on_change(move |v, w, cx| {
                     if v.is_finite() {
                         let page = (v.round() as usize).saturating_sub(1);
@@ -694,22 +750,23 @@ impl RenderOnce for PagerControl {
                 })
                 .into_any_element()
             };
-            let label = |s: SharedString| {
+            let label = |s: SharedString, right: f32| {
                 div()
-                    .mx(px(5.))
+                    .ml(px(5.))
+                    .mr(px(right))
                     .text_size(px(metrics::FONT_SIZE_DEFAULT))
                     .text_color(label_fg)
                     .child(s)
             };
             if !self.prefix.is_empty() {
-                row = row.child(label(self.prefix));
+                row = row.child(label(self.prefix, 5.));
             }
             row = row.child(picker);
             if !self.unbounded {
                 if !self.suffix.is_empty() {
-                    row = row.child(label(self.suffix));
+                    row = row.child(label(self.suffix, 0.));
                 }
-                row = row.child(label(total.to_string().into()));
+                row = row.child(label(total.to_string().into(), 5.));
             }
         }
         row = row.children(nav_button(2)).children(nav_button(3));
@@ -755,6 +812,18 @@ pub fn pager_control(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn indicator_retargets_from_the_visible_position_and_honors_reduced_motion() {
+        let mut tween = MotionTween::default();
+        assert_eq!(reposition(&mut tween, 37., 0., true), (37., false));
+        assert_eq!(reposition(&mut tween, 111., 1., true), (37., true));
+        let (mid, moving) = reposition(&mut tween, 111., 1.040, true);
+        assert!(moving && mid > 37. && mid < 111.);
+        assert_eq!(reposition(&mut tween, 0., 1.040, true), (mid, true));
+        assert_eq!(reposition(&mut tween, 0., 1.408, true), (0., false));
+        assert_eq!(reposition(&mut tween, 74., 2., false), (74., false));
+    }
 
     #[test]
     fn pager_cells_match_flux_pager_data_h() {

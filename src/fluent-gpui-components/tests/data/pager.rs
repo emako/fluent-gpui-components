@@ -135,6 +135,53 @@ fn pointer_and_keyboard_invoke_the_correct_command_and_changed_event_only_once()
     assert_eq!(*shared.log.borrow(), ["input", "pick 0", "1 -> 0"]);
 }
 #[test]
+fn numeric_pager_keeps_the_page_visible_and_editable_after_pointer_focus() {
+    struct Pages(Rc<Cell<usize>>);
+    impl Render for Pages {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let page = self.0.clone();
+            gpui::div().child(
+                pager_control("pages", 32, page.get())
+                    .display_mode(PagerDisplayMode::NumberBox)
+                    .on_select(move |i, w, _| {
+                        page.set(i);
+                        w.refresh();
+                    }),
+            )
+        }
+    }
+    let mut app = TestAppContext::single();
+    app.update(init);
+    let page = Rc::new(Cell::new(29));
+    let (_, cx) = app.add_window_view(|_, _| Pages(page.clone()));
+    cx.update(|w, _| w.activate_window());
+    cx.run_until_parked();
+    let (input, bounds) = cx.update(|w, cx| {
+        assert!(w.is_window_active());
+        (
+            NumberBox::input_state("pages-numbox", cx).unwrap(),
+            FluentAnimator::anchor_bounds(anim_key(&"pages-numbox".into()), cx).unwrap(),
+        )
+    });
+    cx.simulate_click(bounds.center(), Modifiers::default());
+    cx.simulate_keystrokes("backspace 2 3");
+    cx.run_until_parked();
+    assert_eq!(page.get(), 29);
+    cx.update(|_, cx| assert_eq!(input.read(cx).text(), "23"));
+    // The right side of this compact field must still place the caret, not clear the draft.
+    cx.simulate_click(
+        point(bounds.right() - px(12.), bounds.center().y),
+        Modifiers::default(),
+    );
+    cx.update(|_, cx| {
+        assert_eq!(input.read(cx).text(), "23");
+        assert_eq!(input.read(cx).scroll_offset_x(), 0.);
+    });
+    cx.simulate_keystrokes("enter");
+    assert_eq!(page.get(), 22);
+}
+
+#[test]
 fn numeric_pager_reuses_number_box_and_stops_keys_at_the_editor() {
     use gpui::Focusable;
     let mut app = TestAppContext::single();

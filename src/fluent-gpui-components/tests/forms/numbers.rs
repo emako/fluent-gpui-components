@@ -66,6 +66,35 @@ fn expressions_obey_precedence_and_reject_invalid_results() {
 }
 
 #[test]
+fn number_box_only_shows_clear_above_five_em() {
+    use fluent_gpui_components::*;
+    use gpui::{
+        Context, IntoElement, Modifiers, ParentElement, Render, TestAppContext, Window, div, point,
+        px,
+    };
+    struct View(f32);
+    impl Render for View {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div().child(number_box("n", 23.).precision(0).width(self.0))
+        }
+    }
+    for (width, expected) in [(70., "23"), (71., "")] {
+        let mut app = TestAppContext::single();
+        app.update(init);
+        let (_, cx) = app.add_window_view(|_, _| View(width));
+        cx.update(|w, _| w.activate_window());
+        cx.run_until_parked();
+        cx.simulate_click(point(px(12.), px(16.)), Modifiers::default());
+        cx.run_until_parked();
+        cx.simulate_click(point(px(width - 12.), px(16.)), Modifiers::default());
+        cx.update(|_, cx| {
+            let input = NumberBox::input_state("n", cx).unwrap();
+            assert_eq!(input.read(cx).text(), expected, "width {width}");
+        });
+    }
+}
+
+#[test]
 fn live_number_box_keeps_empty_and_external_values_in_sync() {
     use fluent_gpui_components::*;
     use gpui::{Context, Focusable, IntoElement, Render, TestAppContext, Window};

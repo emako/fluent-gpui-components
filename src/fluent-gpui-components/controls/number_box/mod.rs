@@ -382,7 +382,7 @@ fn spawn_spin_repeat(
 /// - Full editable numeric text input with validation on `Enter` / blur and revert on `Escape`.
 /// - Keyboard stepping: `Up`/`Down` (`±step`), `PageUp`/`PageDown` (`±large_change`).
 /// - Mouse wheel stepping when focused (`±step`).
-/// - Inline Clear button (`40px` slot) when focused & non-empty.
+/// - Inline Clear button (`40px` slot) for focused, non-empty editors wider than 5em.
 /// - Inline Spin buttons in exact WinUI 3 order (**Up** `40px` col, then **Down** `36px` col) with
 ///   per-direction disabled state at `min`/`max`, independent hover chrome, and `500ms`/`33ms` hold-to-repeat.
 #[derive(IntoElement)]
@@ -754,7 +754,14 @@ impl RenderOnce for NumberBox {
 
         let compact = self.spin_placement == NumberBoxSpinPlacement::Compact && is_focused;
         let spin_visible = self.spin_placement == NumberBoxSpinPlacement::Inline;
-        let show_clear = self.enabled && !raw_text.is_empty() && is_focused;
+        // WinUI CTextBox::ArrangeOverride reserves the delete button only above 5em.
+        let editor_width = FluentAnimator::anchor_bounds(key, cx)
+            .map(|bounds| f32::from(bounds.size.width))
+            .or(self.width)
+            .map(|width| width - if spin_visible { NB_SPIN_W } else { 0. });
+        let show_clear = is_focused
+            && !raw_text.is_empty()
+            && editor_width.is_some_and(|width| width > 5. * TB_FONT_SIZE);
         let cur_val = NumberBoxStore::ensure(cx)
             .entries
             .get(&key)
@@ -806,8 +813,6 @@ impl RenderOnce for NumberBox {
             .flex_1()
             .min_w(px(0.0))
             .h_full()
-            .pl(px(metrics::TEXTBOX_PAD_L))
-            .pr(px(metrics::TEXTBOX_PAD_R))
             .child(
                 canvas(
                     |_, _, _| {},

@@ -146,6 +146,44 @@ fn pivot_skips_disabled_items_cycles_headers_and_observes_page_load_order() {
 }
 
 #[test]
+fn pivot_overflow_buttons_occlude_headers_and_skip_disabled_items() {
+    struct View(Rc<RefCell<Vec<usize>>>);
+    impl Render for View {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let selected = self.0.borrow().last().copied().unwrap_or(0);
+            let requests = self.0.clone();
+            div().w(px(140.)).h(px(180.)).child(
+                pivot(
+                    "narrow",
+                    vec![
+                        PivotItem::new("A very wide first heading", "A"),
+                        PivotItem::new("Disabled", "B").enabled(false),
+                        PivotItem::new("Final heading", "C"),
+                    ],
+                    selected,
+                )
+                .on_select(move |i, w, _| {
+                    requests.borrow_mut().push(i);
+                    w.refresh();
+                }),
+            )
+        }
+    }
+    let mut app = TestAppContext::single();
+    app.update(stable);
+    let requests = Rc::new(RefCell::new(Vec::new()));
+    let (_, cx) = app.add_window_view(|_, _| View(requests.clone()));
+    for x in [130., 10.] {
+        let p = point(px(x), px(24.));
+        cx.simulate_mouse_move(p, None, Modifiers::default());
+        cx.run_until_parked();
+        cx.simulate_click(p, Modifiers::default());
+        cx.run_until_parked();
+    }
+    assert_eq!(*requests.borrow(), [2, 0]);
+}
+
+#[test]
 fn pivot_a_rejected_request_does_not_change_selection_or_unload_a_page() {
     struct View(Rc<Cell<u8>>, Log);
     impl Render for View {
