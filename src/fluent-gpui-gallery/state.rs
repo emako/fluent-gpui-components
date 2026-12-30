@@ -115,6 +115,7 @@ pub struct GalleryApp {
     pub document_scroll: fluent_gpui_components::ScrollPresenter,
     pub scroll_h: f64,
     pub scroll_v: f64,
+    pub scroll_bar_auto_hide: Option<bool>,
 
     // Media & motion
     pub pp_badge: i32,
@@ -451,6 +452,7 @@ impl GalleryApp {
             document_scroll: Default::default(),
             scroll_h: 0.0,
             scroll_v: 200.0,
+            scroll_bar_auto_hide: None,
 
             pp_badge: 0,
             pp_group: false,

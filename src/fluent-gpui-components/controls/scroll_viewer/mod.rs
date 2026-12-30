@@ -9,14 +9,13 @@ mod zoom;
 pub use anchor::ScrollAnchorCandidate;
 use anchor::{Anchors, ChooseAnchor};
 use gpui::{
-    AnyElement, App, ElementId, InteractiveElement, IntoElement, MouseMoveEvent, ParentElement,
-    RenderOnce, ScrollDelta, ScrollEvent, ScrollHandle, StatefulInteractiveElement, Styled, Window,
-    div, px,
+    AnyElement, App, ElementId, InteractiveElement, IntoElement, ParentElement, RenderOnce,
+    ScrollDelta, ScrollEvent, ScrollHandle, StatefulInteractiveElement, Styled, Window, div, px,
 };
 use std::{cell::Cell, rc::Rc};
 use zoom::{Pivot, ZoomChild};
 
-use crate::motion::{FluentAnimator, SCROLL_EDGE_HOVER_PX, SCROLLBAR_SMALL_CHANGE, anim_key};
+use crate::motion::{FluentAnimator, SCROLLBAR_SMALL_CHANGE, anim_key};
 
 use crate::controls::scroll_bar::scroll_bar;
 
@@ -266,14 +265,13 @@ type ViewCallback = Rc<dyn Fn(ScrollViewState, &mut Window, &mut App)>;
 ///
 /// - Immediate 1:1 tracking for precision touchpad pixel deltas (`ScrollDelta::Pixels`)
 /// - Nested scroll chaining when a child reaches its scroll bounds
-/// - Auto-hiding Fluent overlay scrollbars: first show is the slim indicator; the standard
-///   bar opens on edge-hover (`24px`) or drag. Scroll activity holds the slim thumb for `0.6s`
-///   then fades it over `0.4s` without widening it. Width eases with
-///   `1 - exp(-dt * 16.0)`.
+/// - Overlay bars follow the system auto-hide preference. Pointer movement
+///   reveals the slim thumb. Only dwelling on the 12 DIP strip expands it.
 #[derive(IntoElement)]
 pub struct ScrollViewer {
     control: Option<ScrollViewerHandle>,
     bars: [ScrollBarVisibility; 2],
+    auto_hide_bars: Option<bool>,
     snap: [Snap; 2],
     zoom_snap: Snap,
     zoom_mode: Option<ZoomMode>,
@@ -347,6 +345,7 @@ impl ScrollViewer {
             vertical: true,
             control: None,
             bars: [ScrollBarVisibility::Auto; 2],
+            auto_hide_bars: None,
             snap: Default::default(),
             zoom_snap: Default::default(),
             zoom_mode: None,
@@ -384,6 +383,12 @@ impl ScrollViewer {
 
     pub fn handle(mut self, handle: ScrollViewerHandle) -> Self {
         self.control = Some(handle);
+        self
+    }
+    /// Override Windows' automatic scrollbar hiding for this viewport only.
+    /// The per-axis visibility policies still decide which bars participate.
+    pub fn auto_hide_scroll_bars(mut self, enabled: bool) -> Self {
+        self.auto_hide_bars = Some(enabled);
         self
     }
     pub fn horizontal_scroll_bar_visibility(mut self, value: ScrollBarVisibility) -> Self {
@@ -1009,33 +1014,10 @@ impl RenderOnce for ScrollViewer {
                 window.defer(cx, |w, _| w.refresh());
             }
         }
-        let sh_edge = handle.clone();
         let mut root = div()
             .on_children_prepainted(capture)
             .id(self.id)
             .relative()
-            .on_mouse_move(move |ev: &MouseMoveEvent, window, cx| {
-                let b = sh_edge.bounds();
-                let mut edge = 0.0f32;
-                if allow_y && f32::from(b.size.width) > 1.0 {
-                    let dist = f32::from(b.right() - ev.position.x);
-                    if dist >= 0.0 && dist < SCROLL_EDGE_HOVER_PX {
-                        edge = edge.max(1.0 - dist / SCROLL_EDGE_HOVER_PX);
-                    }
-                }
-                if allow_x && f32::from(b.size.height) > 1.0 {
-                    let dist = f32::from(b.bottom() - ev.position.y);
-                    if dist >= 0.0 && dist < SCROLL_EDGE_HOVER_PX {
-                        edge = edge.max(1.0 - dist / SCROLL_EDGE_HOVER_PX);
-                    }
-                }
-                FluentAnimator::scroll_set_edge_hover(skey, edge, window, cx);
-            })
-            .on_hover(move |hovered, window, cx| {
-                if !hovered {
-                    FluentAnimator::scroll_set_edge_hover(skey, 0.0, window, cx);
-                }
-            })
             .child(viewport);
 
         if !self.render_outside {
@@ -1053,23 +1035,32 @@ impl RenderOnce for ScrollViewer {
             root = root.w_full();
         }
 
-        if allow_y && self.bars[1] != ScrollBarVisibility::Hidden {
+        let vertical_bar = allow_y && self.bars[1] != ScrollBarVisibility::Hidden;
+        let horizontal_bar = allow_x && self.bars[0] != ScrollBarVisibility::Hidden;
+        let pair =
+            (vertical_bar && horizontal_bar).then(crate::controls::scroll_bar::BarPair::default);
+        let auto_hide = self
+            .auto_hide_bars
+            .unwrap_or_else(|| FluentAnimator::global(cx).auto_hide_scroll_bars());
+        if vertical_bar {
             root = root.child(
                 scroll_bar(ElementId::Name(format!("{id_str}-vbar").into()))
                     .horizontal(false)
                     .overlay(true)
-                    .always_visible(self.bars[1] == ScrollBarVisibility::Visible)
+                    .paired(pair.clone())
+                    .always_visible(!auto_hide)
                     .deferred_scrolling(self.defer_thumb)
                     .scroll_key(skey)
                     .scroll_handle(handle.clone(), 0.0, 0.0),
             );
         }
-        if allow_x && self.bars[0] != ScrollBarVisibility::Hidden {
+        if horizontal_bar {
             root = root.child(
                 scroll_bar(ElementId::Name(format!("{id_str}-hbar").into()))
                     .horizontal(true)
                     .overlay(true)
-                    .always_visible(self.bars[0] == ScrollBarVisibility::Visible)
+                    .paired(pair)
+                    .always_visible(!auto_hide)
                     .deferred_scrolling(self.defer_thumb)
                     .scroll_key(skey)
                     .scroll_handle(handle, 0.0, 0.0),

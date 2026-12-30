@@ -1,33 +1,27 @@
+mod geometry;
+mod input;
+mod paint;
+#[cfg(test)]
+mod tests;
+
 use crate::controls::callbacks::{UiEvent, UiPair};
-use std::collections::HashMap;
-use std::rc::Rc;
-use std::time::Duration;
-
-use gpui::{
-    App, BorderStyle, Bounds, Corners, DispatchPhase, Edges, ElementId, Global, InteractiveElement,
-    IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels,
-    RenderOnce, ScrollHandle, StatefulInteractiveElement, Styled, Window, canvas, div, point, px,
-    quad,
+use crate::motion::{
+    ANIM_FAST_SECS, FluentAnimator, SCROLL_ACTIVITY_HOLD_SECS, SCROLLBAR_SMALL_CHANGE, anim_key,
+    scroll_bar::{BarTransition, BarVisual},
 };
+use crate::theme::{ActiveFluentTheme, metrics};
+use geometry::{Rail, Range};
+use gpui::{
+    App, Bounds, ElementId, HitboxBehavior, InteractiveElement, IntoElement, ParentElement, Pixels,
+    RenderOnce, ScrollHandle, Styled, Window, canvas, div, px,
+};
+use std::{cell::RefCell, rc::Rc, time::Duration};
 
-use crate::icon::font_icon;
-use crate::motion::{FluentAnimator, SCROLLBAR_SMALL_CHANGE, anim_key, lerpf};
-use crate::theme::ActiveFluentTheme;
-
-const BAR_SIZE: f32 = 12.0;
-const MINI_SIZE: f32 = 2.0;
-const OVERLAY_THUMB_MAX: f32 = 8.0;
-const THUMB_THIN: f32 = 8.0;
-const THUMB_OFFSET: f32 = 2.0;
-const THUMB_STROKE: f32 = 6.0;
-const THUMB_CORNER: f32 = 3.0;
-const BTN_SIZE: f32 = 12.0;
-const MIN_THUMB: f32 = 30.0;
-const TOUCH_WIDTH: f32 = 2.0;
-const TOUCH_MIN: f32 = 32.0;
-const TOUCH_MARGIN: f32 = 2.0;
-const SB_REPEAT_DELAY_MS: u64 = 400;
-const SB_REPEAT_INTERVAL_MS: u64 = 50;
+const BAR_SIZE: f32 = metrics::SCROLLBAR_SIZE;
+// RepeatButton.Delay defaults to 500 ms. The scrollbar template sets Interval.
+const REPEAT_DELAY: f64 = 0.500;
+const REPEAT_INTERVAL: f64 = 0.050;
+const LINE_DELTA: f32 = SCROLLBAR_SMALL_CHANGE / 3.;
 
 /// WinUI 3 `ScrollBar` indicator mode.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -38,66 +32,7 @@ pub enum ScrollBarIndicatorMode {
     Mouse,
 }
 
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct ScrollBarParts {
-    pub dec_start: f32,
-    pub dec_len: f32,
-    pub inc_start: f32,
-    pub inc_len: f32,
-    #[allow(dead_code)]
-    pub track_start: f32,
-    pub track_len: f32,
-    pub thumb_start: f32,
-    pub thumb_len: f32,
-    pub large_dec_start: f32,
-    pub large_dec_len: f32,
-    pub large_inc_start: f32,
-    pub large_inc_len: f32,
-    pub thumb_visible: bool,
-}
-
-pub(crate) fn compute_scroll_bar_parts(
-    bar_len: f32,
-    minimum: f64,
-    maximum: f64,
-    value: f64,
-    viewport_size: f64,
-    expanded_for_layout: f32,
-) -> ScrollBarParts {
-    let btn_len = BTN_SIZE * expanded_for_layout.clamp(0.0, 1.0);
-    let track_len = (bar_len - 2.0 * btn_len).max(0.0);
-    let range = (maximum - minimum).max(0.0) as f32;
-    let vp = viewport_size.max(0.0) as f32;
-
-    let divisor = (vp + range).max(1.0);
-    let thumb_len = (track_len * vp / divisor).clamp(MIN_THUMB.min(track_len), track_len);
-    let pct = if range > 0.0 {
-        (((value - minimum) as f32) / range).clamp(0.0, 1.0)
-    } else {
-        0.0
-    };
-    let thumb_off = (track_len - thumb_len) * pct;
-    let track_beg = btn_len;
-    let thumb_beg = track_beg + thumb_off;
-
-    ScrollBarParts {
-        dec_start: 0.0,
-        dec_len: btn_len,
-        inc_start: (bar_len - btn_len).max(0.0),
-        inc_len: btn_len,
-        track_start: track_beg,
-        track_len,
-        thumb_start: thumb_beg,
-        thumb_len,
-        large_dec_start: track_beg,
-        large_dec_len: thumb_off,
-        large_inc_start: thumb_beg + thumb_len,
-        large_inc_len: (track_len - thumb_off - thumb_len).max(0.0),
-        thumb_visible: range > 0.0 && track_len > MIN_THUMB,
-    }
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ScrollEventKind {
     SmallDecrement,
     SmallIncrement,
@@ -106,150 +41,92 @@ pub enum ScrollEventKind {
     ThumbTrack,
     EndScroll,
 }
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum RepeatAction {
-    SmallDec,
-    SmallInc,
-    LargeDec,
-    LargeInc,
+
+#[derive(Clone, Copy)]
+struct Press {
+    kind: ScrollEventKind,
+    started: f64,
+    active_window: bool,
+    origin: f32,
+    value: f64,
+    next_repeat: f64,
 }
 
+/// Per-window, per-axis state. No callbacks or handles survive unmount.
 #[derive(Default)]
-struct StandaloneScrollState {
-    hovered: bool,
-    hover_along: Option<f32>,
-    dragging: bool,
-    drag_origin: f32,
-    drag_value: f64,
-    dec_pressed: bool,
-    inc_pressed: bool,
-    large_dec_pressed: bool,
-    large_inc_pressed: bool,
-    repeat_gen: u64,
-    live_value: f64,
-    min: f64,
-    max: f64,
-    small_change: f64,
-    large_change: f64,
-    enabled: bool,
-    on_change: Option<UiEvent<f64>>,
+struct State {
+    hover: Option<ScrollEventKind>,
+    over_viewer: bool,
+    window_hovered: bool,
+    press: Option<Press>,
+    preview: Option<f64>,
+    last_position: Option<f64>,
+    pinned: bool,
+    transition: BarTransition,
+    wake_at: Option<f64>,
+    displayed: Option<ScrollBarIndicatorMode>,
+    fade_start: Option<f64>,
 }
 
-impl StandaloneScrollState {
-    fn is_repeating_or_pressed(&self) -> bool {
-        self.dec_pressed || self.inc_pressed || self.large_dec_pressed || self.large_inc_pressed
-    }
+type SharedState = Rc<RefCell<State>>;
+/// ScrollViewer keeps both indicators visible while each axis expands independently.
+/// Both hitboxes are available once prepaint has finished.
+pub(super) type BarPair = Rc<[std::cell::Cell<Option<gpui::HitboxId>>; 2]>;
 
-    fn release(&mut self) -> bool {
-        let changed = self.dragging || self.is_repeating_or_pressed();
-        self.repeat_gen = self.repeat_gen.wrapping_add(1);
-        self.dragging = false;
-        self.dec_pressed = false;
-        self.inc_pressed = false;
-        self.large_dec_pressed = false;
-        self.large_inc_pressed = false;
-        changed
-    }
-
-    fn step_value(&mut self, action: RepeatAction) -> Option<(f64, UiEvent<f64>)> {
-        if !self.enabled {
-            return None;
+impl State {
+    // On Windows WM_MOUSELEAVE changes window hover without updating
+    // mouse_position. Discard the last in-window hit until the next input.
+    fn window_exit(&mut self, hovered: bool) -> bool {
+        let exited = self.window_hovered && !hovered && self.over_viewer;
+        self.window_hovered = hovered;
+        if exited {
+            self.over_viewer = false;
         }
-        let target = match action {
-            RepeatAction::SmallDec => {
-                (self.live_value - self.small_change).clamp(self.min, self.max)
-            }
-            RepeatAction::SmallInc => {
-                (self.live_value + self.small_change).clamp(self.min, self.max)
-            }
-            RepeatAction::LargeDec => {
-                (self.live_value - self.large_change).clamp(self.min, self.max)
-            }
-            RepeatAction::LargeInc => {
-                (self.live_value + self.large_change).clamp(self.min, self.max)
-            }
-        };
-        if (target - self.live_value).abs() < f64::EPSILON {
-            return None;
-        }
-        self.live_value = target;
-        self.on_change.clone().map(|cb| (target, cb))
+        exited
     }
-}
 
-#[derive(Default)]
-struct ScrollBarStore {
-    states: HashMap<u64, StandaloneScrollState>,
-}
-
-impl Global for ScrollBarStore {}
-
-impl ScrollBarStore {
-    fn with_state<R>(key: u64, cx: &mut App, f: impl FnOnce(&mut StandaloneScrollState) -> R) -> R {
-        if cx.try_global::<Self>().is_none() {
-            cx.set_global(Self::default());
-        }
-        let store = cx.global_mut::<Self>();
-        let st = store.states.entry(key).or_default();
-        f(st)
+    fn dragging(&self) -> bool {
+        self.press
+            .is_some_and(|p| p.kind == ScrollEventKind::ThumbTrack)
     }
-}
 
-fn spawn_sb_repeat_timer(
-    key: u64,
-    token: u64,
-    action: RepeatAction,
-    window: &mut Window,
-    cx: &mut App,
-) {
-    let executor = cx.background_executor().clone();
-    window
-        .spawn(cx, async move |cx| {
-            executor
-                .timer(Duration::from_millis(SB_REPEAT_DELAY_MS))
-                .await;
-            loop {
-                let keep_going = cx
-                    .update(|window, cx| {
-                        let (still_active, fire) = ScrollBarStore::with_state(key, cx, |st| {
-                            if st.repeat_gen != token
-                                || !st.enabled
-                                || !st.is_repeating_or_pressed()
-                            {
-                                return (false, None);
-                            }
-                            (true, st.step_value(action))
-                        });
-                        if let Some((val, cb)) = fire {
-                            cb(val, window, cx);
-                            window.refresh();
-                        }
-                        still_active
-                    })
-                    .unwrap_or(false);
-                if !keep_going {
-                    break;
+    /// Only redraw continuously during a transition. Coalesce pointer
+    /// activity into one pending wake-up during the long idle delays.
+    fn schedule(state: &SharedState, now: f64, at: Option<f64>, window: &Window, cx: &mut App) {
+        let Some(at) = at else { return };
+        if at <= now {
+            FluentAnimator::schedule_frame(window, cx);
+            return;
+        }
+        let mut s = state.borrow_mut();
+        if s.wake_at.is_some_and(|t| t > now && t <= at) {
+            return;
+        }
+        s.wake_at = Some(at);
+        let weak = Rc::downgrade(state);
+        let delay = Duration::from_secs_f64(at - now);
+        window
+            .spawn(cx, async move |cx| {
+                cx.background_executor().timer(delay).await;
+                let Some(s) = weak.upgrade() else {
+                    return;
+                };
+                if s.borrow().wake_at == Some(at) {
+                    s.borrow_mut().wake_at = None;
+                    let _ = cx.update(|w, _| w.refresh());
                 }
-                executor
-                    .timer(Duration::from_millis(SB_REPEAT_INTERVAL_MS))
-                    .await;
-            }
-        })
-        .detach();
+            })
+            .detach();
+    }
 }
 
-/// WinUI 3 `ScrollBar`.
-/// - **Standalone mode**:
-///   - Real `minimum..=maximum` range, `viewport_size` in range units, `small_change`, `large_change`
-///   - `Mouse`, `Touch`, and `None` indicator modes; disabled state never expands on hover
-///   - Exponential hover expansion (`1 - exp(-dt * 16.0)`) animating thumb cross-thickness (`2px -> 6px`),
-///     track fill, and arrow opacity without shifting thumb position along the axis
-///   - Exact relative-offset pointer drag (window-captured) + `400ms`/`50ms` hold-to-repeat on arrows & track
-/// - **Overlay / `ScrollHandle` mode** (used by `ScrollViewer`, `ListView`, `TreeView`, `ComboBox`):
-///   - Slim indicator on first show; opens to standard bar on edge-hover or drag
+/// A Fluent scrollbar for a numeric range or an existing GPUI scroll handle.
+/// The two modes share geometry, hit testing and WinUI indicator storyboards.
+/// An overlay follows the host viewport without reserving content space.
 #[derive(IntoElement)]
 pub struct ScrollBar {
-    always_visible: bool,
+    always_visible: Option<bool>,
+    pair: Option<BarPair>,
     deferred: bool,
     scroll_event: Option<UiPair<ScrollEventKind, f64>>,
     id: ElementId,
@@ -293,7 +170,8 @@ impl ScrollBar {
             content_len: 0.0,
             viewport_len: 0.0,
             on_change: None,
-            always_visible: false,
+            always_visible: None,
+            pair: None,
             deferred: false,
             scroll_event: None,
         }
@@ -304,10 +182,17 @@ impl ScrollBar {
         self
     }
 
+    /// Override the system scrollbar preference for this instance. With
+    /// `false`, the bar stays slim until the pointer dwells on it.
     pub fn always_visible(mut self, enabled: bool) -> Self {
-        self.always_visible = enabled;
+        self.always_visible = Some(enabled);
         self
     }
+    pub(super) fn paired(mut self, pair: Option<BarPair>) -> Self {
+        self.pair = pair;
+        self
+    }
+
     pub fn deferred_scrolling(mut self, enabled: bool) -> Self {
         self.deferred = enabled;
         self
@@ -382,7 +267,7 @@ impl ScrollBar {
     }
 
     /// Share a `SmoothScrollState` key with an owning `ScrollViewer` or popup container so
-    /// wheel activity, edge-hover expansion, and smooth stepping stay synchronized.
+    /// wheel activity and smooth stepping stay synchronized.
     pub fn scroll_key(mut self, key: u64) -> Self {
         self.scroll_key = Some(key);
         self
@@ -413,969 +298,297 @@ impl ScrollBar {
     }
 }
 
-impl RenderOnce for ScrollBar {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        const SMALL_CHANGE_PX: f32 = SCROLLBAR_SMALL_CHANGE; // 48.0
+impl ScrollBar {
+    fn range_now(&self) -> Range {
+        if let Some(handle) = &self.scroll_handle {
+            let size = handle.bounds().size;
+            let limit = handle.max_offset();
+            let offset = handle.offset();
+            let (extent, viewport, value) = if self.horizontal {
+                (limit.x, size.width, -offset.x)
+            } else {
+                (limit.y, size.height, -offset.y)
+            };
+            let viewport = if viewport > px(0.) {
+                f32::from(viewport)
+            } else {
+                self.viewport_len
+            };
+            let max = if extent > px(0.) {
+                f32::from(extent)
+            } else {
+                (self.content_len - viewport).max(0.)
+            };
+            return Range {
+                min: 0.,
+                max: max as f64,
+                value: f32::from(value).clamp(0., max) as f64,
+                viewport: viewport as f64,
+            };
+        }
+        let ratio = self.viewport_ratio as f64;
+        Range {
+            min: self.minimum,
+            max: self.maximum,
+            value: self.value.clamp(self.minimum, self.maximum),
+            viewport: self
+                .viewport_size
+                .unwrap_or_else(|| (self.maximum - self.minimum) * ratio / (1. - ratio)),
+        }
+    }
 
-        let colors = cx.fluent_theme().colors.clone();
-        let id_str = self.id.to_string();
-        let key = anim_key(&self.id);
-        let horizontal = self.horizontal;
+    fn peer_hovered(&self, window: &Window) -> bool {
+        self.pair.as_ref().is_some_and(|pair| {
+            pair[usize::from(!self.horizontal)]
+                .get()
+                .is_some_and(|id| id.is_hovered(window))
+        })
+    }
 
-        let (dec_glyph, inc_glyph) = if horizontal {
-            ("CaretSolidLeft", "CaretSolidRight")
+    fn paint_frame(
+        self: &Rc<Self>,
+        state: &SharedState,
+        rail: Rail,
+        mut range: Range,
+        hits: Option<input::Hits>,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let lost_activation = state
+            .borrow()
+            .press
+            .is_some_and(|press| press.active_window && !window.is_window_active());
+        if hits.is_none() || lost_activation {
+            self.cancel(state, window, cx);
+        }
+        let animator = FluentAnimator::global(cx);
+        let now = animator.now();
+        let animate = animator.animations_enabled();
+        let pinned = self
+            .always_visible
+            .unwrap_or_else(|| !animator.auto_hide_scroll_bars());
+        let mut s = state.borrow_mut();
+        if let Some(value) = s.preview {
+            range.value = value.clamp(range.min, range.max);
+        }
+
+        let mut wake = None;
+        let mut schedule = |t: f64| wake = Some(t.min(wake.unwrap_or(t)));
+        let hidden = self.indicator_mode == ScrollBarIndicatorMode::None
+            || (!self.enabled && self.indicator_mode == ScrollBarIndicatorMode::Mouse);
+        let mode = if hidden {
+            // A disabled mouse thumb fades away, while a disabled panning
+            // indicator stays visible with the disabled brush.
+            let Some(mode) = s.displayed else { return };
+            let start = *s.fade_start.get_or_insert(now);
+            if !animate || now - start >= ANIM_FAST_SECS {
+                *s = State::default();
+                return;
+            }
+            schedule(now);
+            mode
         } else {
-            ("CaretSolidUp", "CaretSolidDown")
+            s.displayed = Some(self.indicator_mode);
+            s.fade_start = None;
+            self.indicator_mode
         };
 
-        // 1. Overlay / ScrollHandle-bound mode (ScrollViewer, ListView, TreeView, ComboBox).
-        if let Some(scroll_handle) = self.scroll_handle {
-            let skey = self.scroll_key.unwrap_or(key);
-            if self.scroll_key.is_none() {
-                FluentAnimator::bind_scroll_handle(skey, scroll_handle.clone(), cx);
-            }
-            let expanded = if self.always_visible {
-                1.
-            } else {
-                FluentAnimator::step_scroll(skey, window, cx)
-            };
-            let preview = window.use_keyed_state(("scroll-thumb", key), cx, |_, _| {
-                std::cell::Cell::new(None::<f32>)
-            });
-            let thumb_move = preview.clone();
-            let thumb_paint = preview.clone();
-            let release = move |w: &mut Window, cx: &mut App| {
-                if let Some(target) = preview.read(cx).take() {
-                    FluentAnimator::scroll_set_immediate(
-                        skey,
-                        horizontal.then_some(target),
-                        (!horizontal).then_some(target),
-                        w,
-                        cx,
-                    );
-                }
-                FluentAnimator::scroll_set_dragging(skey, false, 0., 0., w, cx);
-            };
-            let release_out = release.clone();
-            let (is_dragging, _, _) =
-                FluentAnimator::scroll_drag_state(skey, cx).unwrap_or((false, 0.0, 0.0));
-            let is_hovered = FluentAnimator::global(cx)
+        let touch = mode == ScrollBarIndicatorMode::Touch;
+        let parts = rail.parts(range, touch, window.scale_factor());
+        let exited = s.window_exit(window.is_window_hovered());
+        let has_pointer = s.window_hovered || s.over_viewer;
+        let hover = hits
+            .as_ref()
+            .filter(|h| has_pointer && h.strip.is_hovered(window))
+            .map(|_| parts.hit(rail.local(window.mouse_position())));
+        let changed = s
+            .last_position
+            .replace(range.value)
+            .is_some_and(|v| v != range.value);
+        let entered_or_left = s.hover.is_some() != hover.is_some();
+        if hover != s.hover
+            && let Some(press) = &mut s.press
+            && hover == Some(press.kind)
+        {
+            press.next_repeat = now + REPEAT_DELAY;
+        }
+        s.hover = hover;
+        let active = hover.is_some() || s.press.is_some();
+        let mut opacity = 1.;
+        if let Some(key) = self.scroll_key {
+            let entry = FluentAnimator::global_mut(cx)
                 .scrolls
-                .get(&skey)
-                .map(|s| s.bar_hovered)
-                .unwrap_or(false);
-
-            let track_alpha = if self.overlay {
-                if expanded > 0.05 {
-                    expanded * 0.35
+                .entry(key)
+                .or_default();
+            if changed || entered_or_left || exited || (s.pinned && !pinned) {
+                entry.last_activity_time = now;
+            }
+            s.pinned = pinned;
+            let peer_hovered = has_pointer && self.peer_hovered(window);
+            let held =
+                active || peer_hovered || entry.dragging || entry.dec_pressed || entry.inc_pressed;
+            if !pinned && !held {
+                let delay = if touch {
+                    0.5
                 } else {
-                    0.0
-                }
-            } else if expanded > 0.005 {
-                expanded
-            } else {
-                0.0
-            };
-            let track_bg = if track_alpha > 0.0 {
-                colors.subtle_fill_secondary.opacity(track_alpha)
-            } else {
-                gpui::transparent_black()
-            };
-
-            let arrow_color = colors.text_secondary.opacity(expanded);
-            let arrow_hover_bg = colors.subtle_fill_secondary.opacity(expanded);
-            let thumb_w = lerpf(MINI_SIZE, OVERLAY_THUMB_MAX, expanded);
-            let activity = FluentAnimator::scroll_activity(skey, cx);
-            let thumb_alpha = if is_dragging || is_hovered {
-                1.0
-            } else {
-                0.45 + 0.55 * activity.max(expanded)
-            };
-            let btn_along = BTN_SIZE * expanded.clamp(0.0, 1.0);
-            let (btn_w, btn_h) = if horizontal {
-                (btn_along, BTN_SIZE)
-            } else {
-                (BTN_SIZE, btn_along)
-            };
-            let thumb_color = if is_dragging {
-                colors.text_tertiary
-            } else if is_hovered && expanded > 0.5 {
-                colors.text_secondary
-            } else {
-                colors.ctrl_strong_fill_default.opacity(thumb_alpha)
-            };
-
-            let hint_content = self.content_len;
-            let hint_viewport = self.viewport_len;
-            let sh_paint = scroll_handle.clone();
-            let sh_down = scroll_handle.clone();
-            let sh_move = scroll_handle.clone();
-
-            let resolve_metrics = move |sh: &ScrollHandle| -> (f32, f32, f32) {
-                let b = sh.bounds();
-                let raw_max = if horizontal {
-                    f32::from(sh.max_offset().x)
-                } else {
-                    f32::from(sh.max_offset().y)
-                }
-                .max(0.0);
-                let live_vp = if horizontal {
-                    f32::from(b.size.width)
-                } else {
-                    f32::from(b.size.height)
+                    SCROLL_ACTIVITY_HOLD_SECS
                 };
-                let vp = if live_vp > 1.0 {
-                    live_vp
-                } else {
-                    hint_viewport.max(1.0)
-                };
-                let max_off = if raw_max > 0.5 {
-                    raw_max
-                } else {
-                    (hint_content - vp).max(0.0)
-                };
-                let content = vp + max_off;
-                (max_off, vp, content)
-            };
-
-            let (live_max, _, _) = resolve_metrics(&scroll_handle);
-            let has_overflow = live_max > 0.5;
-
-            let mut dec = div()
-                .id(ElementId::Name(format!("{id_str}-dec").into()))
-                .w(px(btn_w))
-                .h(px(btn_h))
-                .min_w(px(0.0))
-                .min_h(px(0.0))
-                .overflow_hidden()
-                .rounded(px(3.0))
-                .flex()
-                .items_center()
-                .justify_center()
-                .flex_shrink_0()
-                .hover(move |s| s.bg(arrow_hover_bg))
-                .on_mouse_down(MouseButton::Left, move |_, w, cx| {
-                    cx.stop_propagation();
-                    FluentAnimator::scroll_set_button_pressed(skey, true, false, w, cx);
-                    if horizontal {
-                        FluentAnimator::scroll_wheel(
-                            skey,
-                            -SMALL_CHANGE_PX,
-                            0.0,
-                            true,
-                            true,
-                            false,
-                            w,
-                            cx,
-                        );
-                    } else {
-                        FluentAnimator::scroll_wheel(
-                            skey,
-                            0.0,
-                            -SMALL_CHANGE_PX,
-                            true,
-                            false,
-                            true,
-                            w,
-                            cx,
-                        );
-                    }
-                })
-                .on_mouse_up(MouseButton::Left, move |_, w, cx| {
-                    FluentAnimator::scroll_set_button_pressed(skey, false, false, w, cx);
-                })
-                .on_mouse_up_out(MouseButton::Left, move |_, w, cx| {
-                    FluentAnimator::scroll_set_button_pressed(skey, false, false, w, cx);
-                });
-            if btn_along >= 1.0 {
-                dec = dec.child(font_icon(dec_glyph).size(8.0).color(arrow_color));
-            }
-
-            let mut inc = div()
-                .id(ElementId::Name(format!("{id_str}-inc").into()))
-                .w(px(btn_w))
-                .h(px(btn_h))
-                .min_w(px(0.0))
-                .min_h(px(0.0))
-                .overflow_hidden()
-                .rounded(px(3.0))
-                .flex()
-                .items_center()
-                .justify_center()
-                .flex_shrink_0()
-                .hover(move |s| s.bg(arrow_hover_bg))
-                .on_mouse_down(MouseButton::Left, move |_, w, cx| {
-                    cx.stop_propagation();
-                    FluentAnimator::scroll_set_button_pressed(skey, false, true, w, cx);
-                    if horizontal {
-                        FluentAnimator::scroll_wheel(
-                            skey,
-                            SMALL_CHANGE_PX,
-                            0.0,
-                            true,
-                            true,
-                            false,
-                            w,
-                            cx,
-                        );
-                    } else {
-                        FluentAnimator::scroll_wheel(
-                            skey,
-                            0.0,
-                            SMALL_CHANGE_PX,
-                            true,
-                            false,
-                            true,
-                            w,
-                            cx,
-                        );
-                    }
-                })
-                .on_mouse_up(MouseButton::Left, move |_, w, cx| {
-                    FluentAnimator::scroll_set_button_pressed(skey, false, false, w, cx);
-                })
-                .on_mouse_up_out(MouseButton::Left, move |_, w, cx| {
-                    FluentAnimator::scroll_set_button_pressed(skey, false, false, w, cx);
-                });
-            if btn_along >= 1.0 {
-                inc = inc.child(font_icon(inc_glyph).size(8.0).color(arrow_color));
-            }
-
-            let track_key = anim_key(&ElementId::Name(format!("{id_str}-track").into()));
-            let track = div()
-                .id(ElementId::Name(format!("{id_str}-track").into()))
-                .relative()
-                .flex_1()
-                .size_full()
-                .on_mouse_down(MouseButton::Left, move |ev: &MouseDownEvent, w, cx| {
-                    cx.stop_propagation();
-                    let (max_off, vp, content) = resolve_metrics(&sh_down);
-                    if max_off <= 0.5 {
-                        return;
-                    }
-                    if let Some(b) = FluentAnimator::anchor_bounds(track_key, cx) {
-                        let (local, track_len) = if horizontal {
-                            (
-                                f32::from(ev.position.x - b.origin.x),
-                                f32::from(b.size.width),
-                            )
-                        } else {
-                            (
-                                f32::from(ev.position.y - b.origin.y),
-                                f32::from(b.size.height),
-                            )
-                        };
-                        let track_len = track_len.max(1.0);
-                        let thumb_len =
-                            (track_len * (vp / content)).clamp(MIN_THUMB.min(track_len), track_len);
-                        let travel = (track_len - thumb_len).max(0.5);
-                        let cur = if horizontal {
-                            (-f32::from(sh_down.offset().x)).clamp(0.0, max_off)
-                        } else {
-                            (-f32::from(sh_down.offset().y)).clamp(0.0, max_off)
-                        };
-                        let thumb_start = (cur / max_off) * travel;
-                        let thumb_end = thumb_start + thumb_len;
-
-                        if local >= thumb_start && local <= thumb_end {
-                            FluentAnimator::scroll_set_dragging(skey, true, local, cur, w, cx);
-                        } else {
-                            let delta = if local < thumb_start { -vp } else { vp };
-                            if horizontal {
-                                FluentAnimator::scroll_wheel(
-                                    skey, delta, 0.0, true, true, false, w, cx,
-                                );
-                            } else {
-                                FluentAnimator::scroll_wheel(
-                                    skey, 0.0, delta, true, false, true, w, cx,
-                                );
-                            }
-                        }
-                    }
-                })
-                .on_mouse_move(move |ev: &MouseMoveEvent, w, cx| {
-                    let (dragging, origin, start_scroll) =
-                        FluentAnimator::scroll_drag_state(skey, cx).unwrap_or((false, 0.0, 0.0));
-                    if dragging && ev.pressed_button == Some(MouseButton::Left) {
-                        let (max_off, vp, content) = resolve_metrics(&sh_move);
-                        if max_off <= 0.5 {
-                            return;
-                        }
-                        if let Some(b) = FluentAnimator::anchor_bounds(track_key, cx) {
-                            let (local, track_len) = if horizontal {
-                                (
-                                    f32::from(ev.position.x - b.origin.x),
-                                    f32::from(b.size.width),
-                                )
-                            } else {
-                                (
-                                    f32::from(ev.position.y - b.origin.y),
-                                    f32::from(b.size.height),
-                                )
-                            };
-                            let track_len = track_len.max(1.0);
-                            let thumb_len = (track_len * (vp / content))
-                                .clamp(MIN_THUMB.min(track_len), track_len);
-                            let travel = (track_len - thumb_len).max(0.5);
-                            let target = (start_scroll + ((local - origin) / travel) * max_off)
-                                .clamp(0.0, max_off);
-                            if self.deferred {
-                                thumb_move.read(cx).set(Some(target));
-                                w.refresh();
-                                return;
-                            }
-                            if horizontal {
-                                FluentAnimator::scroll_set_immediate(
-                                    skey,
-                                    Some(target),
-                                    None,
-                                    w,
-                                    cx,
-                                );
-                            } else {
-                                FluentAnimator::scroll_set_immediate(
-                                    skey,
-                                    None,
-                                    Some(target),
-                                    w,
-                                    cx,
-                                );
-                            }
-                        }
-                    }
-                })
-                .on_mouse_up(MouseButton::Left, move |_: &MouseUpEvent, w, cx| {
-                    release(w, cx);
-                })
-                .on_mouse_up_out(MouseButton::Left, move |_: &MouseUpEvent, w, cx| {
-                    release_out(w, cx);
-                })
-                .child(
-                    canvas(
-                        move |bounds, _, cx| {
-                            FluentAnimator::set_anchor_bounds(track_key, bounds, cx);
-                        },
-                        move |bounds, _, window, cx| {
-                            let (max_off, vp, content) = resolve_metrics(&sh_paint);
-                            if max_off <= 0.5 {
-                                return;
-                            }
-                            let cur = if horizontal {
-                                (-f32::from(sh_paint.offset().x)).clamp(0.0, max_off)
-                            } else {
-                                (-f32::from(sh_paint.offset().y)).clamp(0.0, max_off)
-                            };
-                            let ratio =
-                                (thumb_paint.read(cx).get().unwrap_or(cur) / max_off).clamp(0., 1.);
-                            let mut transparent_border = thumb_color;
-                            transparent_border.a = 0.0;
-
-                            let mini_pad = 4.0 * (1.0 - expanded);
-
-                            let thumb_bounds = if horizontal {
-                                let track_w = f32::from(bounds.size.width);
-                                if track_w <= 1.0 {
-                                    return;
-                                }
-                                let base_len = (track_w * (vp / content))
-                                    .clamp(MIN_THUMB.min(track_w), track_w);
-                                let base_x =
-                                    f32::from(bounds.origin.x) + ratio * (track_w - base_len);
-                                let x0 = base_x + mini_pad;
-                                let w = (base_len - 2.0 * mini_pad).max(4.0);
-                                let bottom_y =
-                                    f32::from(bounds.origin.y + bounds.size.height) - thumb_w - 1.0;
-                                let center_y = f32::from(bounds.origin.y)
-                                    + (f32::from(bounds.size.height) - thumb_w) * 0.5;
-                                let y0 = lerpf(bottom_y, center_y, expanded);
-                                Bounds::from_corners(
-                                    point(px(x0), px(y0)),
-                                    point(px(x0 + w), px(y0 + thumb_w)),
-                                )
-                            } else {
-                                let track_h = f32::from(bounds.size.height);
-                                if track_h <= 1.0 {
-                                    return;
-                                }
-                                let base_len = (track_h * (vp / content))
-                                    .clamp(MIN_THUMB.min(track_h), track_h);
-                                let base_y =
-                                    f32::from(bounds.origin.y) + ratio * (track_h - base_len);
-                                let y0 = base_y + mini_pad;
-                                let h = (base_len - 2.0 * mini_pad).max(4.0);
-                                let right_x =
-                                    f32::from(bounds.origin.x + bounds.size.width) - thumb_w - 1.0;
-                                let center_x = f32::from(bounds.origin.x)
-                                    + (f32::from(bounds.size.width) - thumb_w) * 0.5;
-                                let x0 = lerpf(right_x, center_x, expanded);
-                                Bounds::from_corners(
-                                    point(px(x0), px(y0)),
-                                    point(px(x0 + thumb_w), px(y0 + h)),
-                                )
-                            };
-
-                            window.paint_quad(quad(
-                                thumb_bounds,
-                                Corners::all(px(thumb_w * 0.5)),
-                                thumb_color,
-                                Edges::default(),
-                                transparent_border,
-                                BorderStyle::Solid,
-                            ));
-                        },
-                    )
-                    .size_full(),
-                );
-
-            let mut bar = div()
-                .id(self.id)
-                .rounded(px(6.0))
-                .bg(if has_overflow {
-                    track_bg
-                } else {
-                    gpui::transparent_black()
-                })
-                .flex()
-                .items_center()
-                .on_hover(move |h, w, cx| FluentAnimator::scroll_set_bar_hovered(skey, *h, w, cx));
-
-            if horizontal {
-                bar = bar.h(px(BAR_SIZE));
-                if self.overlay {
-                    bar = bar.absolute().left_0().right_0().bottom_0();
-                } else {
-                    bar = bar.w(px(self.length));
+                let (alpha, deadline) = entry.indicator_opacity(now, delay, animate);
+                opacity = alpha;
+                if let Some(t) = deadline {
+                    schedule(t);
                 }
+            }
+        }
+        if let Some(start) = s.fade_start {
+            opacity *= (1. - (now - start) / ANIM_FAST_SECS) as f32;
+        }
+        let visual = if touch {
+            BarVisual::default()
+        } else {
+            s.transition
+                .set_target(!hidden && (pinned || active), now, animate);
+            if let Some(t) = s.transition.next_frame(now, animate) {
+                schedule(t);
+            }
+            s.transition.sample(now, animate)
+        };
+        if let Some(press) = s.press
+            && press.kind != ScrollEventKind::ThumbTrack
+            && hover == Some(press.kind)
+        {
+            let scale_at = press.started + paint::PRESS_DELAY;
+            schedule(if now < scale_at {
+                scale_at
             } else {
-                bar = bar.w(px(BAR_SIZE)).flex_col();
-                if self.overlay {
-                    bar = bar.absolute().top_0().bottom_0().right_0();
-                } else {
-                    bar = bar.h(px(self.length));
-                }
-            }
-
-            if !has_overflow {
-                return bar;
-            }
-            return bar.child(dec).child(track).child(inc);
+                press.next_repeat
+            });
         }
 
-        let minimum = self.minimum;
-        let maximum = self.maximum.max(minimum);
-        let range = (maximum - minimum).max(0.0);
-        let clamped_value = self.value.clamp(minimum, maximum);
-        let viewport_size = self.viewport_size.unwrap_or_else(|| {
-            if range > 0.0 {
-                let r = self.viewport_ratio as f64;
-                range * r / (1.0 - r).max(0.05)
-            } else {
-                0.0
-            }
-        });
-        let enabled = self.enabled;
-        let small_change = self.small_change;
-        let large_change = self.large_change;
-        let indicator_mode = self.indicator_mode;
-        let length = self.length;
-        let end_scroll = self.scroll_event.clone();
-        let on_change = if let Some(scroll) = self.scroll_event {
-            let change = self.on_change;
-            let callback: UiEvent<f64> = Rc::new(move |v, w, cx| {
-                let kind = ScrollBarStore::with_state(key, cx, |s| {
-                    if s.dec_pressed {
-                        ScrollEventKind::SmallDecrement
-                    } else if s.inc_pressed {
-                        ScrollEventKind::SmallIncrement
-                    } else if s.large_dec_pressed {
-                        ScrollEventKind::LargeDecrement
-                    } else if s.large_inc_pressed {
-                        ScrollEventKind::LargeIncrement
-                    } else {
-                        ScrollEventKind::ThumbTrack
-                    }
-                });
-                scroll(kind, v, w, cx);
-                if let Some(f) = &change {
-                    f(v, w, cx)
+        paint::Chrome {
+            colors: &cx.fluent_theme().colors,
+            enabled: self.enabled,
+            mode,
+            visual,
+            opacity,
+        }
+        .paint(rail, parts, &s, now, window);
+        drop(s);
+        if let Some(hits) = hits {
+            self.listen(state, rail, parts, hits, window, cx);
+        }
+        State::schedule(state, now, wake, window, cx);
+    }
+
+    fn rail(&self, bounds: Bounds<Pixels>) -> Rail {
+        let corner = self.pair.is_some()
+            && self.scroll_handle.as_ref().is_some_and(|handle| {
+                let max = handle.max_offset();
+                if self.horizontal {
+                    max.y > px(0.)
+                } else {
+                    max.x > px(0.)
                 }
             });
-            Some(callback)
+        Rail::new(bounds, self.horizontal, self.overlay, corner)
+    }
+}
+
+impl RenderOnce for ScrollBar {
+    fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let key = anim_key(&self.id);
+        if let Some(handle) = &self.scroll_handle {
+            if self.scroll_key.is_none() {
+                self.scroll_key = Some(key);
+                FluentAnimator::bind_scroll_handle(key, handle.clone(), cx);
+                FluentAnimator::step_scroll(key, window, cx);
+            }
         } else {
-            self.on_change
-        };
-
-        let (is_hovered, hover_along, is_active, dec_pressed, inc_pressed) =
-            ScrollBarStore::with_state(key, cx, |st| {
-                st.min = minimum;
-                st.max = maximum;
-                st.small_change = small_change;
-                st.large_change = large_change;
-                st.enabled = enabled;
-                st.on_change = on_change.clone();
-                if !enabled {
-                    st.release();
-                    st.hovered = false;
-                    st.hover_along = None;
-                }
-                if !st.dragging && !st.is_repeating_or_pressed() {
-                    st.live_value = clamped_value;
-                }
-                (
-                    st.hovered,
-                    st.hover_along,
-                    st.dragging || st.is_repeating_or_pressed(),
-                    st.dec_pressed,
-                    st.inc_pressed,
-                )
-            });
-
-        let target_exp = if enabled && (is_hovered || is_active) {
-            1.0
-        } else {
-            0.0
-        };
-        let expanded = FluentAnimator::step_exp_expansion(key, target_exp, window, cx);
-
-        let is_touch = indicator_mode == ScrollBarIndicatorMode::Touch;
-        let parts = compute_scroll_bar_parts(
-            length,
-            minimum,
-            maximum,
-            clamped_value,
-            viewport_size,
-            if is_touch { 0.0 } else { 1.0 },
-        );
-
-        let (thumb_color, arrow_color_base, arrow_active_base, track_color_base) = if enabled {
-            (
-                colors.ctrl_strong_fill_default,
-                colors.ctrl_strong_fill_default,
-                colors.text_secondary,
-                colors.subtle_fill_secondary,
-            )
-        } else {
-            (
-                colors.ctrl_strong_fill_disabled,
-                colors.ctrl_strong_fill_disabled,
-                colors.ctrl_strong_fill_disabled,
-                colors.subtle_fill_secondary,
-            )
-        };
-
-        let dec_hovered = enabled
-            && hover_along
-                .is_some_and(|a| a >= parts.dec_start && a < parts.dec_start + parts.dec_len);
-        let inc_hovered = enabled
-            && hover_along
-                .is_some_and(|a| a >= parts.inc_start && a < parts.inc_start + parts.inc_len);
-
-        let dec_arrow_color = if dec_pressed || dec_hovered {
-            arrow_active_base
-        } else {
-            arrow_color_base
+            self.scroll_key = None;
         }
-        .opacity(expanded);
-        let inc_arrow_color = if inc_pressed || inc_hovered {
-            arrow_active_base
+        let mut root = div().id(self.id.clone()).flex_shrink_0();
+        root = if self.overlay {
+            root.absolute().inset_0().size_full()
+        } else if self.horizontal {
+            root.relative().w(px(self.length)).h(px(BAR_SIZE))
         } else {
-            arrow_color_base
-        }
-        .opacity(expanded);
-
-        let (bar_w, bar_h) = if horizontal {
-            (length, BAR_SIZE)
-        } else {
-            (BAR_SIZE, length)
+            root.relative().w(px(BAR_SIZE)).h(px(self.length))
         };
-
-        if indicator_mode == ScrollBarIndicatorMode::None {
-            return div().id(self.id).w(px(bar_w)).h(px(bar_h)).flex_shrink_0();
-        }
-
-        let interactive_canvas = canvas(
-            move |bounds: Bounds<Pixels>, window, _cx| {
-                let hitbox = window.insert_hitbox(bounds, gpui::HitboxBehavior::Normal);
-                (bounds, hitbox)
-            },
-            move |bounds, (_, hitbox), window, _cx| {
-                let bx = f32::from(bounds.origin.x);
-                let by = f32::from(bounds.origin.y);
-                let bw = f32::from(bounds.size.width);
-                let bh = f32::from(bounds.size.height);
-                let cur_len = if horizontal { bw } else { bh };
-                let p = compute_scroll_bar_parts(
-                    cur_len,
-                    minimum,
-                    maximum,
-                    clamped_value,
-                    viewport_size,
-                    if is_touch { 0.0 } else { 1.0 },
-                );
-
-                // Paint track & thumb
-                let mut transparent = thumb_color;
-                transparent.a = 0.0;
-
-                if is_touch {
-                    if p.thumb_visible {
-                        let len = p.thumb_len.max(TOUCH_MIN);
-                        let rect = if horizontal {
-                            let y0 = by + bh - TOUCH_WIDTH - TOUCH_MARGIN;
-                            Bounds::from_corners(
-                                point(px(bx + p.thumb_start), px(y0)),
-                                point(px(bx + p.thumb_start + len), px(y0 + TOUCH_WIDTH)),
-                            )
-                        } else {
-                            let x0 = bx + bw - TOUCH_WIDTH - TOUCH_MARGIN;
-                            Bounds::from_corners(
-                                point(px(x0), px(by + p.thumb_start)),
-                                point(px(x0 + TOUCH_WIDTH), px(by + p.thumb_start + len)),
-                            )
-                        };
-                        window.paint_quad(quad(
-                            rect,
-                            Corners::all(px(TOUCH_WIDTH * 0.5)),
-                            thumb_color,
-                            Edges::default(),
-                            transparent,
-                            BorderStyle::Solid,
-                        ));
-                    }
-                } else {
-                    if expanded > 0.005 {
-                        let track_fill = track_color_base.opacity(expanded);
-                        let mut tb = track_fill;
-                        tb.a = 0.0;
-                        window.paint_quad(quad(
-                            bounds,
-                            Corners::default(),
-                            track_fill,
-                            Edges::default(),
-                            tb,
-                            BorderStyle::Solid,
-                        ));
-                    }
-
-                    if p.thumb_visible {
-                        let across = if horizontal { bh } else { bw };
-                        let box_size = THUMB_THIN + (across - THUMB_THIN) * expanded;
-                        let box_offset =
-                            (across - box_size) * 0.5 + THUMB_OFFSET * (1.0 - expanded);
-                        let inset = THUMB_STROKE * 0.5;
-                        let visual_cross = (box_size - THUMB_STROKE).max(0.0);
-                        let visual_along = (p.thumb_len - THUMB_STROKE).max(0.0);
-                        if visual_cross > 0.0 && visual_along > 0.0 {
-                            let rect = if horizontal {
-                                let x0 = bx + p.thumb_start + inset;
-                                let y0 = by + box_offset + inset;
-                                Bounds::from_corners(
-                                    point(px(x0), px(y0)),
-                                    point(px(x0 + visual_along), px(y0 + visual_cross)),
-                                )
-                            } else {
-                                let x0 = bx + box_offset + inset;
-                                let y0 = by + p.thumb_start + inset;
-                                Bounds::from_corners(
-                                    point(px(x0), px(y0)),
-                                    point(px(x0 + visual_cross), px(y0 + visual_along)),
-                                )
-                            };
-                            window.paint_quad(quad(
-                                rect,
-                                Corners::all(px((visual_cross * 0.5).min(THUMB_CORNER))),
-                                thumb_color,
-                                Edges::default(),
-                                transparent,
-                                BorderStyle::Solid,
-                            ));
-                        }
-                    }
-                }
-
-                // Register window-level pointer handlers for drag & repeat
-                if enabled {
-                    let origin_along = if horizontal { bx } else { by };
-                    let free_travel = (p.track_len - p.thumb_len).max(0.0);
-
-                    window.on_mouse_event({
-                        let hitbox = hitbox.clone();
-                        let on_change = on_change.clone();
-                        move |ev: &MouseDownEvent, phase, window, cx| {
-                            if phase != DispatchPhase::Bubble
-                                || ev.button != MouseButton::Left
-                                || !hitbox.is_hovered(window)
-                            {
-                                return;
-                            }
-                            cx.stop_propagation();
-                            let local = if horizontal {
-                                f32::from(ev.position.x) - origin_along
-                            } else {
-                                f32::from(ev.position.y) - origin_along
-                            };
-
-                            if p.dec_len > 0.0
-                                && local >= p.dec_start
-                                && local < p.dec_start + p.dec_len
-                            {
-                                let (token, fire) = ScrollBarStore::with_state(key, cx, |st| {
-                                    st.live_value = clamped_value;
-                                    st.dec_pressed = true;
-                                    st.repeat_gen = st.repeat_gen.wrapping_add(1);
-                                    let tok = st.repeat_gen;
-                                    (tok, st.step_value(RepeatAction::SmallDec))
-                                });
-                                if let Some((v, cb)) = fire {
-                                    cb(v, window, cx);
-                                }
-                                spawn_sb_repeat_timer(
-                                    key,
-                                    token,
-                                    RepeatAction::SmallDec,
-                                    window,
-                                    cx,
-                                );
-                                window.refresh();
-                                return;
-                            }
-                            if p.inc_len > 0.0
-                                && local >= p.inc_start
-                                && local < p.inc_start + p.inc_len
-                            {
-                                let (token, fire) = ScrollBarStore::with_state(key, cx, |st| {
-                                    st.live_value = clamped_value;
-                                    st.inc_pressed = true;
-                                    st.repeat_gen = st.repeat_gen.wrapping_add(1);
-                                    let tok = st.repeat_gen;
-                                    (tok, st.step_value(RepeatAction::SmallInc))
-                                });
-                                if let Some((v, cb)) = fire {
-                                    cb(v, window, cx);
-                                }
-                                spawn_sb_repeat_timer(
-                                    key,
-                                    token,
-                                    RepeatAction::SmallInc,
-                                    window,
-                                    cx,
-                                );
-                                window.refresh();
-                                return;
-                            }
-                            if p.thumb_visible
-                                && local >= p.thumb_start
-                                && local < p.thumb_start + p.thumb_len
-                            {
-                                ScrollBarStore::with_state(key, cx, |st| {
-                                    st.dragging = true;
-                                    st.drag_origin = local;
-                                    st.drag_value = clamped_value;
-                                    st.live_value = clamped_value;
-                                    st.on_change = on_change.clone();
-                                });
-                                window.refresh();
-                                return;
-                            }
-                            if local >= p.large_dec_start
-                                && local < p.large_dec_start + p.large_dec_len
-                            {
-                                let (token, fire) = ScrollBarStore::with_state(key, cx, |st| {
-                                    st.live_value = clamped_value;
-                                    st.large_dec_pressed = true;
-                                    st.repeat_gen = st.repeat_gen.wrapping_add(1);
-                                    let tok = st.repeat_gen;
-                                    (tok, st.step_value(RepeatAction::LargeDec))
-                                });
-                                if let Some((v, cb)) = fire {
-                                    cb(v, window, cx);
-                                }
-                                spawn_sb_repeat_timer(
-                                    key,
-                                    token,
-                                    RepeatAction::LargeDec,
-                                    window,
-                                    cx,
-                                );
-                                window.refresh();
-                                return;
-                            }
-                            if local >= p.large_inc_start
-                                && local < p.large_inc_start + p.large_inc_len
-                            {
-                                let (token, fire) = ScrollBarStore::with_state(key, cx, |st| {
-                                    st.live_value = clamped_value;
-                                    st.large_inc_pressed = true;
-                                    st.repeat_gen = st.repeat_gen.wrapping_add(1);
-                                    let tok = st.repeat_gen;
-                                    (tok, st.step_value(RepeatAction::LargeInc))
-                                });
-                                if let Some((v, cb)) = fire {
-                                    cb(v, window, cx);
-                                }
-                                spawn_sb_repeat_timer(
-                                    key,
-                                    token,
-                                    RepeatAction::LargeInc,
-                                    window,
-                                    cx,
-                                );
-                                window.refresh();
-                            }
-                        }
-                    });
-
-                    window.on_mouse_event({
-                        let hitbox = hitbox.clone();
-                        move |ev: &MouseMoveEvent, phase, window, cx| {
-                            if phase != DispatchPhase::Bubble {
-                                return;
-                            }
-                            let over = hitbox.is_hovered(window);
-                            let local = if horizontal {
-                                f32::from(ev.position.x) - origin_along
-                            } else {
-                                f32::from(ev.position.y) - origin_along
-                            };
-
-                            let (need_refresh, drag_fire) =
-                                ScrollBarStore::with_state(key, cx, |st| {
-                                    let prev_h = st.hovered;
-                                    let prev_local = st.hover_along;
-                                    st.hovered = over;
-                                    st.hover_along = if over { Some(local) } else { None };
-                                    let mut refresh =
-                                        prev_h != over || (over && prev_local != st.hover_along);
-
-                                    let mut fire = None;
-                                    if st.dragging {
-                                        if !ev.dragging() {
-                                            st.release();
-                                            refresh = true;
-                                        } else if over && free_travel > 0.0 && range > 0.0 {
-                                            let offset = ((local - st.drag_origin) as f64
-                                                / free_travel as f64)
-                                                * range;
-                                            if offset.is_finite() {
-                                                let target = (st.drag_value + offset)
-                                                    .clamp(minimum, maximum);
-                                                if (target - st.live_value).abs() >= f64::EPSILON {
-                                                    st.live_value = target;
-                                                    fire =
-                                                        st.on_change.clone().map(|cb| (target, cb));
-                                                }
-                                            }
-                                        }
-                                    }
-                                    (refresh, fire)
-                                });
-
-                            if let Some((v, cb)) = drag_fire {
-                                cb(v, window, cx);
-                                window.refresh();
-                            } else if need_refresh {
-                                window.refresh();
-                            }
-                        }
-                    });
-
-                    let end_scroll = end_scroll.clone();
-                    window.on_mouse_event(move |ev: &MouseUpEvent, phase, window, cx| {
-                        let over = hitbox.is_hovered(window);
-                        if ev.button == MouseButton::Left
-                            && (phase == DispatchPhase::Bubble || !over)
+        let scroll_key = self.scroll_key;
+        let state = window
+            .use_keyed_state(("scrollbar", key), cx, move |_, cx| {
+                if let Some(key) = scroll_key {
+                    cx.on_release(move |state: &mut SharedState, cx| {
+                        if state.borrow().press.is_some()
+                            && cx.has_global::<FluentAnimator>()
+                            && let Some(scroll) =
+                                FluentAnimator::global_mut(cx).scrolls.get_mut(&key)
                         {
-                            let (released, value) = ScrollBarStore::with_state(key, cx, |st| {
-                                (st.release(), st.live_value)
-                            });
-                            if released {
-                                if over && let Some(cb) = &end_scroll {
-                                    cb(ScrollEventKind::EndScroll, value, window, cx)
-                                }
-                                window.refresh();
-                            }
+                            scroll.dragging = false;
+                            scroll.dec_pressed = false;
+                            scroll.inc_pressed = false;
+                        }
+                    })
+                    .detach();
+                }
+                SharedState::default()
+            })
+            .read(cx)
+            .clone();
+        let bar = Rc::new(self);
+        let layout = bar.clone();
+        let prepaint_state = state.clone();
+        root.child(
+            canvas(
+                move |bounds, window, _| {
+                    let rail = layout.rail(bounds).layout_round(window.scale_factor());
+                    let range = layout.range_now();
+                    if (layout.scroll_handle.is_some() && range.span() <= 0.) || rail.length() <= 0.
+                    {
+                        return None;
+                    }
+                    let interactive =
+                        layout.enabled && layout.indicator_mode == ScrollBarIndicatorMode::Mouse;
+                    let hits = interactive.then(|| {
+                        // A normal viewport hitbox observes movement without
+                        // stealing input. Only the 12 DIP strip covers content.
+                        let area = if layout.overlay { bounds } else { rail.bounds };
+                        let viewer = window.insert_hitbox(area, HitboxBehavior::Normal);
+                        let strip = window
+                            .insert_hitbox(rail.bounds, HitboxBehavior::BlockMouseExceptScroll);
+                        if let Some(pair) = &layout.pair {
+                            pair[usize::from(layout.horizontal)].set(Some(strip.id));
+                        }
+                        let drag = prepaint_state.borrow().dragging().then(|| {
+                            window.insert_hitbox(
+                                Bounds::new(Default::default(), window.viewport_size()),
+                                HitboxBehavior::Normal,
+                            )
+                        });
+                        input::Hits {
+                            viewer,
+                            strip,
+                            drag,
                         }
                     });
-                }
-            },
+                    Some((rail, range, hits))
+                },
+                move |_, frame, window, cx| {
+                    if let Some((rail, range, hits)) = frame {
+                        bar.paint_frame(&state, rail, range, hits, window, cx);
+                    } else {
+                        bar.cancel(&state, window, cx);
+                        *state.borrow_mut() = State::default();
+                    }
+                },
+            )
+            .absolute()
+            .inset_0()
+            .size_full(),
         )
-        .absolute()
-        .inset_0()
-        .size_full();
-
-        let mut bar = div()
-            .id(self.id)
-            .relative()
-            .w(px(bar_w))
-            .h(px(bar_h))
-            .flex_shrink_0()
-            .child(interactive_canvas);
-
-        // Paint arrow glyphs in Mouse mode when expanded > 0.005.
-        if !is_touch && expanded > 0.005 {
-            let dec_el = div()
-                .absolute()
-                .left(px(if horizontal { parts.dec_start } else { 0.0 }))
-                .top(px(if horizontal { 0.0 } else { parts.dec_start }))
-                .w(px(if horizontal { parts.dec_len } else { BAR_SIZE }))
-                .h(px(if horizontal { BAR_SIZE } else { parts.dec_len }))
-                .overflow_hidden()
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(font_icon(dec_glyph).size(8.0).color(dec_arrow_color));
-
-            let inc_el = div()
-                .absolute()
-                .left(px(if horizontal { parts.inc_start } else { 0.0 }))
-                .top(px(if horizontal { 0.0 } else { parts.inc_start }))
-                .w(px(if horizontal { parts.inc_len } else { BAR_SIZE }))
-                .h(px(if horizontal { BAR_SIZE } else { parts.inc_len }))
-                .overflow_hidden()
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(font_icon(inc_glyph).size(8.0).color(inc_arrow_color));
-
-            bar = bar.child(dec_el).child(inc_el);
-        }
-
-        bar
     }
 }
 
 pub fn scroll_bar(id: impl Into<ElementId>) -> ScrollBar {
     ScrollBar::new(id)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn scroll_bar_parts_follow_spec() {
-        // Vertical bar height 200, range 0..1000, viewport 200, value 200, mouse mode (expanded=1.0)
-        // track_len = 200 - 24 = 176
-        // thumb_len = max(30, 176 * 200 / (200 + 1000)) = max(30, 29.333) = 30.0
-        // pct = 200 / 1000 = 0.2 -> thumb_off = (176 - 30) * 0.2 = 29.2
-        let p = compute_scroll_bar_parts(200.0, 0.0, 1000.0, 200.0, 200.0, 1.0);
-        assert!(p.thumb_visible);
-        assert_eq!(p.dec_start, 0.0);
-        assert_eq!(p.dec_len, 12.0);
-        assert_eq!(p.inc_start, 188.0);
-        assert_eq!(p.inc_len, 12.0);
-        assert_eq!(p.track_start, 12.0);
-        assert_eq!(p.track_len, 176.0);
-        assert!((p.thumb_len - 30.0).abs() < 0.01);
-        assert!((p.thumb_start - (12.0 + 29.2)).abs() < 0.01);
-        assert!((p.large_dec_len - 29.2).abs() < 0.01);
-
-        // Horizontal bar width 300, range 0..500, viewport 100, value 0
-        // track_len = 300 - 24 = 276
-        // thumb_len = 276 * 100 / 600 = 46.0
-        let ph = compute_scroll_bar_parts(300.0, 0.0, 500.0, 0.0, 100.0, 1.0);
-        assert!(ph.thumb_visible);
-        assert!((ph.thumb_len - 46.0).abs() < 0.01);
-        assert_eq!(ph.thumb_start, 12.0);
-    }
 }

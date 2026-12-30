@@ -651,13 +651,117 @@ pub fn render_pager(app: &GalleryApp, _w: &mut Window, cx: &mut Context<GalleryA
         .into_any_element()
 }
 
+fn scroll_bar_palette(cx: &gpui::App) -> impl IntoElement {
+    use fluent_gpui_components::ActiveFluentTheme;
+    const COLORS: [(&str, u32); 18] = [
+        ("Glacier", 0x81D4FA),
+        ("Cobalt", 0x688CF7),
+        ("Lavender", 0xAE9BFF),
+        ("Orchid", 0xCA83DE),
+        ("Rose", 0xEE83A0),
+        ("Coral", 0xFE9373),
+        ("Apricot", 0xFFBA79),
+        ("Honey", 0xF9CE64),
+        ("Lime", 0xBDDA73),
+        ("Fern", 0x79CC93),
+        ("Jade", 0x5CC7B2),
+        ("Lagoon", 0x54C6DB),
+        ("Azure", 0x519DE8),
+        ("Slate", 0x8F9DB8),
+        ("Mist", 0xC1D1DD),
+        ("Sand", 0xD6C4A2),
+        ("Copper", 0xC6936E),
+        ("Poppy", 0xE77171),
+    ];
+
+    let colors = &cx.fluent_theme().colors;
+    div()
+        .flex()
+        .flex_col()
+        .w_full()
+        .children(COLORS.map(|(name, hex)| {
+            div()
+                .w_full()
+                .h(px(40.))
+                .flex_shrink_0()
+                .flex()
+                .items_center()
+                .pl(px(16.))
+                .pr(px(32.))
+                .gap(px(12.))
+                .child(div().size(px(22.)).rounded(px(5.)).bg(gpui::rgb(hex)))
+                .child(
+                    div()
+                        .flex_1()
+                        .text_size(px(14.))
+                        .line_height(px(20.))
+                        .text_color(colors.text_primary)
+                        .child(name),
+                )
+                .child(
+                    div()
+                        .w(px(68.))
+                        .text_size(px(12.))
+                        .line_height(px(16.))
+                        .text_color(colors.text_secondary)
+                        .child(format!("#{hex:06X}")),
+                )
+        }))
+}
+
 pub fn render_scroll_bar(
     app: &GalleryApp,
     _w: &mut Window,
     cx: &mut Context<GalleryApp>,
 ) -> AnyElement {
+    use fluent_gpui_components::{
+        ActiveFluentTheme, FluentAnimator, ScrollBarIndicatorMode, scroll_viewer,
+    };
     let v_vert = cx.entity().clone();
     let v_horiz = cx.entity().clone();
+    let preview = cx.entity().clone();
+    let auto_hide = app
+        .scroll_bar_auto_hide
+        .unwrap_or_else(|| FluentAnimator::global(cx).auto_hide_scroll_bars());
+    let help = if auto_hide {
+        "Move over the list to see the thin indicator. Pause on it to reveal the arrows."
+    } else {
+        "The track and arrows stay visible. Turn on auto-hide to preview the transition."
+    };
+    let options = div()
+        .w(px(248.))
+        .flex()
+        .flex_col()
+        .gap(px(10.))
+        .child(
+            toggle_switch("sb-auto-hide")
+                .header("Automatically hide scroll bars")
+                .on(auto_hide)
+                .on_change(move |value, _, cx| {
+                    preview.update(cx, |a, cx| {
+                        a.scroll_bar_auto_hide = Some(value);
+                        cx.notify();
+                    });
+                }),
+        )
+        .child(fluent_text(help).size(13.).secondary())
+        .child(
+            fluent_text("Only the samples on this page change.")
+                .size(12.)
+                .secondary(),
+        );
+    let palette = div()
+        .w(px(288.))
+        .max_w_full()
+        .rounded(px(4.))
+        .overflow_hidden()
+        .bg(cx.fluent_theme().colors.solid_background)
+        .child(
+            scroll_viewer("sb-colors")
+                .h(240.)
+                .auto_hide_scroll_bars(auto_hide)
+                .child(scroll_bar_palette(cx)),
+        );
 
     div()
         .w_full()
@@ -666,11 +770,26 @@ pub fn render_scroll_bar(
         .gap(px(20.0))
         .child(page_header(
             "ScrollBar",
-            "A ScrollBar reports where the user asked to scroll to; it moves nothing on its own. ViewportSize is in the same units as the range and decides how much of the track the thumb covers.",
+            "Scroll the color list or drag its thumb. The size of the thumb shows how much of the content fits in the viewport.",
+        ))
+        .child(example_plain(
+            "ScrollViewer with an overlay ScrollBar",
+            card().w_full().child(
+                div()
+                    .w_full()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(px(28.))
+                    .child(palette)
+                    .child(options),
+            ),
+            None,
         ))
         .child(example_section(
             "A vertical ScrollBar over a range of 1000 with a viewport of 200.",
             scroll_bar("sb-v")
+                .always_visible(!auto_hide)
                 .horizontal(false)
                 .length(200.0)
                 .max(1000.0)
@@ -685,8 +804,9 @@ pub fn render_scroll_bar(
             Some(format!("{:.0}", app.scroll_v)),
         ))
         .child(example_section(
-            "A horizontal ScrollBar. Page steps come from LargeChange, the line buttons from SmallChange.",
+            "A horizontal ScrollBar with a line step of 5 and a page step of 100.",
             scroll_bar("sb-h")
+                .always_visible(!auto_hide)
                 .horizontal(true)
                 .length(300.0)
                 .max(500.0)
@@ -703,13 +823,14 @@ pub fn render_scroll_bar(
             Some(format!("{:.0}", app.scroll_h)),
         ))
         .child(example_section(
-            "A disabled ScrollBar.",
+            "A disabled touch indicator follows the horizontal value.",
             scroll_bar("sb-disabled")
-                .horizontal(false)
-                .length(200.0)
-                .max(1000.0)
-                .value(300.0)
-                .viewport_size(200.0)
+                .horizontal(true)
+                .length(300.0)
+                .max(500.0)
+                .value(app.scroll_h)
+                .viewport_size(100.0)
+                .indicator_mode(ScrollBarIndicatorMode::Touch)
                 .enabled(false),
             None,
         ))

@@ -18,8 +18,8 @@ use crate::controls::scroll_bar::scroll_bar;
 use crate::controls::scroll_viewer::scroll_event_delta;
 use crate::icon::{FLUENT_ICONS, ICON_FONT_FAMILY, icon_optical_size};
 use crate::motion::{
-    ANIM_FAST_SECS, ANIM_PRESS_SECS, Easing, FluentAnimator, SCROLL_EDGE_HOVER_PX, anim_key,
-    cubic_bezier, lerp_color, lerpf,
+    ANIM_FAST_SECS, ANIM_PRESS_SECS, Easing, FluentAnimator, anim_key, cubic_bezier, lerp_color,
+    lerpf,
 };
 use crate::theme::{ActiveFluentTheme, FluentThemeColors, metrics};
 
@@ -1922,16 +1922,6 @@ impl RenderOnce for TreeView {
                 if bw < 1.0 {
                     return;
                 }
-                if scrollable {
-                    let dist = f32::from(b.right() - ev.position.x);
-                    let edge = if dist >= 0.0 && dist < SCROLL_EDGE_HOVER_PX {
-                        1.0 - dist / SCROLL_EDGE_HOVER_PX
-                    } else {
-                        0.0
-                    };
-                    FluentAnimator::scroll_set_edge_hover(skey, edge, window, cx);
-                }
-
                 let local_x = f32::from(ev.position.x - b.origin.x);
                 let local_y = f32::from(ev.position.y - b.origin.y);
                 let cur_scroll = if scrollable {

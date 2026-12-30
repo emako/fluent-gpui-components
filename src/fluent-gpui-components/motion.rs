@@ -1,3 +1,4 @@
+pub(crate) mod scroll_bar;
 use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::time::Instant;
@@ -14,10 +15,15 @@ pub const ANIM_SLOW_SECS: f64 = 0.250;
 pub const ANIM_EPS: f32 = 0.001;
 
 pub const SCROLL_WHEEL_DURATION_SECS: f64 = 0.160;
-pub const SCROLL_ACTIVITY_HOLD_SECS: f64 = 0.6;
-pub const SCROLL_ACTIVITY_FADE_SECS: f64 = 0.4;
+/// ScrollViewer's MouseIndicator -> NoIndicator transition, then the
+/// ScrollBar's own NoIndicator storyboard.
+pub const SCROLL_ACTIVITY_HOLD_SECS: f64 = 2.0;
+pub const SCROLL_ACTIVITY_FADE_SECS: f64 = ANIM_FAST_SECS;
+/// Compatibility constant for custom exponential animations. Built-in
+/// scrollbars follow the Width and Opacity storyboards instead.
 pub const SCROLL_EXPANSION_RATE: f32 = 16.0;
-pub const SCROLL_EDGE_HOVER_PX: f32 = 24.0;
+pub const SCROLL_EDGE_HOVER_PX: f32 = crate::theme::metrics::SCROLLBAR_SIZE;
+/// The default three-line mouse wheel step. Scrollbar arrows advance one line.
 pub const SCROLLBAR_SMALL_CHANGE: f32 = 48.0;
 
 /// WinUI 3 standard cubic-bezier control points.
@@ -132,20 +138,6 @@ pub fn clamp01(v: f32) -> f32 {
 #[inline]
 pub fn lerpf(a: f32, b: f32, t: f32) -> f32 {
     a + (b - a) * t
-}
-
-/// Overlay scrollbar width target in `[0, 1]`.
-///
-/// `0` is the slim indicator (thin thumb, no arrows, no track). `1` is the
-/// standard bar. Scroll activity is intentionally not an input: it only changes
-/// indicator opacity, so the bar's first appearance stays slim.
-#[inline]
-pub(crate) fn overlay_expansion_target(pointer_active: bool, hover: f32) -> f32 {
-    if pointer_active {
-        1.0
-    } else {
-        hover.clamp(0.0, 1.0)
-    }
 }
 
 #[inline]
@@ -2573,17 +2565,29 @@ impl SmoothScrollState {
 
     #[inline]
     pub fn activity_expansion(&self, now: f64) -> f32 {
-        if self.last_activity_time <= 0.0 {
-            return 0.0;
-        }
-        let dt = now - self.last_activity_time;
-        if dt < SCROLL_ACTIVITY_HOLD_SECS {
-            1.0
-        } else if dt < SCROLL_ACTIVITY_HOLD_SECS + SCROLL_ACTIVITY_FADE_SECS {
-            (1.0 - ((dt - SCROLL_ACTIVITY_HOLD_SECS) / SCROLL_ACTIVITY_FADE_SECS) as f32)
-                .clamp(0.0, 1.0)
+        self.indicator_opacity(now, SCROLL_ACTIVITY_HOLD_SECS, true)
+            .0
+    }
+
+    /// Return the indicator opacity and the time of its next change.
+    pub(crate) fn indicator_opacity(
+        &self,
+        now: f64,
+        delay: f64,
+        animate: bool,
+    ) -> (f32, Option<f64>) {
+        let hide = self.last_activity_time + delay;
+        if self.last_activity_time <= 0. {
+            (0., None)
+        } else if now < hide {
+            (1., Some(hide))
+        } else if animate && now < hide + SCROLL_ACTIVITY_FADE_SECS {
+            (
+                (1. - (now - hide) / SCROLL_ACTIVITY_FADE_SECS) as f32,
+                Some(now),
+            )
         } else {
-            0.0
+            (0., None)
         }
     }
 
@@ -2614,6 +2618,11 @@ pub struct FluentAnimator {
     scheduled_windows: HashSet<WindowId>,
     pub override_mode: ReducedMotionOverride,
     pub system_animations_enabled: bool,
+    /// None follows the Windows accessibility preference.
+    pub scroll_bar_auto_hide_override: Option<bool>,
+    #[cfg(windows)]
+    scroll_settings: std::cell::Cell<Option<(Instant, bool)>>,
+    custom_bar_transitions: HashMap<u64, scroll_bar::BarTransition>,
     pub controls: HashMap<u64, ControlAnimCache>,
     pub nav_indicators: HashMap<u64, NavIndicatorAnim>,
     pub nav_indicator_trackers: HashMap<u64, NavIndicatorTracker>,
@@ -2637,6 +2646,10 @@ impl Default for FluentAnimator {
             scheduled_windows: HashSet::new(),
             override_mode: ReducedMotionOverride::System,
             system_animations_enabled: query_system_animations_enabled(),
+            scroll_bar_auto_hide_override: None,
+            #[cfg(windows)]
+            scroll_settings: Default::default(),
+            custom_bar_transitions: HashMap::new(),
             controls: HashMap::new(),
             nav_indicators: HashMap::new(),
             nav_indicator_trackers: HashMap::new(),
@@ -2675,7 +2688,7 @@ impl FluentAnimator {
     }
     /// Hold a consistent timestamp for animations and decoded frame selection
     /// while rendering static reference pages. Does not affect OS input timers.
-    #[cfg(feature = "test-support")]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn hold_reference_frame(hold: bool, cx: &mut App) {
         let animator = Self::global_mut(cx);
         if hold {
@@ -2688,7 +2701,7 @@ impl FluentAnimator {
 
     /// Advance a held clock for deterministic render tests without depending
     /// on the time it takes a GPU to read back the previous frame.
-    #[cfg(feature = "test-support")]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn advance_reference_frame(delta: std::time::Duration, cx: &mut App) {
         let clock = Self::global_mut(cx);
         assert!(
@@ -2697,6 +2710,31 @@ impl FluentAnimator {
         );
         clock.epoch -= delta;
         cx.refresh_windows();
+    }
+
+    /// Same setting used by WinUI's DXamlCore::ShouldUseDynamicScrollbars.
+    pub fn auto_hide_scroll_bars(&self) -> bool {
+        if let Some(preference) = self.scroll_bar_auto_hide_override {
+            return preference;
+        }
+        #[cfg(windows)]
+        {
+            // Only cache the value. GPUI can tear down the WinRT apartment
+            // before its App globals are dropped. Re-read on a subsequent
+            // render so changes in Settings do not require restarting.
+            if let Some((sampled, value)) = self.scroll_settings.get()
+                && sampled.elapsed() < std::time::Duration::from_secs(1)
+            {
+                return value;
+            }
+            let value = windows::UI::ViewManagement::UISettings::new()
+                .and_then(|s| s.AutoHideScrollBars())
+                .unwrap_or(true);
+            self.scroll_settings.set(Some((Instant::now(), value)));
+            value
+        }
+        #[cfg(not(windows))]
+        true
     }
 
     pub fn animations_enabled(&self) -> bool {
@@ -3003,7 +3041,7 @@ impl FluentAnimator {
         }
     }
 
-    /// Current scroll-activity fade (`0.6s` hold + `0.4s` fade) for the slim indicator.
+    /// Current MouseIndicator opacity after the last pointer or scroll activity.
     pub fn scroll_activity(key: u64, cx: &App) -> f32 {
         let anim = Self::global(cx);
         anim.scrolls
@@ -3012,19 +3050,13 @@ impl FluentAnimator {
             .unwrap_or(0.0)
     }
 
-    /// Advance both smooth wheel interpolation and
-    /// overlay scrollbar expansion, returning `expanded in [0.0, 1.0]`.
-    ///
-    /// The value starts at `0` (slim). It eases toward the standard bar only while
-    /// the pointer is on the bar, within the edge band, or while dragging / holding
-    /// an arrow. Wheel activity does not widen it.
+    /// Advance the shared offset. Each painted axis owns its own hover,
+    /// expansion and capture so that dragging one cannot activate the other.
+    /// The return value also supports custom, externally driven scrollbars.
     pub fn step_scroll(key: u64, window: &Window, cx: &mut App) -> f32 {
         let anim = Self::global_mut(cx);
         let now = anim.now();
-        let animate = anim.animations_enabled();
         let entry = anim.scrolls.entry(key).or_default();
-        let mut any_anim = false;
-
         if entry.wheel_active {
             let (x, y, still_active) = entry.sample_wheel(now);
             let max_off = entry.handle.max_offset();
@@ -3035,83 +3067,37 @@ impl FluentAnimator {
                 .set_offset(point(px(-clamped_x), px(-clamped_y)));
             entry.wheel_active = still_active;
             if still_active {
-                any_anim = true;
+                entry.last_activity_time = now;
             }
         }
-
-        let active = entry.dragging || entry.dec_pressed || entry.inc_pressed;
-        let act_exp = entry.activity_expansion(now);
-        let hover_exp = if entry.bar_hovered {
-            1.0
-        } else {
-            entry.edge_hover
-        };
-        let target = overlay_expansion_target(active, hover_exp);
-
-        let dt = if entry.expansion_init {
-            (now - entry.expansion_last_time).clamp(0.0, 0.05) as f32
-        } else {
-            0.0
-        };
-        entry.expansion_last_time = now;
-
-        if !entry.expansion_init {
-            entry.expansion = 0.0;
-            entry.expansion_init = true;
-        } else if !animate {
-            entry.expansion = target;
-        } else {
-            let k = (1.0 - (-dt * SCROLL_EXPANSION_RATE).exp()).min(1.0);
-            entry.expansion += (target - entry.expansion) * k;
-            if (target - entry.expansion).abs() <= ANIM_EPS {
-                entry.expansion = target;
-            }
-        }
-
-        let fading = act_exp > 0.0;
-        if (target - entry.expansion).abs() > ANIM_EPS || fading {
-            any_anim = true;
-        }
-
-        let expanded = entry.expansion;
-        if any_anim {
+        let moving = entry.wheel_active;
+        let hovered = entry.bar_hovered || entry.edge_hover > 0.;
+        let custom = hovered || entry.expansion_init;
+        if moving {
             Self::schedule_frame(window, cx);
         }
-        expanded
+        if custom {
+            let width = Self::step_exp_expansion(key, hovered as u8 as f32, window, cx);
+            let entry = Self::global_mut(cx).scrolls.get_mut(&key).unwrap();
+            entry.expansion_init = hovered || width > 0.;
+            entry.expansion_last_time = now;
+            entry.expansion = width;
+        }
+        Self::global(cx).scrolls[&key].expansion
     }
 
+    /// Retained for custom controls using the public animation helpers.
     pub fn step_exp_expansion(key: u64, target: f32, window: &Window, cx: &mut App) -> f32 {
         let anim = Self::global_mut(cx);
         let now = anim.now();
         let animate = anim.animations_enabled();
-        let ce = anim.controls.entry(key).or_default();
-
-        let dt = if ce.exp_expansion_init {
-            (now - ce.exp_expansion_last_time).clamp(0.0, 0.05) as f32
-        } else {
-            0.0
-        };
-        ce.exp_expansion_last_time = now;
-
-        if !ce.exp_expansion_init {
-            // First paint is the slim thumb; hover eases into the standard bar.
-            ce.exp_expansion = 0.0;
-            ce.exp_expansion_init = true;
-        } else if !animate {
-            ce.exp_expansion = target;
-        } else {
-            let k = (1.0 - (-dt * SCROLL_EXPANSION_RATE).exp()).min(1.0);
-            ce.exp_expansion += (target - ce.exp_expansion) * k;
-            if (target - ce.exp_expansion).abs() <= ANIM_EPS {
-                ce.exp_expansion = target;
-            }
-        }
-
-        let val = ce.exp_expansion;
-        if (target - val).abs() > ANIM_EPS {
+        let transition = anim.custom_bar_transitions.entry(key).or_default();
+        transition.set_target(target > 0., now, animate);
+        let width = transition.sample(now, animate).width;
+        if transition.next_frame(now, animate).is_some() {
             Self::schedule_frame(window, cx);
         }
-        val
+        width
     }
 
     pub fn set_control_drag(key: u64, origin: f32, start_value: f32, cx: &mut App) {
@@ -3662,6 +3648,87 @@ mod tests {
     }
 
     #[test]
+    fn scrollbar_mouse_indicator_holds_its_slim_geometry_until_expand_delay() {
+        use gpui::{
+            Context, IntoElement, ParentElement, Render, Styled, TestAppContext, div, point, px,
+        };
+        use std::time::Duration;
+
+        struct Sample;
+        impl Render for Sample {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                div().w(px(240.)).h(px(200.)).child(
+                    crate::scroll_viewer("probe")
+                        .h(200.)
+                        .child(div().w_full().h(px(800.))),
+                )
+            }
+        }
+        let mut app = TestAppContext::single();
+        app.update(|cx| {
+            crate::init(cx);
+            FluentAnimator::set_override(ReducedMotionOverride::ForceOn, cx);
+            FluentAnimator::global_mut(cx).scroll_bar_auto_hide_override = Some(true);
+        });
+        let (_, cx) = app.add_window_view(|_, _| Sample);
+        let frame = |cx: &mut gpui::VisualTestContext, ms| {
+            cx.update(|w, cx| {
+                let anim = FluentAnimator::global_mut(cx);
+                anim.reference_time = Some(anim.epoch + Duration::from_millis(ms));
+                w.refresh();
+                w.draw(cx).clear(cx);
+                let scale = w.scale_factor();
+                w.painted_quads()
+                    .into_iter()
+                    .filter_map(|q| {
+                        let b = q.bounds;
+                        let alpha = q.background.as_solid()?.a;
+                        (alpha > 0.
+                            && b.origin.x.0 >= 220. * scale
+                            && b.size.height.0 > 12. * scale)
+                            .then_some((
+                                b.origin.x.0 / scale,
+                                b.origin.y.0 / scale,
+                                b.size.width.0 / scale,
+                                b.size.height.0 / scale,
+                                alpha,
+                            ))
+                    })
+                    .collect::<Vec<_>>()
+            })
+        };
+        assert!(frame(cx, 1000).is_empty());
+        cx.simulate_mouse_move(point(px(40.), px(60.)), None, Default::default());
+        let slim = frame(cx, 1030);
+        cx.simulate_mouse_move(point(px(233.), px(28.)), None, Default::default());
+        frame(cx, 1030);
+        let waiting = frame(cx, 1350);
+        let expanded = frame(cx, 1630);
+        assert_eq!(slim.len(), 1);
+        // The straight part starts 3 DIP below the elliptical cap.
+        assert_eq!((slim[0].0, slim[0].1, slim[0].2), (234., 19., 2.));
+        assert_eq!(waiting, slim);
+        assert_eq!(expanded.len(), 2);
+        assert_eq!(expanded[0], (227., 1., 12., 198., 1.));
+        assert_eq!(expanded[1].0, 230.);
+        assert_eq!(expanded[1].4, slim[0].4);
+        assert!(
+            expanded
+                .iter()
+                .any(|q| q.2 == 6. && q.1 == slim[0].1 && q.3 == slim[0].3)
+        );
+        // Still within the former 24 DIP proximity band, outside the bar.
+        cx.simulate_mouse_move(point(px(221.), px(40.)), None, Default::default());
+        frame(cx, 1630);
+        assert_eq!(frame(cx, 2129), expanded);
+        assert_eq!(frame(cx, 2300), slim);
+        assert_eq!(frame(cx, 3629), slim);
+        let fading = frame(cx, 3671);
+        assert!((fading[0].4 / slim[0].4 - 0.506).abs() < 0.01);
+        assert!(frame(cx, 3714).is_empty());
+    }
+
+    #[test]
     fn bezier_endpoints_and_monotonicity() {
         let (x1, y1, x2, y2) = curves::DECELERATE;
         assert_eq!(cubic_bezier(0.0, x1, y1, x2, y2), 0.0);
@@ -3886,19 +3953,10 @@ mod tests {
         assert!(!active_end);
         assert!((y_end - 96.0).abs() < 0.01);
 
-        // Activity expansion: 0.6s hold + 0.4s fade (opacity of the slim indicator only)
-        assert_eq!(s.activity_expansion(1.50), 1.0);
-        let fade_mid = s.activity_expansion(1.080 + 0.8);
-        assert!((fade_mid - 0.5).abs() < 0.01);
-        assert_eq!(s.activity_expansion(1.080 + 1.1), 0.0);
-    }
-
-    #[test]
-    fn overlay_scrollbar_stays_slim_until_pointer_expands_it() {
-        assert_eq!(overlay_expansion_target(false, 0.0), 0.0);
-        assert_eq!(overlay_expansion_target(false, 0.4), 0.4);
-        assert_eq!(overlay_expansion_target(true, 0.0), 1.0);
-        assert_eq!(overlay_expansion_target(false, 2.0), 1.0);
+        assert_eq!(s.activity_expansion(1.080 + 1.999), 1.0);
+        let fade_mid = s.activity_expansion(1.080 + 2.0415);
+        assert!((fade_mid - 0.5).abs() < 0.001);
+        assert_eq!(s.activity_expansion(1.080 + 2.084), 0.0);
     }
 
     #[test]
