@@ -12,18 +12,23 @@ pub enum Page {
     ToggleSplit,
     Checkbox,
     ColorPicker,
+    ToolkitColorPicker,
     Combo,
     Radio,
     RadioButtons,
     Rating,
     RadialGauge,
+    RangeSelector,
     Segmented,
     Slider,
+    Thumb,
     Toggle,
     CatCollections,
     Flipview,
     Gridview,
     ItemsView,
+    ItemsControl,
+    Presenters,
     Selection,
     Listview,
     Listbox,
@@ -41,6 +46,11 @@ pub enum Page {
     CatLayout,
     Expander,
     Panels,
+    ContentHosts,
+    TileLayouts,
+    Parts,
+    DeveloperTools,
+    ParallaxView,
     Sizers,
     FlowLayouts,
     HeaderedControls,
@@ -64,6 +74,8 @@ pub enum Page {
     Motion,
     CatMenus,
     Commandbar,
+    AppBar,
+    AppBarButtons,
     TabbedCommandBar,
     CommandFlyout,
     Menus,
@@ -72,6 +84,7 @@ pub enum Page {
     TeachingTip,
     CatNavigation,
     Breadcrumb,
+    Hub,
     Frame,
     NavigationView,
     SelectorBar,
@@ -93,6 +106,8 @@ pub enum Page {
     CatWindowing,
     TitleBar,
     Materials,
+    OverlayPresenter,
+    SwapChain,
     DragDrop,
     Settings,
 }
@@ -106,7 +121,7 @@ pub struct Entry {
     pub blurb: &'static str,
 }
 
-pub const ENTRIES: [Entry; 91] = [
+pub const ENTRIES: [Entry; 106] = [
     Entry {
         page: Page::Home,
         kind: NavKind::Item,
@@ -172,6 +187,14 @@ pub const ENTRIES: [Entry; 91] = [
         blurb: "",
     },
     Entry {
+        page: Page::ToolkitColorPicker,
+        kind: NavKind::Child,
+        category: Some(Page::CatBasic),
+        icon: None,
+        label: Some("Toolkit ColorPicker"),
+        blurb: "Choose a spectrum, a palette swatch or individual channels.",
+    },
+    Entry {
         page: Page::Combo,
         kind: NavKind::Child,
         category: Some(Page::CatBasic),
@@ -212,6 +235,14 @@ pub const ENTRIES: [Entry; 91] = [
         blurb: "Set a value on a circular scale.",
     },
     Entry {
+        page: Page::RangeSelector,
+        kind: NavKind::Child,
+        category: Some(Page::CatBasic),
+        icon: None,
+        label: Some("RangeSelector"),
+        blurb: "Set the start and end of a range with two thumbs.",
+    },
+    Entry {
         page: Page::Segmented,
         kind: NavKind::Child,
         category: Some(Page::CatBasic),
@@ -226,6 +257,14 @@ pub const ENTRIES: [Entry; 91] = [
         icon: None,
         label: Some("Slider"),
         blurb: "",
+    },
+    Entry {
+        page: Page::Thumb,
+        kind: NavKind::Child,
+        category: Some(Page::CatBasic),
+        icon: None,
+        label: Some("Thumb"),
+        blurb: "Drag a thumb along a scale with TickBar.",
     },
     Entry {
         page: Page::Toggle,
@@ -266,6 +305,22 @@ pub const ENTRIES: [Entry; 91] = [
         icon: None,
         label: Some("ItemsView"),
         blurb: "",
+    },
+    Entry {
+        page: Page::ItemsControl,
+        kind: NavKind::Child,
+        category: Some(Page::CatCollections),
+        icon: None,
+        label: Some("ItemsControl"),
+        blurb: "Compare virtualized item panels and inspect the realized range.",
+    },
+    Entry {
+        page: Page::Presenters,
+        kind: NavKind::Child,
+        category: Some(Page::CatCollections),
+        icon: None,
+        label: Some("Item presenters"),
+        blurb: "Compare custom item presentation with Reveal feedback.",
     },
     Entry {
         page: Page::Selection,
@@ -402,6 +457,46 @@ pub const ENTRIES: [Entry; 91] = [
         icon: None,
         label: Some("Panels"),
         blurb: "Arrange content with Grid, UniformGrid, DockPanel, StackPanel, WrapPanel and RelativePanel.",
+    },
+    Entry {
+        page: Page::ContentHosts,
+        kind: NavKind::Child,
+        category: Some(Page::CatLayout),
+        icon: None,
+        label: Some("ContentControl"),
+        blurb: "Swap templates, align content and animate changes.",
+    },
+    Entry {
+        page: Page::TileLayouts,
+        kind: NavKind::Child,
+        category: Some(Page::CatLayout),
+        icon: None,
+        label: Some("Tile layouts"),
+        blurb: "Lay out equal cells and tiles with different spans.",
+    },
+    Entry {
+        page: Page::Parts,
+        kind: NavKind::Child,
+        category: Some(Page::CatLayout),
+        icon: None,
+        label: Some("Toolkit parts"),
+        blurb: "Use crop handles and removable tokens individually.",
+    },
+    Entry {
+        page: Page::DeveloperTools,
+        kind: NavKind::Child,
+        category: Some(Page::CatLayout),
+        icon: None,
+        label: Some("Developer tools"),
+        blurb: "Inspect alignment and keyboard focus.",
+    },
+    Entry {
+        page: Page::ParallaxView,
+        kind: NavKind::Child,
+        category: Some(Page::CatLayout),
+        icon: None,
+        label: Some("ParallaxView"),
+        blurb: "Scroll content and a background at different speeds.",
     },
     Entry {
         page: Page::Sizers,
@@ -588,6 +683,22 @@ pub const ENTRIES: [Entry; 91] = [
         blurb: "",
     },
     Entry {
+        page: Page::AppBar,
+        kind: NavKind::Child,
+        category: Some(Page::CatMenus),
+        icon: None,
+        label: Some("AppBar"),
+        blurb: "Expand or dismiss a workspace action bar.",
+    },
+    Entry {
+        page: Page::AppBarButtons,
+        kind: NavKind::Child,
+        category: Some(Page::CatMenus),
+        icon: None,
+        label: Some("AppBar buttons"),
+        blurb: "Combine commands, toggles and a split flyout item.",
+    },
+    Entry {
         page: Page::TabbedCommandBar,
         kind: NavKind::Child,
         category: Some(Page::CatMenus),
@@ -650,6 +761,14 @@ pub const ENTRIES: [Entry; 91] = [
         icon: None,
         label: Some("BreadcrumbBar"),
         blurb: "",
+    },
+    Entry {
+        page: Page::Hub,
+        kind: NavKind::Child,
+        category: Some(Page::CatNavigation),
+        icon: None,
+        label: Some("Hub"),
+        blurb: "Browse sections under a shared header.",
     },
     Entry {
         page: Page::Frame,
@@ -820,6 +939,22 @@ pub const ENTRIES: [Entry; 91] = [
         blurb: "",
     },
     Entry {
+        page: Page::OverlayPresenter,
+        kind: NavKind::Child,
+        category: Some(Page::CatWindowing),
+        icon: None,
+        label: Some("Overlay and backdrop"),
+        blurb: "Recolor an alpha mask and preview surface-local materials.",
+    },
+    Entry {
+        page: Page::SwapChain,
+        kind: NavKind::Child,
+        category: Some(Page::CatWindowing),
+        icon: None,
+        label: Some("SwapChainPanel"),
+        blurb: "Present a BGRA frame behind GPUI content.",
+    },
+    Entry {
         page: Page::DragDrop,
         kind: NavKind::Child,
         category: Some(Page::CatWindowing),
@@ -837,7 +972,47 @@ pub const ENTRIES: [Entry; 91] = [
     },
 ];
 
-pub const ALIASES: [(Page, &str); 69] = [
+pub const ALIASES: [(Page, &str); 109] = [
+    (Page::Commandbar, "CommandBarOverflowPresenter"),
+    (Page::Presenters, "GroupItem"),
+    (Page::Presenters, "ListViewItemPresenter"),
+    (Page::Presenters, "GridViewItemPresenter"),
+    (Page::Presenters, "RevealListViewItemPresenter"),
+    (Page::Presenters, "ScrollContentPresenter"),
+    (Page::Parts, "ImageCropperThumb"),
+    (Page::Parts, "TokenizingTextBoxItem"),
+    (Page::Parts, "FlyoutPresenter"),
+    (Page::SwapChain, "SwapChainBackgroundPanel"),
+    (Page::Player, "MediaPlayerPresenter"),
+    (Page::AppBarButtons, "MenuFlyoutPresenter"),
+    (Page::ContentHosts, "ContentPresenter"),
+    (Page::ContentHosts, "UserControl"),
+    (Page::ContentHosts, "ItemsPresenter"),
+    (Page::AppBarButtons, "AppBarButton"),
+    (Page::AppBarButtons, "AppBarToggleButton"),
+    (Page::AppBarButtons, "AppBarElementContainer"),
+    (Page::AppBarButtons, "AppBarSeparator"),
+    (Page::AppBarButtons, "SplitMenuFlyoutItem"),
+    (Page::Thumb, "TickBar"),
+    (Page::ItemsControl, "ItemsStackPanel"),
+    (Page::ItemsControl, "ItemsWrapGrid"),
+    (Page::ItemsControl, "WrapGrid"),
+    (Page::ItemsControl, "VirtualizingStackPanel"),
+    (Page::ItemsControl, "CarouselPanel"),
+    (Page::ItemsControl, "ItemsRepeaterScrollHost"),
+    (Page::AppBar, "InfoBarPanel"),
+    (Page::Hub, "HubSection"),
+    (Page::OverlayPresenter, "MonochromaticOverlayPresenter"),
+    (Page::OverlayPresenter, "SystemBackdropElement"),
+    (Page::ToolkitColorPicker, "ColorPickerButton"),
+    (Page::ToolkitColorPicker, "ColorPickerSlider"),
+    (Page::ToolkitColorPicker, "ColorPreviewer"),
+    (Page::TileLayouts, "EqualPanel"),
+    (Page::TileLayouts, "VariableSizedWrapGrid"),
+    (Page::TileLayouts, "LayoutPanel"),
+    (Page::TileLayouts, "StackLayout"),
+    (Page::DeveloperTools, "FocusTracker"),
+    (Page::DeveloperTools, "AlignmentGrid"),
     (Page::TreeView, "HeaderedTreeView"),
     (Page::Sizers, "PropertySizer"),
     (Page::HeaderedControls, "HeaderedContentControl"),
@@ -1020,6 +1195,48 @@ mod tests {
             assert_eq!(entry.page as usize, index);
         }
         assert_eq!(find("Settings"), Some(Page::Settings));
+        assert_eq!(find("GroupItem"), Some(Page::Presenters));
+        assert_eq!(find("ListViewItemPresenter"), Some(Page::Presenters));
+        assert_eq!(find("GridViewItemPresenter"), Some(Page::Presenters));
+        assert_eq!(find("RevealListViewItemPresenter"), Some(Page::Presenters));
+        assert_eq!(find("ScrollContentPresenter"), Some(Page::Presenters));
+        assert_eq!(find("ImageCropperThumb"), Some(Page::Parts));
+        assert_eq!(find("TokenizingTextBoxItem"), Some(Page::Parts));
+        assert_eq!(find("FlyoutPresenter"), Some(Page::Parts));
+        assert_eq!(find("SwapChainBackgroundPanel"), Some(Page::SwapChain));
+        assert_eq!(find("MediaPlayerPresenter"), Some(Page::Player));
+        assert_eq!(find("MenuFlyoutPresenter"), Some(Page::AppBarButtons));
+        assert_eq!(find("ContentPresenter"), Some(Page::ContentHosts));
+        assert_eq!(find("UserControl"), Some(Page::ContentHosts));
+        assert_eq!(find("ItemsPresenter"), Some(Page::ContentHosts));
+        assert_eq!(find("AppBarButton"), Some(Page::AppBarButtons));
+        assert_eq!(find("AppBarToggleButton"), Some(Page::AppBarButtons));
+        assert_eq!(find("AppBarElementContainer"), Some(Page::AppBarButtons));
+        assert_eq!(find("AppBarSeparator"), Some(Page::AppBarButtons));
+        assert_eq!(find("SplitMenuFlyoutItem"), Some(Page::AppBarButtons));
+        assert_eq!(find("TickBar"), Some(Page::Thumb));
+        assert_eq!(find("ItemsStackPanel"), Some(Page::ItemsControl));
+        assert_eq!(find("ItemsWrapGrid"), Some(Page::ItemsControl));
+        assert_eq!(find("WrapGrid"), Some(Page::ItemsControl));
+        assert_eq!(find("VirtualizingStackPanel"), Some(Page::ItemsControl));
+        assert_eq!(find("CarouselPanel"), Some(Page::ItemsControl));
+        assert_eq!(find("ItemsRepeaterScrollHost"), Some(Page::ItemsControl));
+        assert_eq!(find("InfoBarPanel"), Some(Page::AppBar));
+        assert_eq!(find("HubSection"), Some(Page::Hub));
+        assert_eq!(
+            find("MonochromaticOverlayPresenter"),
+            Some(Page::OverlayPresenter)
+        );
+        assert_eq!(find("SystemBackdropElement"), Some(Page::OverlayPresenter));
+        assert_eq!(find("ColorPickerButton"), Some(Page::ToolkitColorPicker));
+        assert_eq!(find("ColorPickerSlider"), Some(Page::ToolkitColorPicker));
+        assert_eq!(find("ColorPreviewer"), Some(Page::ToolkitColorPicker));
+        assert_eq!(find("EqualPanel"), Some(Page::TileLayouts));
+        assert_eq!(find("VariableSizedWrapGrid"), Some(Page::TileLayouts));
+        assert_eq!(find("LayoutPanel"), Some(Page::TileLayouts));
+        assert_eq!(find("StackLayout"), Some(Page::TileLayouts));
+        assert_eq!(find("FocusTracker"), Some(Page::DeveloperTools));
+        assert_eq!(find("AlignmentGrid"), Some(Page::DeveloperTools));
         assert_eq!(find("Drawer"), Some(Page::DetailsPane));
         assert_eq!(find("Details pane"), Some(Page::DetailsPane));
         assert_eq!(find("AnimatedIcon"), Some(Page::AnimatedIcon));

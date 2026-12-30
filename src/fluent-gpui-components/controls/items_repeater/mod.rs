@@ -1,6 +1,7 @@
 //! Virtualized regular grids and vertical lists. Only the viewport and a bounded
 //! cache are built, even when the data source contains millions of items.
-mod layout;
+pub(super) mod layout;
+mod panels;
 use crate::controls::callbacks::UiPair;
 use crate::{ScrollViewerHandle, anim_key, scroll_viewer};
 use gpui::{
@@ -8,6 +9,7 @@ use gpui::{
     RenderOnce, SharedString, Styled, Window, div, px,
 };
 pub use layout::RepeaterLayout;
+pub use panels::*;
 use std::{
     cell::{Cell, RefCell},
     collections::{BTreeMap, HashMap},
@@ -113,6 +115,8 @@ pub struct RealizedItem {
 }
 #[derive(Clone, Default)]
 pub struct ItemsRepeaterHandle {
+    direction: Rc<Cell<PanelScrollingDirection>>,
+    last_offset: Rc<Cell<f32>>,
     invalidated: Rc<Cell<bool>>,
     panel: crate::TemplateSettingsHandle<ItemsPanelRoot>,
     realized: Rc<RefCell<BTreeMap<usize, RealizedItem>>>,
@@ -187,6 +191,7 @@ impl ItemsRepeaterHandle {
 type ItemEvent = Rc<dyn Fn(RealizedItem, &mut Window, &mut App)>;
 #[derive(IntoElement)]
 pub struct ItemsRepeater {
+    panel: Option<ItemsPanel>,
     id: ElementId,
     count: usize,
     item: Rc<dyn Fn(usize) -> AnyElement>,
@@ -218,6 +223,7 @@ impl ItemsRepeater {
         item: impl Fn(usize) -> E + 'static,
     ) -> Self {
         Self {
+            panel: None,
             id: id.into(),
             count,
             item: Rc::new(move |i| item(i).into_any_element()),
@@ -314,11 +320,20 @@ impl RenderOnce for ItemsRepeater {
                 .clone()
         });
         let scroll = crate::FluentAnimator::scroll_handle(id, cx);
-        let pitch = self.row + self.gap;
         let width = f32::from(scroll.bounds().size.width);
-        let sideways = self.layout.as_ref().is_some_and(RepeaterLayout::sideways);
+        let sideways = self.panel.as_ref().map_or_else(
+            || self.layout.as_ref().is_some_and(RepeaterLayout::sideways),
+            ItemsPanel::sideways,
+        );
         let viewport_len = if sideways { width } else { self.height };
         let cross = if sideways { self.height } else { width }.max(1.);
+        let (row, cell, limit, cache) = self
+            .panel
+            .as_ref()
+            .map_or((self.row, self.width, usize::MAX, self.cache), |panel| {
+                panel.parameters(viewport_len, self.gap)
+            });
+        let pitch = row + self.gap;
         let offset = move |p: gpui::Point<Pixels>| -f32::from(if sideways { p.x } else { p.y });
         let index = self.layout.as_ref().map(|layout| {
             let cache = w.use_keyed_state(("layout-index", id), cx, |_, _| {
@@ -341,8 +356,8 @@ impl RenderOnce for ItemsRepeater {
             .map(|idx| idx.columns)
             .or(self.cols)
             .unwrap_or_else(|| {
-                self.width.map_or(1, |item| {
-                    ((width + self.gap) / (item + self.gap)).floor().max(1.) as usize
+                cell.map_or(1, |item| {
+                    (((cross + self.gap) / (item + self.gap)).floor().max(1.) as usize).min(limit)
                 })
             });
         handle.columns.set(cols);
@@ -352,19 +367,23 @@ impl RenderOnce for ItemsRepeater {
         );
         let mut y = offset(scroll.offset()).clamp(0., (extent - viewport_len).max(0.));
         if let Some(i) = handle.requested.get().filter(|i| *i < self.count)
-            && (width > 0. || (index.is_none() && (self.cols.is_some() || self.width.is_none())))
+            && (width > 0.
+                || (!sideways && index.is_none() && (self.cols.is_some() || cell.is_none())))
         {
             let (start, end) = if let Some(idx) = &index {
                 idx.span(idx.rects[i])
             } else {
                 let start = (i / cols) as f32 * pitch;
-                (start, start + self.row)
+                (start, start + row)
             };
             y = y.clamp((end - viewport_len).max(0.).min(start), start);
             handle
                 .scroll
                 .change_view(sideways.then_some(y), (!sideways).then_some(y), None, w);
             handle.requested.set(None);
+        }
+        if self.panel.is_some() {
+            handle.record_direction(y)
         }
         let mut body = div().relative().flex_shrink_0();
         body = if sideways {
@@ -375,28 +394,29 @@ impl RenderOnce for ItemsRepeater {
         let mut next = BTreeMap::new();
         let visible: Box<dyn Iterator<Item = (usize, Bounds<Pixels>)> + '_> =
             if let Some(idx) = &index {
-                let pad = self.cache as f32 * pitch;
+                let pad = cache as f32 * pitch;
                 Box::new(idx.visible(y - pad, y + viewport_len + pad))
             } else {
                 let first = ((y / pitch).floor() as usize)
-                    .saturating_sub(self.cache)
+                    .saturating_sub(cache)
                     .saturating_mul(cols);
-                let end = (((y + self.height) / pitch).ceil() as usize)
-                    .saturating_add(self.cache)
+                let end = (((y + viewport_len) / pitch).ceil() as usize)
+                    .saturating_add(cache)
                     .saturating_mul(cols)
                     .min(self.count);
-                let cell_width = self
-                    .width
-                    .unwrap_or(((width - self.gap * (cols - 1) as f32) / cols as f32).max(1.));
+                let cell_width =
+                    cell.unwrap_or(((cross - self.gap * (cols - 1) as f32) / cols as f32).max(1.));
                 Box::new((first..end).map(move |i| {
                     let x = (i % cols) as f32 * (cell_width + self.gap);
                     let y = (i / cols) as f32 * pitch;
+                    let (left, top, w, h) = if sideways {
+                        (y, x, row, cell_width)
+                    } else {
+                        (x, y, cell_width, row)
+                    };
                     (
                         i,
-                        Bounds::new(
-                            gpui::point(px(x), px(y)),
-                            gpui::size(px(cell_width), px(self.row)),
-                        ),
+                        Bounds::new(gpui::point(px(left), px(top)), gpui::size(px(w), px(h))),
                     )
                 }))
             };
@@ -459,6 +479,15 @@ impl RenderOnce for ItemsRepeater {
         let expected_width = width;
         let expected_y = y;
         let panel = handle.panel.bind(id, w);
+        let mut viewer = scroll_viewer(self.id)
+            .vertical(!sideways)
+            .horizontal(sideways)
+            .scroll_handle(scroll)
+            .handle(handle.scroll)
+            .h(self.height);
+        if self.panel.is_some_and(|panel| panel.regular_snap()) {
+            viewer = viewer.regular_snap(sideways, pitch);
+        }
         div()
             .w_full()
             .h(px(self.height))
@@ -477,14 +506,6 @@ impl RenderOnce for ItemsRepeater {
                     w.request_animation_frame();
                 }
             })
-            .child(
-                scroll_viewer(self.id)
-                    .vertical(!sideways)
-                    .horizontal(sideways)
-                    .scroll_handle(scroll)
-                    .handle(handle.scroll)
-                    .h(self.height)
-                    .child(body),
-            )
+            .child(viewer.child(body))
     }
 }

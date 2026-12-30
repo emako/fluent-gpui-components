@@ -66,7 +66,36 @@ pub enum MenuFlyoutEntry {
     Separator,
 }
 
+/// A split row invokes its primary command from the label or Enter. The
+/// chevron and Right Arrow independently navigate into the submenu.
+pub struct SplitMenuFlyoutItem {
+    command: crate::FluentCommand,
+    items: Vec<MenuFlyoutEntry>,
+}
+impl SplitMenuFlyoutItem {
+    pub fn new(command: crate::FluentCommand, items: Vec<MenuFlyoutEntry>) -> Self {
+        Self { command, items }
+    }
+    pub fn items(&self) -> &[MenuFlyoutEntry] {
+        &self.items
+    }
+}
+impl From<SplitMenuFlyoutItem> for MenuFlyoutEntry {
+    fn from(item: SplitMenuFlyoutItem) -> Self {
+        let mut entry = MenuFlyoutEntry::command(item.command);
+        if let MenuFlyoutEntry::Item { children, .. } = &mut entry {
+            *children = item.items
+        }
+        entry
+    }
+}
 impl MenuFlyoutEntry {
+    pub fn split(command: crate::FluentCommand, items: Vec<Self>) -> Self {
+        SplitMenuFlyoutItem::new(command, items).into()
+    }
+    pub fn is_split(&self) -> bool {
+        matches!(self,Self::Item{command:Some(_),children,..} if !children.is_empty())
+    }
     pub fn template_settings(&self, w: &Window) -> crate::AcceleratorTemplateSettings {
         let value = match self {
             Self::Item { shortcut, .. } => shortcut.as_deref(),
@@ -281,6 +310,8 @@ pub(crate) fn last_enabled(entries: &[MenuFlyoutEntry]) -> Option<usize> {
 /// WinUI 3 `MenuFlyout` surface ported 1-to-1 from `vendor/fluxent/src/popup/flux_menu_flyout*.c`.
 #[derive(IntoElement)]
 pub struct MenuFlyout {
+    shadow: bool,
+    backdrop: Option<crate::SystemBackdrop>,
     id: ElementId,
     entries: Vec<MenuFlyoutEntry>,
     width: Option<f32>,
@@ -301,6 +332,8 @@ pub struct MenuFlyout {
 impl MenuFlyout {
     pub fn new(id: impl Into<ElementId>, entries: Vec<MenuFlyoutEntry>) -> Self {
         Self {
+            shadow: true,
+            backdrop: None,
             id: id.into(),
             entries,
             width: None,
@@ -451,6 +484,26 @@ impl MenuFlyout {
         self.background = Some(color);
         self
     }
+    pub fn is_default_shadow_enabled(mut self, v: bool) -> Self {
+        self.shadow = v;
+        self
+    }
+    pub fn system_backdrop(mut self, v: impl Into<crate::SystemBackdrop>) -> Self {
+        self.backdrop = Some(v.into());
+        self
+    }
+    pub fn template_settings(&self, w: &Window) -> crate::AcceleratorTemplateSettings {
+        crate::AcceleratorTemplateSettings {
+            keyboard_accelerator_text_min_width: self
+                .entries
+                .iter()
+                .map(|item| {
+                    item.template_settings(w)
+                        .keyboard_accelerator_text_min_width
+                })
+                .fold(0., f32::max),
+        }
+    }
     pub fn corner_radius(mut self, r: f32) -> Self {
         self.corner_radius = r.max(0.);
         self
@@ -531,7 +584,7 @@ impl RenderOnce for MenuFlyout {
         let menu = Rc::new(self.entries.clone());
         let dispatch = menu.clone();
         let target = state.clone();
-        let choose: IndexCallback = Rc::new(move |i, w, cx| {
+        let choose: super::callbacks::UiPair<usize, bool> = Rc::new(move |i, expand, w, cx| {
             if nested && i == 0 {
                 target.update(cx, |m, _| {
                     m.highlight = m.path.pop().map(|i| i + usize::from(!m.path.is_empty()));
@@ -544,7 +597,7 @@ impl RenderOnce for MenuFlyout {
             };
             let mut selected = path.clone();
             selected.push(i - usize::from(nested));
-            if !entry.items().is_empty() {
+            if !entry.items().is_empty() && (expand || !entry.is_split()) {
                 let mut children = entry.items().to_vec();
                 for child in &mut children {
                     child.resolve_enabled(cx);
@@ -593,7 +646,7 @@ impl RenderOnce for MenuFlyout {
                 "home" => first_enabled(&menu),
                 "end" => last_enabled(&menu),
                 "escape" | "left" if nested => {
-                    key_select(0, w, cx);
+                    key_select(0, false, w, cx);
                     cx.stop_propagation();
                     return;
                 }
@@ -609,13 +662,13 @@ impl RenderOnce for MenuFlyout {
                         .and_then(|i| menu.get(i))
                         .is_some_and(|e| !e.items().is_empty()) =>
                 {
-                    key_select(cur.unwrap(), w, cx);
+                    key_select(cur.unwrap(), true, w, cx);
                     cx.stop_propagation();
                     return;
                 }
                 "space" | "enter" => {
                     if let Some(i) = cur {
-                        key_select(i, w, cx);
+                        key_select(i, false, w, cx);
                     }
                     cx.stop_propagation();
                     return;
@@ -648,7 +701,6 @@ impl RenderOnce for MenuFlyout {
         let text_disabled = colors.text_disabled;
         let focus_outer = colors.focus_stroke_outer;
         let focus_inner = colors.focus_stroke_inner;
-        let on_select = Some(choose);
 
         let has_icons = self
             .entries
@@ -700,7 +752,7 @@ impl RenderOnce for MenuFlyout {
                     shortcut,
                     checked,
                     radio,
-                    command: _,
+                    command,
                     children,
                     group: _,
                     disabled,
@@ -738,7 +790,7 @@ impl RenderOnce for MenuFlyout {
                         gpui::transparent_black()
                     };
 
-                    let cb = on_select.clone();
+                    let cb = choose.clone();
                     let mut row = div()
                         .id(row_id)
                         .relative()
@@ -758,16 +810,15 @@ impl RenderOnce for MenuFlyout {
                         row = row
                             .hover(move |s| s.bg(hover_bg))
                             .on_hover(move |hovered, w, cx| {
-                                if *hovered {
-                                    if pointer.read(cx).highlight.is_some()
-                                        && !w.last_input_was_keyboard()
-                                    {
-                                        pointer.update(cx, |s, _| {
-                                            s.highlight = None;
-                                            s.keyboard = Some(false);
-                                        });
-                                        w.refresh();
-                                    }
+                                if *hovered
+                                    && pointer.read(cx).highlight.is_some()
+                                    && !w.last_input_was_keyboard()
+                                {
+                                    pointer.update(cx, |s, _| {
+                                        s.highlight = None;
+                                        s.keyboard = Some(false);
+                                    });
+                                    w.refresh();
                                 }
                             })
                             .on_mouse_down(MouseButton::Left, move |_: &MouseDownEvent, w, cx| {
@@ -779,11 +830,7 @@ impl RenderOnce for MenuFlyout {
                             .on_mouse_up_out(MouseButton::Left, move |_: &MouseUpEvent, w, cx| {
                                 FluentAnimator::set_pressed(row_key, false, w, cx);
                             });
-                        row = row.on_click(move |_, w, cx| {
-                            if let Some(cb) = &cb {
-                                cb(i, w, cx)
-                            }
-                        });
+                        row = row.on_click(move |_, w, cx| cb(i, false, w, cx));
                     }
 
                     // Keyboard-only focus ring (`menu_rec_focus_ring` in `flux_menu_flyout_render.c`)
@@ -864,7 +911,32 @@ impl RenderOnce for MenuFlyout {
                     );
                     row = row.child(left);
 
-                    if !children.is_empty() {
+                    if command.is_some() && !children.is_empty() {
+                        let open = choose.clone();
+                        let id = ElementId::Name(format!("{id_str}-expand-{i}").into());
+                        let mut expand = div()
+                            .id(id.clone())
+                            .w(px(34.))
+                            .h_full()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .border_l_1()
+                            .border_color(colors.divider_stroke_default)
+                            .role(gpui::Role::Button)
+                            .aria_label("Open submenu")
+                            .child(font_icon("ChevronRight").size(12.).color(fg));
+                        if !disabled {
+                            expand =
+                                expand
+                                    .hover(move |s| s.bg(hover_bg))
+                                    .on_click(move |_, w, cx| {
+                                        cx.stop_propagation();
+                                        open(i, true, w, cx)
+                                    });
+                        }
+                        row = row.pr_0().child(expand);
+                    } else if !children.is_empty() {
                         row = row.child(font_icon("ChevronRight").size(12.).color(fg));
                     } else if let Some(sc) = shortcut {
                         row = row.child(
@@ -875,6 +947,10 @@ impl RenderOnce for MenuFlyout {
                                 .whitespace_nowrap()
                                 .child(sc),
                         );
+                    }
+                    #[cfg(feature = "test-support")]
+                    {
+                        row = row.child(crate::anchor_bounds_tracker(row_key));
                     }
                     content = content.child(row);
                 }
@@ -889,6 +965,18 @@ impl RenderOnce for MenuFlyout {
                 w.refresh();
             }
         };
+        let material = self.backdrop.map(|material| {
+            crate::system_backdrop_element(("menu-material", key))
+                .absolute()
+                .inset_0()
+                .corner_radius(self.corner_radius)
+                .system_backdrop(material)
+        });
+        let background = self.background.unwrap_or(if material.is_some() {
+            gpui::transparent_black()
+        } else {
+            colors.flyout_background
+        });
         let mut shell = div()
             .id(self.id)
             .capture_any_mouse_down(move |_, w, cx| clear(&down, w, cx))
@@ -900,15 +988,18 @@ impl RenderOnce for MenuFlyout {
             .opacity(reveal.opacity)
             .w(px(full_w))
             .rounded(radius)
-            .shadow_lg()
             .overflow_hidden()
+            .children(material)
             .child(inner_border_surface_layer(
-                self.background.unwrap_or(colors.flyout_background),
+                background,
                 colors.flyout_border,
                 Corners::all(radius),
                 Edges::all(true),
             ))
             .child(content);
+        if self.shadow {
+            shell = shell.shadow_lg()
+        }
         if eased < 0.999 {
             shell = shell.h(px(reveal.visible_h.max(1.0)));
         }

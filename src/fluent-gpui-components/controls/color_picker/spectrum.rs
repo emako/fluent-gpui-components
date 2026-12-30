@@ -48,6 +48,7 @@ impl Plane {
 
 #[derive(IntoElement)]
 pub struct ColorSpectrum {
+    square: Option<f32>,
     id: ElementId,
     plane: Plane,
     enabled: bool,
@@ -56,6 +57,7 @@ pub struct ColorSpectrum {
 impl ColorSpectrum {
     pub fn new(id: impl Into<ElementId>, color: Hsla) -> Self {
         Self {
+            square: None,
             id: id.into(),
             plane: Plane {
                 color,
@@ -69,6 +71,10 @@ impl ColorSpectrum {
     }
     pub fn shape(mut self, shape: ColorSpectrumShape) -> Self {
         self.plane.ring = shape == ColorSpectrumShape::Ring;
+        self
+    }
+    pub fn square(mut self, size: f32) -> Self {
+        self.square = Some(size.max(16.));
         self
     }
     pub fn components(mut self, pair: ColorSpectrumComponents) -> Self {
@@ -116,6 +122,16 @@ pub fn color_spectrum(id: impl Into<ElementId>, color: Hsla) -> ColorSpectrum {
 impl RenderOnce for ColorSpectrum {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let p = self.plane;
+        let mut paint_plane = p;
+        if self.square.is_some() {
+            let mut hsv = HsvColor::from(p.color);
+            match p.axes[2] {
+                1 => hsv.s = 100.,
+                2 => hsv.v = 100.,
+                _ => {}
+            }
+            paint_plane.color = hsv.into();
+        }
         let key = crate::anim_key(&self.id);
         let region = window.use_keyed_state(("spectrum-bounds", key), cx, |_, cx| {
             (
@@ -128,8 +144,8 @@ impl RenderOnce for ColorSpectrum {
         let mut root = div()
             .id(self.id)
             .relative()
-            .w(px(264.))
-            .h(px(if p.ring { 264. } else { 170. }))
+            .w(px(self.square.unwrap_or(264.)))
+            .h(px(self.square.unwrap_or(if p.ring { 264. } else { 170. })))
             .rounded(px(4.))
             .overflow_hidden()
             .child(
@@ -137,11 +153,15 @@ impl RenderOnce for ColorSpectrum {
                     move |b, _, cx| paint.read(cx).0.set(b),
                     move |b, _, w, _| {
                         let (bw, bh) = (f32::from(b.size.width), f32::from(b.size.height));
-                        let (nx, ny) = (96, if p.ring { 96 } else { 60 });
+                        let (nx, ny) = if self.square.is_some() {
+                            (160, 120)
+                        } else {
+                            (96, if p.ring { 96 } else { 60 })
+                        };
                         let (dx, dy) = (bw / nx as f32, bh / ny as f32);
                         for iy in 0..ny {
                             for ix in 0..nx {
-                                if let Some(c) = p.sample(
+                                if let Some(c) = paint_plane.sample(
                                     (ix as f32 + 0.5) / nx as f32,
                                     (iy as f32 + 0.5) / ny as f32,
                                 ) {

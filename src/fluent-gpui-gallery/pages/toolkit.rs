@@ -1,4 +1,5 @@
 mod cropper;
+pub(crate) mod extras;
 mod input;
 mod ribbon;
 use super::home_settings::{example_section, page_header};
@@ -12,6 +13,7 @@ pub(crate) use input::{gauge, mentions, tokens};
 pub(crate) use ribbon::render as tabs;
 
 pub struct ToolkitDemo {
+    pub(crate) extra: extras::ExtraDemo,
     angle: f32,
     scale: f32,
     skew: f32,
@@ -37,6 +39,7 @@ pub struct ToolkitDemo {
 impl ToolkitDemo {
     pub fn new(cx: &mut Context<GalleryApp>) -> Self {
         Self {
+            extra: extras::ExtraDemo::new(cx),
             angle: 25.,
             scale: 1.,
             skew: 0.,

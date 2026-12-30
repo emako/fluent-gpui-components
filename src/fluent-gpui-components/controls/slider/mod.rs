@@ -9,6 +9,9 @@ use gpui::{
     Window, canvas, div, px,
 };
 
+use super::range_selector::{
+    self, RangeSelectorProperty, SelectorEvents, VerticalToolTipPlacement,
+};
 use crate::motion::{Easing, FluentAnimator, clamp01};
 use crate::theme::{ActiveFluentTheme, metrics};
 
@@ -159,13 +162,41 @@ fn slider_thumb_key(id: &ElementId, part: u8) -> u64 {
     hasher.finish()
 }
 
+/// Drive the same visual states as native VisualStateManager in the paired test.
+#[cfg(feature = "test-support")]
+pub fn set_slider_reference_state(
+    id: ElementId,
+    hover: bool,
+    press: bool,
+    w: &mut Window,
+    cx: &mut App,
+) {
+    let key = slider_thumb_key(&id, 0);
+    FluentAnimator::set_hovered(key, hover, w, cx);
+    FluentAnimator::set_pressed(key, press, w, cx);
+}
+
+// Toolkit RangeSelector.xaml and ColorPickerSlider.xaml use
+// ControlFastOutSlowInKeySpline. Each thumb owns its transition.
+fn toolkit_scale(enabled: bool, hovered: bool, pressed: bool) -> (f32, f64) {
+    if !enabled {
+        (1.167, 0.167)
+    } else if pressed {
+        (0.71, 0.250)
+    } else if hovered {
+        (1.167, 0.250)
+    } else {
+        (0.86, 0.167)
+    }
+}
+
 fn center_from_min_edge(pct: f32, main: f32, thumb: f32) -> f32 {
     thumb * 0.5 + pct.clamp(0.0, 1.0) * slider_travel(main, thumb)
 }
 
 /// Offsets from the minimum thumb center toward the maximum, in pixels.
 /// Mirrors `slider_draw_ticks` in `flux_value_record.c`.
-fn slider_tick_offsets(span: f32, frequency: f32, travel: f32) -> Vec<f32> {
+pub(super) fn slider_tick_offsets(span: f32, frequency: f32, travel: f32) -> Vec<f32> {
     if frequency <= f32::EPSILON || span <= f32::EPSILON || travel <= f32::EPSILON {
         return Vec::new();
     }
@@ -245,9 +276,33 @@ fn slider_on_key(
     v1: f32,
     on_change: &Option<FloatCallback>,
     on_range: &Option<RangeCallback>,
+    selector: bool,
+    vertical: bool,
+    tip: &std::cell::Cell<Option<(u8, f64)>>,
     window: &mut Window,
     cx: &mut App,
 ) -> bool {
+    if selector {
+        let direction = match (vertical, name) {
+            (true, "down") | (false, "left") => -1.,
+            (true, "up") | (false, "right") => 1.,
+            _ => return false,
+        };
+        let value = if thumb == 0 { v0 } else { v1 };
+        let next = range_selector::snap(value + direction * step, min, max, step);
+        if value != next
+            && let Some(f) = on_range
+        {
+            if thumb == 0 {
+                f(next, v1.max(next), window, cx)
+            } else {
+                f(v0.min(next), next, window, cx)
+            }
+        }
+        tip.set(Some((thumb, f64::INFINITY)));
+        window.refresh();
+        return true;
+    }
     let (forward, page, jump) = match name {
         "left" | "down" => (Some(false), false, None),
         "right" | "up" => (Some(true), false, None),
@@ -281,15 +336,15 @@ fn slider_on_key(
         } else {
             (v0, snapped)
         };
-        if (lo - v0).abs() > 1e-4 || (hi - v1).abs() > 1e-4 {
-            if let Some(cb) = on_range {
-                cb(lo, hi, window, cx);
-            }
+        if ((lo - v0).abs() > 1e-4 || (hi - v1).abs() > 1e-4)
+            && let Some(cb) = on_range
+        {
+            cb(lo, hi, window, cx);
         }
-    } else if (snapped - v0).abs() > 1e-4 {
-        if let Some(cb) = on_change {
-            cb(snapped, window, cx);
-        }
+    } else if (snapped - v0).abs() > 1e-4
+        && let Some(cb) = on_change
+    {
+        cb(snapped, window, cx);
     }
     true
 }
@@ -303,10 +358,45 @@ fn style_thumb<E>(
     fill: Hsla,
     border: Hsla,
     accent: Hsla,
+    toolkit: bool,
 ) -> E
 where
     E: Styled + ParentElement,
 {
+    if toolkit {
+        // Layout rounding a scaled div loses most of the 0.71 → 1.167
+        // transition. Keep the physical circle's radius fractional in paint.
+        return el
+            .absolute()
+            .left(px(left))
+            .top(px(top))
+            .size(px(thumb))
+            .child(
+                canvas(
+                    |_, _, _| (),
+                    move |b, _, w, _| {
+                        w.paint_quad(gpui::quad(
+                            b,
+                            gpui::Corners::all(px(10.)),
+                            fill,
+                            gpui::Edges::all(px(1.)),
+                            border,
+                            gpui::BorderStyle::Solid,
+                        ));
+                        let center = b.center();
+                        super::primitives::paint_disc(
+                            center.x.into(),
+                            center.y.into(),
+                            inner * 0.5,
+                            accent,
+                            w,
+                        );
+                    },
+                )
+                .size_full(),
+            );
+    }
+    let el = el.shadow_xs();
     el.absolute()
         .left(px(left))
         .top(px(top))
@@ -315,7 +405,6 @@ where
         .bg(fill)
         .border_1()
         .border_color(border)
-        .shadow_xs()
         .flex()
         .items_center()
         .justify_center()
@@ -323,6 +412,8 @@ where
 }
 
 struct SliderCapture {
+    selector: Option<SelectorEvents>,
+    original: f32,
     key: u64,
     from_thumb: bool,
     origin_main: f32,
@@ -345,17 +436,12 @@ enum SliderChange {
     Range(f32, f32, RangeCallback),
 }
 
+#[derive(Default)]
 struct SliderPointer {
     capture: Option<SliderCapture>,
 }
 
 impl Global for SliderPointer {}
-
-impl Default for SliderPointer {
-    fn default() -> Self {
-        Self { capture: None }
-    }
-}
 
 impl SliderPointer {
     fn global_mut(cx: &mut App) -> &mut Self {
@@ -400,6 +486,7 @@ impl SliderPointer {
         on_range: Option<RangeCallback>,
         focus_lo: FocusHandle,
         focus_hi: FocusHandle,
+        selector: Option<SelectorEvents>,
         window: &mut Window,
         cx: &mut App,
     ) {
@@ -440,6 +527,8 @@ impl SliderPointer {
             logical
         };
         Self::global_mut(cx).capture = Some(SliderCapture {
+            selector: selector.clone(),
+            original: logical,
             key,
             from_thumb: on_thumb,
             origin_main: pointer_main,
@@ -460,9 +549,20 @@ impl SliderPointer {
         let focus = if idx == 0 { &focus_lo } else { &focus_hi };
         window.focus(focus, cx);
         window.prevent_default();
+        if on_thumb && let Some(f) = selector.as_ref().and_then(|s| s.started.as_ref()) {
+            f(RangeSelectorProperty::from_thumb(idx), window, cx)
+        }
         if !on_thumb {
-            let raw =
-                slider_value_from_main(pointer_main, min_center, travel, vertical, min, max, step);
+            let raw = if selector.is_some() {
+                range_selector::snap(
+                    min + slider_fraction(pointer_main, min_center, travel, vertical) * (max - min),
+                    min,
+                    max,
+                    step,
+                )
+            } else {
+                slider_value_from_main(pointer_main, min_center, travel, vertical, min, max, step)
+            };
             let snapped = if range {
                 clamp_range_thumb(idx, raw, other, min, max)
             } else {
@@ -510,7 +610,11 @@ impl SliderPointer {
                 let t = slider_fraction(pointer_main, min_center, travel, cap.vertical);
                 cap.min + t * (cap.max - cap.min)
             };
-            let mut snapped = snap_slider(raw, cap.min, cap.max, cap.step);
+            let mut snapped = if cap.selector.is_some() {
+                range_selector::snap(raw, cap.min, cap.max, cap.step)
+            } else {
+                snap_slider(raw, cap.min, cap.max, cap.step)
+            };
             if cap.range {
                 snapped = clamp_range_thumb(cap.thumb_index, snapped, cap.other, cap.min, cap.max);
             }
@@ -571,6 +675,29 @@ impl SliderPointer {
         cx.global_mut::<Self>().capture = None;
         FluentAnimator::set_pressed(key, false, window, cx);
     }
+
+    fn release(key: u64, hovered: bool, w: &mut Window, cx: &mut App) {
+        if Self::captured_thumb(key, cx).is_none() {
+            return;
+        }
+        let cap = Self::global_mut(cx).capture.take().unwrap();
+        FluentAnimator::set_pressed(key, false, w, cx);
+        if let Some(mut s) = cap.selector {
+            // Balance a started drag on capture loss without committing a
+            // value through a popup that has occluded the control.
+            if !hovered {
+                s.changed = None;
+            }
+            s.finish(
+                cap.thumb_index,
+                cap.from_thumb,
+                cap.original,
+                cap.last,
+                w,
+                cx,
+            )
+        }
+    }
 }
 
 struct SliderFocus {
@@ -627,6 +754,8 @@ impl SliderFocus {
 /// Tab reaches each thumb.
 #[derive(IntoElement)]
 pub struct Slider {
+    selector: Option<SelectorEvents>,
+    channel: Option<(AnyElement, Hsla, f32)>,
     accessible_name: Option<SharedString>,
     id: ElementId,
     header_placement: crate::ControlHeaderPlacement,
@@ -659,8 +788,18 @@ pub struct Slider {
 }
 
 impl Slider {
+    pub(super) fn selector(mut self, selector: SelectorEvents) -> Self {
+        self.selector = Some(selector);
+        self
+    }
+    pub(super) fn channel(mut self, track: AnyElement, ink: Hsla, cross: f32) -> Self {
+        self.channel = Some((track, ink, cross));
+        self
+    }
     pub fn new(id: impl Into<ElementId>) -> Self {
         Self {
+            selector: None,
+            channel: None,
             id: id.into(),
             accessible_name: None,
             header_placement: Default::default(),
@@ -887,6 +1026,24 @@ impl RenderOnce for Slider {
         self.normalize();
         let key = slider_thumb_key(&self.id, 0);
         let key_hi = slider_thumb_key(&self.id, 1);
+        let selector = self.selector.is_some();
+        let toolkit = selector || self.channel.is_some();
+        let left_tip = self
+            .selector
+            .as_ref()
+            .is_some_and(|s| s.tip == VerticalToolTipPlacement::Left);
+        let tip = window
+            .use_keyed_state(("slider-tip", key), cx, |_, _| {
+                std::rc::Rc::new(std::cell::Cell::<Option<(u8, f64)>>::new(None))
+            })
+            .read(cx)
+            .clone();
+        let keyboard = window.use_keyed_state(("slider-input", key), cx, |_, _| {
+            (
+                std::cell::Cell::new(false),
+                std::cell::Cell::new(None::<u8>),
+            )
+        });
         if !self.is_range
             && let Some(observer) = self.on_value_changed.take()
         {
@@ -916,8 +1073,16 @@ impl RenderOnce for Slider {
         let pct0_target = clamp01((v0 - self.min) / span);
         let pct1_target = clamp01((v1 - self.min) / span);
         let tracking = SliderPointer::tracking_thumb(key, cx);
-        let glide0 = if tracking == Some(0) { 0.0 } else { 0.110 };
-        let glide1 = if tracking == Some(1) { 0.0 } else { 0.110 };
+        let glide0 = if toolkit || tracking == Some(0) {
+            0.0
+        } else {
+            0.110
+        };
+        let glide1 = if toolkit || tracking == Some(1) {
+            0.0
+        } else {
+            0.110
+        };
         let pct0 =
             FluentAnimator::step_scalar(key, pct0_target, glide0, Easing::OutQuad, window, cx);
         let pct1 = if self.is_range {
@@ -925,26 +1090,61 @@ impl RenderOnce for Slider {
         } else {
             pct0
         };
-        let live_scale = FluentAnimator::step_slider_scale(key, self.enabled, window, cx);
-        let idle_scale = if self.enabled { 0.86 } else { live_scale };
         let hot = SliderPointer::captured_thumb(key, cx)
+            .or_else(|| {
+                if toolkit {
+                    SliderFocus::hot(key, cx)
+                } else {
+                    None
+                }
+            })
             .or_else(|| focus_hi.is_focused(window).then_some(1))
             .or_else(|| focus_lo.is_focused(window).then_some(0))
             .or_else(|| SliderFocus::hot(key, cx))
             .unwrap_or(0);
-        let scale0 = if !self.is_range || hot == 0 {
-            live_scale
+        let (hovered, pressed) = super::interaction::control_hover_press(key, cx);
+        let (scale0, scale1) = if toolkit {
+            let mut scale = |i: u8| {
+                let (target, duration) =
+                    toolkit_scale(self.enabled, hovered && hot == i, pressed && hot == i);
+                FluentAnimator::step_scalar(
+                    slider_thumb_key(&self.id, 2 + i),
+                    target,
+                    duration,
+                    Easing::Bezier(0., 0., 0., 1.),
+                    window,
+                    cx,
+                )
+            };
+            (scale(0), if self.is_range { scale(1) } else { 0.86 })
         } else {
-            idle_scale
+            let live = FluentAnimator::step_slider_scale(key, self.enabled, window, cx);
+            let idle = if self.enabled { 0.86 } else { live };
+            (
+                if !self.is_range || hot == 0 {
+                    live
+                } else {
+                    idle
+                },
+                if hot == 1 { live } else { idle },
+            )
         };
-        let scale1 = if hot == 1 { live_scale } else { idle_scale };
 
-        let accent = if self.enabled {
-            colors.accent_default
-        } else {
+        let accent = if !self.enabled {
             colors.accent_disabled
+        } else if selector && pressed {
+            colors.accent_tertiary
+        } else if selector && hovered {
+            colors.accent_secondary
+        } else {
+            colors.accent_default
         };
-        let track_bg = colors.ctrl_strong_fill_disabled;
+        let track_bg = if toolkit && self.enabled {
+            colors.ctrl_strong_fill_default
+        } else {
+            colors.ctrl_strong_fill_disabled
+        };
+        let ink = self.channel.as_ref().map_or(accent, |(_, ink, _)| *ink);
         let thumb_outer = colors.ctrl_solid_fill_default;
         let thumb_border = colors.ctrl_stroke_secondary;
         let tick_color = track_bg;
@@ -952,12 +1152,19 @@ impl RenderOnce for Slider {
         let main = if vertical { self.height } else { self.width };
         let has_ticks = self.tick > f32::EPSILON && self.tick_placement != TickPlacement::None;
         let ticks_outside = has_ticks && self.tick_placement != TickPlacement::Inline;
-        let cross = if vertical || ticks_outside {
+        let cross = if let Some((_, _, cross)) = &self.channel {
+            *cross
+        } else if vertical || ticks_outside || selector {
             32.0
         } else {
             28.0
         };
-        let thumb = metrics::SLIDER_THUMB_OUTER;
+        let thumb = if toolkit {
+            18.
+        } else {
+            metrics::SLIDER_THUMB_OUTER
+        };
+        let outset = if toolkit { 2. } else { 0. };
         let travel = slider_travel(main, thumb);
         let inner0 = metrics::SLIDER_THUMB_INNER * scale0;
         let inner1 = metrics::SLIDER_THUMB_INNER * scale1;
@@ -999,6 +1206,8 @@ impl RenderOnce for Slider {
         let placement = self.tick_placement;
 
         let pointer_layer = {
+            let events = self.selector;
+            let tip = tip.clone();
             let on_change = on_change.clone();
             let on_range = on_range.clone();
             let focus_lo = focus_lo.clone();
@@ -1023,6 +1232,8 @@ impl RenderOnce for Slider {
                         f32::from(bounds.origin.y) + cross * 0.5
                     };
                     window.on_mouse_event({
+                        let events = events.clone();
+                        let tip = tip.clone();
                         let on_change = on_change.clone();
                         let on_range = on_range.clone();
                         let focus_lo = focus_lo.clone();
@@ -1036,6 +1247,7 @@ impl RenderOnce for Slider {
                                 return;
                             }
                             cx.stop_propagation();
+                            tip.set(None);
                             if !enabled {
                                 return;
                             }
@@ -1071,6 +1283,7 @@ impl RenderOnce for Slider {
                                 on_range.clone(),
                                 focus_lo.clone(),
                                 focus_hi.clone(),
+                                events.clone(),
                                 window,
                                 cx,
                             );
@@ -1137,7 +1350,7 @@ impl RenderOnce for Slider {
                             && (phase == DispatchPhase::Bubble || !hitbox.is_hovered(window))
                         {
                             // Always release capture. Covered gestures never emit a value.
-                            SliderPointer::end_any(window, cx);
+                            SliderPointer::release(key, hitbox.is_hovered(window), window, cx);
                         }
                     });
                 },
@@ -1357,7 +1570,12 @@ impl RenderOnce for Slider {
                 single.is_some()
             };
             let update: super::callbacks::UiEvent<f64> = Rc::new(move |raw, w, cx| {
-                let result = snap_slider(raw as f32, min, max, snap_delta).clamp(low, high);
+                let result = if selector {
+                    range_selector::snap(raw as f32, min, max, snap_delta)
+                } else {
+                    snap_slider(raw as f32, min, max, snap_delta)
+                }
+                .clamp(low, high);
                 if (result - value).abs() <= 1e-4 {
                     return;
                 }
@@ -1380,41 +1598,59 @@ impl RenderOnce for Slider {
                     gpui::Orientation::Horizontal
                 })
         };
+        let rail = if let Some((channel, _, _)) = self.channel {
+            channel
+        } else {
+            div()
+                .absolute()
+                .inset_0()
+                .child(rail)
+                .child(fill)
+                .into_any_element()
+        };
+        #[cfg(feature = "test-support")]
+        let anchor_key = crate::anim_key(&self.id);
         let mut track = access(0, div().id(self.id))
             .relative()
             .flex_shrink_0()
             .w(px(if vertical { cross } else { main }))
             .h(px(if vertical { main } else { cross }))
             .child(rail)
-            .child(fill)
             .children(ticks)
             .child(pointer_layer)
             .child(style_thumb(
                 div(),
-                left0,
-                top0,
-                thumb,
+                left0 - outset,
+                top0 - outset,
+                thumb + 2. * outset,
                 inner0,
                 thumb_outer,
                 thumb_border,
-                accent,
+                ink,
+                toolkit,
             ));
 
+        #[cfg(feature = "test-support")]
+        {
+            track = track.child(crate::anchor_bounds_tracker(anchor_key));
+        }
         if is_range {
             let mut hi = style_thumb(
                 access(
                     1,
                     div().id(ElementId::Name(format!("{id_label}-hi").into())),
                 ),
-                left1,
-                top1,
-                thumb,
+                left1 - outset,
+                top1 - outset,
+                thumb + 2. * outset,
                 inner1,
                 thumb_outer,
                 thumb_border,
                 accent,
+                toolkit,
             );
             if enabled {
+                let tip = tip.clone();
                 let on_change_hi = on_change.clone();
                 let on_range_hi = on_range.clone();
                 hi = hi
@@ -1436,6 +1672,9 @@ impl RenderOnce for Slider {
                             v1,
                             &on_change_hi,
                             &on_range_hi,
+                            selector,
+                            vertical,
+                            &tip,
                             window,
                             cx,
                         ) {
@@ -1446,24 +1685,76 @@ impl RenderOnce for Slider {
             track = track.child(hi);
         }
 
-        let focused = focus_lo.is_focused(window) || (is_range && focus_hi.is_focused(window));
-        if focused && enabled && window.last_input_was_keyboard() {
-            track = track.child(
-                div()
-                    .absolute()
-                    .inset(px(-3.0))
-                    .rounded(px(6.0))
-                    .border_1()
-                    .border_color(accent),
-            );
+        let focused_thumb = if focus_lo.is_focused(window) {
+            Some(0)
+        } else if is_range && focus_hi.is_focused(window) {
+            Some(1)
+        } else {
+            None
+        };
+        let focused = focused_thumb.is_some();
+        let (keyboard_focus, last) = keyboard.read(cx);
+        if last.replace(focused_thumb) != focused_thumb {
+            keyboard_focus.set(focused && window.last_input_was_keyboard());
+        }
+        if focused && enabled && keyboard_focus.get() && window.last_input_was_keyboard() {
+            if toolkit {
+                let (x, y) = if focus_hi.is_focused(window) {
+                    (left1, top1)
+                } else {
+                    (left0, top0)
+                };
+                track = track.child(
+                    div()
+                        .absolute()
+                        .left(px(x - outset))
+                        .top(px(y - outset))
+                        .size(px(thumb + 2. * outset))
+                        .child(super::interaction::focus_ring_overlay(
+                            11.,
+                            0.,
+                            colors.focus_stroke_outer,
+                            colors.focus_stroke_inner,
+                        )),
+                );
+            } else {
+                track = track.child(
+                    div()
+                        .absolute()
+                        .inset(px(-3.0))
+                        .rounded(px(6.0))
+                        .border_1()
+                        .border_color(accent),
+                );
+            }
         }
 
         if enabled {
+            let tip = tip.clone();
+            let on_release = tip.clone();
+            let (down, up) = (keyboard.clone(), keyboard.clone());
             let on_change_key = on_change.clone();
             let on_range_key = on_range.clone();
             track = track
                 .tab_group()
                 .tab_index(0)
+                .capture_any_mouse_down(move |_, _, cx| down.read(cx).0.set(false))
+                .capture_any_mouse_up(move |_, _, cx| up.read(cx).0.set(false))
+                .capture_key_down(move |event, w, cx| {
+                    if !key_name(event.keystroke.key.as_str()).is_empty() {
+                        keyboard.read(cx).0.set(true);
+                        w.refresh()
+                    }
+                })
+                .on_key_up(move |ev, w, cx| {
+                    if selector
+                        && matches!(ev.keystroke.key.as_str(), "left" | "right" | "up" | "down")
+                        && let Some((i, _)) = on_release.get()
+                    {
+                        on_release.set(Some((i, FluentAnimator::global(cx).now() + 1.)));
+                        w.refresh()
+                    }
+                })
                 .track_focus(&focus_lo.clone().tab_stop(enabled))
                 .on_hover(move |hovered, w, cx| FluentAnimator::set_hovered(key, *hovered, w, cx))
                 .on_key_down(move |ev: &KeyDownEvent, window, cx| {
@@ -1482,6 +1773,9 @@ impl RenderOnce for Slider {
                         v1,
                         &on_change_key,
                         &on_range_key,
+                        selector,
+                        vertical,
+                        &tip,
                         window,
                         cx,
                     ) {
@@ -1490,9 +1784,23 @@ impl RenderOnce for Slider {
                 });
         }
 
+        let key_tip = tip.get().and_then(|(idx, until)| {
+            if focused_thumb == Some(idx)
+                && window.last_input_was_keyboard()
+                && until > FluentAnimator::global(cx).now()
+            {
+                if until.is_finite() {
+                    window.request_animation_frame();
+                }
+                Some(idx)
+            } else {
+                tip.set(None);
+                None
+            }
+        });
         if enabled
             && self.thumb_tooltip
-            && let Some(which) = SliderPointer::captured_thumb(key, cx)
+            && let Some(which) = SliderPointer::captured_thumb(key, cx).or(key_tip)
         {
             let (x, y, value) = if which == 0 {
                 (left0, top0, v0)
@@ -1518,8 +1826,20 @@ impl RenderOnce for Slider {
                 gpui::deferred(
                     div()
                         .absolute()
-                        .left(px(if vertical { x + thumb + 8. } else { x - 6. }))
-                        .top(px(if vertical { y - 4. } else { -32. }))
+                        .left(px(if vertical && left_tip {
+                            x - 48.
+                        } else if vertical {
+                            x + thumb + 8.
+                        } else {
+                            x - 6.
+                        }))
+                        .top(px(if vertical {
+                            y - 4.
+                        } else if selector {
+                            -52.
+                        } else {
+                            -32.
+                        }))
                         .child(tip),
                 )
                 .with_priority(10),
@@ -1582,6 +1902,13 @@ pub fn slider(id: impl Into<ElementId>) -> Slider {
 
 #[cfg(test)]
 mod slider_tests {
+    #[test]
+    fn toolkit_spline_durations_match_range_selector_and_channel_templates() {
+        assert_eq!(super::toolkit_scale(true, false, false), (0.86, 0.167));
+        assert_eq!(super::toolkit_scale(true, true, false), (1.167, 0.250));
+        assert_eq!(super::toolkit_scale(true, true, true), (0.71, 0.250));
+        assert_eq!(super::toolkit_scale(false, true, true), (1.167, 0.167));
+    }
     use super::{
         clamp_range_thumb, slider_tick_offsets, slider_value_from_main,
         slider_value_from_thumb_drag, slider_value_from_x, snap_slider,

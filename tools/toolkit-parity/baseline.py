@@ -58,7 +58,7 @@ def main():
     toml = toml.replace('name = "fluent-gpui-gallery"', 'name = "gallery-before"')
     toml = toml.replace("fluent-gpui-components = {", 'fluent-gpui-components = { package = "fluent-gpui-before",')
     (old/"Cargo.toml").write_text(toml,encoding="utf8")
-    for src in [TOOLS/"inputs.json", TOOLS/"cases.tsv",ROOT/UI/"assets/Owl.jpg",ROOT/UI/"visual_tests/toolkit.rs"]:
+    for src in [TOOLS/"inputs.json", TOOLS/"cases.tsv", TOOLS/"extra.tsv",ROOT/UI/"assets/Owl.jpg",ROOT/UI/"visual_tests/toolkit.rs"]:
         target = WORK / src.relative_to(ROOT)
         target.parent.mkdir(parents=True,exist_ok=True)
         shutil.copyfile(src,target)
@@ -74,10 +74,14 @@ def main():
     scenes = old/"visual_tests/toolkit/scenes.rs"
     scenes.parent.mkdir(exist_ok=True)
     source = (ROOT/UI/"visual_tests/toolkit/scenes.rs").read_text(encoding="utf8")
+    # Additional controls have no counterpart in 82579ff.
+    source = source.replace('mod extra;', '').replace('_ => self.extra(),', 'name => panic!("Unknown baseline fixture {name}"),')
+    source = re.sub(r'self\.prepare_extra\(w,\s*cx\);', '', source)
     signal = (ROOT/UI/"pages/camera.rs").read_text(encoding="utf8")
     signal = signal[signal.index("pub(crate) fn signal("):signal.index("pub fn render(")]
     scenes.write_text(adapt(source).replace("crate::pages::camera::signal","signal")+"\n"+signal,encoding="utf8")
     env = dict(os.environ, FLUENT_TOOLKIT_FRAMES=str(OUT/"baseline"),CARGO_TARGET_DIR=str(ROOT/"target"))
+    env.pop("FLUENT_EXTRA_CONTROLS", None)
     subprocess.run(["cargo","test","--offline","--workspace","--bin","gallery-before","-j","2","--message-format","short",
                     "render_gallery_evidence","--","--ignored","--nocapture"],cwd=WORK,env=env,check=True)
 

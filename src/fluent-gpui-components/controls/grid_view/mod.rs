@@ -1439,6 +1439,43 @@ impl RenderOnce for GridView {
     }
 }
 
+/// Render the existing GridView item chrome for a host-owned item state.
+#[derive(IntoElement)]
+pub struct GridViewItemPresenter {
+    index: usize,
+    state: crate::ListItemState,
+    checkbox: bool,
+    content: AnyElement,
+}
+pub fn grid_view_item_presenter(
+    index: usize,
+    state: crate::ListItemState,
+    content: impl IntoElement,
+) -> GridViewItemPresenter {
+    GridViewItemPresenter {
+        index,
+        state,
+        checkbox: false,
+        content: content.into_any_element(),
+    }
+}
+impl GridViewItemPresenter {
+    pub fn selection_check_mark_visual_enabled(mut self, v: bool) -> Self {
+        self.checkbox = v;
+        self
+    }
+}
+impl RenderOnce for GridViewItemPresenter {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        grid_cell_face(
+            &cx.fluent_theme().colors,
+            self.index,
+            self.state,
+            self.checkbox,
+            self.content,
+        )
+    }
+}
 fn grid_cell_face(
     colors: &crate::theme::FluentThemeColors,
     index: usize,

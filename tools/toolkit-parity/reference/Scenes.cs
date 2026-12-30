@@ -152,7 +152,7 @@ public sealed partial class App
                 presenter.SwitchCases.Add(new W.Case { IsDefault = true, Content = Tile(2,"No recent activity", 260,70) });
                 presenter.Value = Track<string[]>("states")[i];
                 return presenter;
-            default: throw new InvalidOperationException(name);
+            default: return ExtraScene(name, i, t);
         }
     }
 
@@ -214,6 +214,7 @@ public sealed partial class App
 
     async Task Populate(FrameworkElement child,string name,int i,double t)
     {
+        PopulateExtra(child, name, i, t);
         if(child is W.TokenizingTextBox tokens)
         {
             var labels=Track<string[]>("tokenNames");

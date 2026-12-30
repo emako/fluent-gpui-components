@@ -19,6 +19,84 @@ use std::{
     rc::Rc,
 };
 
+/// Video-only viewport. The player owns the playback clock and source.
+#[derive(IntoElement)]
+pub struct MediaPlayerPresenter {
+    player: MediaPlayerHandle,
+    stretch: ImageStretch,
+    natural: (f32, f32),
+    full: bool,
+}
+pub fn media_player_presenter(player: MediaPlayerHandle) -> MediaPlayerPresenter {
+    MediaPlayerPresenter {
+        player,
+        stretch: ImageStretch::Uniform,
+        natural: (16., 9.),
+        full: false,
+    }
+}
+impl MediaPlayerPresenter {
+    pub fn media_player(&self) -> &MediaPlayerHandle {
+        &self.player
+    }
+    pub fn stretch(mut self, v: ImageStretch) -> Self {
+        self.stretch = v;
+        self
+    }
+    pub fn natural_size(mut self, width: f32, height: f32) -> Self {
+        self.natural = (width.max(1.), height.max(1.));
+        self
+    }
+    pub fn is_full_window(mut self, full: bool) -> Self {
+        self.full = full;
+        self
+    }
+    fn picture(&self, state: MediaPlaybackState, poster: Option<AnyElement>) -> gpui::Div {
+        let source = self.player.source();
+        let content = poster
+            .filter(|_| source.is_none() || (!state.playing && state.position == 0.))
+            .or_else(|| source.map(|s| s.frame(state)));
+        let mut picture = div()
+            .relative()
+            .flex_1()
+            .w_full()
+            .min_h_0()
+            .overflow_hidden()
+            .bg(gpui::black());
+        if let Some(content) = content {
+            let fit = if self.player.zoomed() {
+                ImageStretch::UniformToFill
+            } else {
+                self.stretch
+            };
+            picture = picture
+                .child(viewbox(self.natural.0, self.natural.1, move |_| content).stretch(fit))
+        }
+        picture
+    }
+}
+impl RenderOnce for MediaPlayerPresenter {
+    fn render(self, w: &mut Window, _: &mut App) -> impl IntoElement {
+        let state = self.player.state();
+        if state.playing {
+            w.request_animation_frame()
+        }
+        let picture = self.picture(state, None);
+        if self.full {
+            let size = w.viewport_size();
+            deferred(
+                anchored()
+                    .position(point(px(0.), px(0.)))
+                    .child(picture.w(size.width).h(size.height).occlude()),
+            )
+            .with_priority(25)
+            .into_any_element()
+        } else {
+            picture.size_full().into_any_element()
+        }
+    }
+}
+
 #[derive(IntoElement)]
 pub struct MediaPlayerElement {
     id: ElementId,
@@ -198,27 +276,10 @@ impl RenderOnce for MediaPlayerElement {
         if state.playing {
             w.request_animation_frame()
         }
-        let source = player.source();
-        let poster = self
-            .poster
-            .filter(|_| source.is_none() || (!state.playing && state.position == 0.));
-        let content = poster.or_else(|| source.map(|s| (s.frame)(state)));
-        let mut picture = div()
-            .relative()
-            .flex_1()
-            .w_full()
-            .min_h_0()
-            .overflow_hidden()
-            .bg(gpui::black());
-        if let Some(content) = content {
-            let fit = if player.zoomed() {
-                ImageStretch::UniformToFill
-            } else {
-                self.stretch
-            };
-            picture = picture
-                .child(viewbox(self.natural.0, self.natural.1, move |_| content).stretch(fit))
-        }
+        let picture = media_player_presenter(player.clone())
+            .stretch(self.stretch)
+            .natural_size(self.natural.0, self.natural.1)
+            .picture(state, self.poster);
         let media = player.clone();
         let hover = player.clone();
         let mut base = focus_target(

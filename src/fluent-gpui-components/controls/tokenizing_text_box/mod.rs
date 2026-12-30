@@ -1,6 +1,7 @@
 //! Wrap tokens and a movable native editor in one text-control surface.
 //! Unbound instances keep their collection by element ID. For controlled use,
 //! pass tokens() and feed on_change's items back on the next render.
+mod item;
 mod model;
 use crate::{
     ActiveFluentTheme, TextInputState, anim_key, auto_suggest_box,
@@ -16,6 +17,7 @@ use gpui::{
     MouseButton, ParentElement, RenderOnce, SharedString, StatefulInteractiveElement, Styled,
     Window, div, px,
 };
+pub use item::*;
 use model::{Editor, Events, Input};
 pub use model::{TokenItemEvent, TokenizingTextBoxHandle};
 use std::rc::Rc;
@@ -374,82 +376,17 @@ impl RenderOnce for TokenizingTextBox {
                 row = row.children(field.take());
             }
             let selected = selection.contains(&i);
-            let ink = if selected {
-                c.text_on_accent_primary
-            } else {
-                c.text_primary
-            };
-            let bg = if selected {
-                c.accent_default
-            } else {
-                c.ctrl_fill_default
-            };
-            let border = if selected { bg } else { c.ctrl_stroke_default };
-            // XAML BackgroundSizing=InnerBorderEdge. A translucent border
-            // painted on top of the fill is too bright in the dark theme.
-            let surface = div()
-                .absolute()
-                .inset_0()
-                .rounded(px((2. - hair).max(0.)))
-                .bg(bg);
-            let surface = if enabled {
-                surface.group_hover("token-item", move |s| {
-                    s.bg(if selected {
-                        c.accent_secondary
-                    } else {
-                        c.ctrl_fill_secondary
-                    })
-                })
-            } else {
-                surface
-            };
-            let mut token = div()
-                .id(ElementId::Name(format!("{id}-token-{i}").into()))
-                .role(gpui::Role::ListBoxOption)
-                .aria_label(text.clone())
-                .aria_selected(selected)
-                .relative()
-                .flex()
-                .flex_none()
-                .max_w_full()
-                .h(px(26. + 2. * hair))
-                .pl(px(8.))
-                .pr(px(4.))
-                .border(px(hair))
-                .border_color(border)
-                .gap(px(8.))
-                .rounded(px(2.))
-                .group("token-item")
-                .child(surface)
-                .text_color(ink)
-                .items_center();
-            let mut label = div()
-                .min_w_0()
-                .opacity(if enabled { 1. } else { 0.3 })
-                .truncate()
-                .text_size(px(14.))
-                .line_height(px(19.));
-            if let Some(template) = &self.token_template {
-                label = label.child(template(i, text));
-            } else {
-                let width = measure_text_w(w, text, 14., FontWeight::NORMAL);
-                label = label.w(px(snap(width))).child(text.clone());
-            }
-            let mut remove = div()
-                .id(ElementId::Name(format!("{id}-remove-{i}").into()))
-                .role(gpui::Role::Button)
-                .aria_label(format!("Remove {text}"))
-                .flex()
-                .flex_none()
-                .items_center()
-                .justify_center()
-                .size(px(20.))
-                .rounded_full()
-                .child(font_icon("Close").size(12.).color(if enabled {
-                    ink
-                } else {
-                    c.text_disabled
-                }));
+            let (mut token, label, mut remove) = item::parts(
+                (format!("{id}-token-{i}"), format!("{id}-remove-{i}")),
+                text,
+                self.token_template
+                    .as_ref()
+                    .map(|template| template(i, text)),
+                selected,
+                enabled,
+                w,
+                cx,
+            );
             if enabled {
                 let del = editor.clone();
                 let press = editor.clone();

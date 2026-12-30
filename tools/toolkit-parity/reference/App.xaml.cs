@@ -42,6 +42,15 @@ public sealed partial class App : Application
         try
         {
             window = new Window();
+            if (Environment.GetEnvironmentVariable("FLUENT_EXTRA_CONTROLS") == "1")
+            {
+                var types = typeof(Button).Assembly.GetExportedTypes()
+                    .Where(t => t.IsClass && !t.IsAbstract && typeof(FrameworkElement).IsAssignableFrom(t)
+                        && t.Namespace?.StartsWith("Microsoft.UI.Xaml.Controls", StringComparison.Ordinal) == true)
+                    .OrderBy(t => t.FullName)
+                    .Select(t => $"{t.FullName}\t{t.BaseType?.Name}\t{t.GetConstructor(Type.EmptyTypes) != null}");
+                File.WriteAllLines(Path.Combine(Output, "controls.tsv"), types);
+            }
             root = new Grid { Width = 640, Height = 360, VerticalAlignment = VerticalAlignment.Top, HorizontalAlignment = HorizontalAlignment.Left };
             window.Content = root;
             var display = Microsoft.UI.Windowing.DisplayArea.Primary.OuterBounds;
@@ -122,7 +131,9 @@ public sealed partial class App : Application
             dark = theme == "dark";
             root.RequestedTheme = dark ? ElementTheme.Dark : ElementTheme.Light;
             root.Background = Brush(dark ? 0x202020 : 0xf3f3f3);
-            foreach (var line in File.ReadAllLines(Path.Combine(Tools, "cases.tsv")))
+            var cases = Environment.GetEnvironmentVariable("FLUENT_EXTRA_CONTROLS") == "1"
+                ? "extra.tsv" : "cases.tsv";
+            foreach (var line in File.ReadAllLines(Path.Combine(Tools, cases)))
             {
                 var cols = line.Split('\t');
                 var name = cols[0];
@@ -130,11 +141,19 @@ public sealed partial class App : Application
                 if (selected != null && !selected.Contains(name)) continue;
                 string folder = Path.Combine(Output, theme, name);
                 Directory.CreateDirectory(folder);
+                if (name == "RangeMotion")
+                {
+                    await SampleThumbMotion(folder);
+                    continue;
+                }
                 foreach (int i in phases ?? Enumerable.Range(0, count))
                 {
                     if (i >= count) continue;
                     File.WriteAllText(Path.Combine(Output,"last.txt"), $"{theme}/{name}/{i}");
                     root.Children.Clear();
+                    if (cases == "extra.tsv" && root.Height == 520 && name != "ToolkitColorPicker")
+                        await Task.Delay(480); // Let outgoing Segmented visuals detach before resizing.
+                    root.Height = name == "ToolkitColorPicker" ? 520 : 360;
                     var child = Scene(name, i, i / (count - 1.0));
                     if (child is not CommunityToolkit.WinUI.Controls.ImageCropper)
                     {
@@ -147,11 +166,15 @@ public sealed partial class App : Application
                     root.UpdateLayout();
                     await Task.Delay(36);
                     await Populate(child, name, i, i / (count - 1.0));
-                    parking.Focus(FocusState.Programmatic);
+                    if (name != "FocusTracker") parking.Focus(FocusState.Programmatic);
                     root.UpdateLayout();
                     await Task.Delay(name switch {
                         "TabbedCommandBar" or "ImageCropper" or "TokenizingTextBox" or "HeaderedTreeView" => 480,
                         "RichSuggestBox" or "CameraPreview" => 100,
+                        "ToolkitColorPicker" => 380,
+                        "Hub" or "AppBar" => 500,
+                        "ColorPickerSlider" => 260,
+                        "ParallaxView" or "ColorPreviewer" => 120,
                         _ => 36
                     });
                     await Save(Path.Combine(folder, i.ToString("D3")));

@@ -9,7 +9,17 @@ use gpui::{
 use std::path::{Path, PathBuf};
 
 const CASES: &str = include_str!("../../../tools/toolkit-parity/cases.tsv");
+const EXTRA: &str = include_str!("../../../tools/toolkit-parity/extra.tsv");
+fn scene_height(name: &str) -> f32 {
+    if name == "ToolkitColorPicker" {
+        520.
+    } else {
+        360.
+    }
+}
 struct Capture {
+    host_view: ScrollViewerHandle,
+    focus: gpui::FocusHandle,
     name: &'static str,
     step: usize,
     t: f32,
@@ -22,7 +32,7 @@ impl Render for Capture {
         let dark = cx.fluent_theme().is_dark();
         let frame = div()
             .w(px(640.))
-            .h(px(360.))
+            .h(px(scene_height(self.name)))
             .flex()
             .items_center()
             .justify_center()
@@ -31,14 +41,14 @@ impl Render for Capture {
             .line_height(px(19.))
             .text_color(cx.fluent_theme().colors.text_primary)
             .bg(gpui::rgb(if dark { 0x202020 } else { 0xf3f3f3 }));
-        frame.child(Centered(self.scene(dark)))
+        frame.child(Centered(self.scene(dark), scene_height(self.name)))
     }
 }
 
 // XAML's Grid places an odd number of spare device pixels on the leading
 // edge. Taffy otherwise places it on the trailing edge. Apply the same host
 // arrangement to both GPUI versions, independently of any reference image.
-struct Centered(gpui::AnyElement);
+struct Centered(gpui::AnyElement, f32);
 
 impl IntoElement for Centered {
     type Element = Self;
@@ -79,7 +89,7 @@ impl gpui::Element for Centered {
             let spare = (outer * scale).round() - (f32::from(inner) * scale).round();
             px((spare / 2.).round() / scale)
         };
-        let origin = gpui::point(center(640., b.size.width), center(360., b.size.height));
+        let origin = gpui::point(center(640., b.size.width), center(self.1, b.size.height));
         w.with_element_offset(origin - b.origin, |w| self.0.prepaint(w, cx));
     }
     fn paint(
@@ -123,7 +133,12 @@ async fn render_frames(win: gpui::WindowHandle<Capture>, out: &Path, cx: &mut gp
             continue;
         }
         cx.update(|cx| FluentTheme::set_mode(mode, cx));
-        for line in CASES.lines() {
+        let cases = if std::env::var("FLUENT_EXTRA_CONTROLS").as_deref() == Ok("1") {
+            EXTRA
+        } else {
+            CASES
+        };
+        for line in cases.lines() {
             let mut fields = line.split('\t');
             let name = fields.next().unwrap();
             if !selected("TOOLKIT_CASES", name) {
@@ -133,7 +148,7 @@ async fn render_frames(win: gpui::WindowHandle<Capture>, out: &Path, cx: &mut gp
             let folder = out.join(theme).join(name);
             std::fs::create_dir_all(&folder).unwrap();
             for step in 0..count {
-                if !selected("TOOLKIT_PHASES", &step.to_string()) {
+                if name != "RangeMotion" && !selected("TOOLKIT_PHASES", &step.to_string()) {
                     continue;
                 }
                 cx.update(|cx| {
@@ -175,8 +190,10 @@ async fn render_frames(win: gpui::WindowHandle<Capture>, out: &Path, cx: &mut gp
                     })
                     .unwrap()
                 });
-                let (width, height) =
-                    ((640. * scale).round() as u32, (360. * scale).round() as u32);
+                let (width, height) = (
+                    (640. * scale).round() as u32,
+                    (scene_height(name) * scale).round() as u32,
+                );
                 assert!(
                     image.width() >= width && image.height() >= height,
                     "viewport too small {name}: {:?} vs {width}x{height} @ {scale}",
@@ -217,7 +234,9 @@ pub(super) fn run(out: PathBuf) {
                 ))
                 .expect("bundled sample image");
                 let input = cx.new(|cx| TextInputState::new("", cx));
-                cx.new(|_| Capture {
+                cx.new(|cx| Capture {
+                    host_view: ScrollViewerHandle::default(),
+                    focus: cx.focus_handle(),
                     name: "",
                     step: 0,
                     t: 0.,

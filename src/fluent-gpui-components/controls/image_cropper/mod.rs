@@ -2,11 +2,13 @@
 //! explicit operations so rendering never performs synchronous image I/O.
 mod selection;
 mod surface;
+mod thumb;
 use crate::{FluentImageSource, controls::callbacks::UiEvent};
 use ::image::{ImageResult, RgbaImage};
 use gpui::{App, ElementId, Hsla, IntoElement, Window};
 pub use selection::{CropConstraints, CropError, CropThumb, ThumbPlacement};
 use std::{rc::Rc, sync::Arc};
+pub use thumb::*;
 
 #[derive(Clone)]
 pub struct CropSource {

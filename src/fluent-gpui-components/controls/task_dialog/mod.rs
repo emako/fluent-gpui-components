@@ -1,3 +1,4 @@
+use crate::controls::primitives::paint_disc;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -430,28 +431,6 @@ fn blend_over(bg: Hsla, fg: Hsla) -> Hsla {
         b: b.b * (1.0 - a) + f.b * a,
         a: 1.0,
     })
-}
-
-/// Paint a filled disc centered at `(cx, cy)` with radius `r`.
-fn paint_disc(cx: f32, cy: f32, r: f32, color: Hsla, window: &mut Window) {
-    if r <= 0.0 || color.a <= 0.0 {
-        return;
-    }
-    let steps = if r >= 4.0 { 36usize } else { 18usize };
-    let mut pb = PathBuilder::fill();
-    for i in 0..steps {
-        let a = (i as f32 / steps as f32) * std::f32::consts::TAU;
-        let pt = point(px(cx + r * a.cos()), px(cy + r * a.sin()));
-        if i == 0 {
-            pb.move_to(pt);
-        } else {
-            pb.line_to(pt);
-        }
-    }
-    pb.close();
-    if let Ok(path) = pb.build() {
-        window.paint_path(path, color);
-    }
 }
 
 /// Render the 32×32 InfoBar-style severity icon matching `xdialog/src/backends/fluent/widgets.rs::icon`.

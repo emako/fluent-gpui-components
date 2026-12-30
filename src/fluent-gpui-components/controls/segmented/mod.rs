@@ -103,6 +103,7 @@ type SelectCallback = Box<dyn Fn(Vec<usize>, &mut Window, &mut App)>;
 /// Feed the indices from `on_select` back through `selected_indices` on the next render.
 #[derive(IntoElement)]
 pub struct Segmented {
+    item_width: Option<f32>,
     id: ElementId,
     name: SharedString,
     items: Vec<SegmentedItem>,
@@ -124,6 +125,7 @@ impl Segmented {
         Self {
             id: id.into(),
             name: "Segmented".into(),
+            item_width: None,
             items,
             style: SegmentedStyle::Default,
             orientation: SegmentedOrientation::Horizontal,
@@ -142,6 +144,10 @@ impl Segmented {
 
     pub fn style(mut self, style: SegmentedStyle) -> Self {
         self.style = style;
+        self
+    }
+    pub fn item_width(mut self, width: f32) -> Self {
+        self.item_width = Some(width.max(1.));
         self
     }
 
@@ -352,6 +358,7 @@ fn pill_length(selected: bool, pressed: bool) -> f32 {
 impl RenderOnce for Segmented {
     fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let multiple = self.mode == SegmentedSelectionMode::Multiple;
+        let item_width = self.item_width;
         if !multiple {
             self.selected.truncate(1);
         }
@@ -473,7 +480,7 @@ impl RenderOnce for Segmented {
         let mut focus = None;
         for (i, item) in group.items.iter().enumerate() {
             let (w, h) = sizes[i];
-            let w = if default_style || vertical { max_w } else { w };
+            let w = item_width.unwrap_or(if default_style || vertical { max_w } else { w });
             let h = if default_style || !vertical { max_h } else { h };
             let enabled = group.selectable(i);
             let selected = group.selected.contains(&i);
@@ -521,6 +528,10 @@ impl RenderOnce for Segmented {
                 .flex_shrink_0()
                 .rounded(px(metrics::CORNER_RADIUS))
                 .opacity(opacity);
+            #[cfg(feature = "test-support")]
+            {
+                segment = segment.child(crate::anchor_bounds_tracker(key));
+            }
             if rtl {
                 segment = segment.flex_row_reverse();
             }

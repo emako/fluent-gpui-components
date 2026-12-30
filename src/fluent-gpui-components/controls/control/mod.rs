@@ -1,9 +1,11 @@
 //! Shared shell for app-defined controls and composed GPUI elements. Style
 //! refinements apply to the host. Children may supply their own local styles.
 mod behavior;
+mod content;
 use crate::controls::callbacks::UiAction;
 use crate::{FluentAnimator, anim_key};
 pub use behavior::*;
+pub use content::*;
 use gpui::{
     AnyElement, App, ElementId, FocusHandle, InteractiveElement, IntoElement, ParentElement,
     Refineable, RenderOnce, SharedString, StatefulInteractiveElement, StyleRefinement, Styled,

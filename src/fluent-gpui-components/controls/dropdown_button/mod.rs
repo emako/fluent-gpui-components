@@ -48,6 +48,7 @@ impl DropDownMenuStore {
 /// and `flux_host_menu.c`, with animated down-chevron bounce and optional integrated `MenuFlyout`.
 #[derive(IntoElement)]
 pub struct DropDownButton {
+    preview_width: Option<f32>,
     id: ElementId,
     click_mode: crate::ClickMode,
     content: Option<gpui::AnyElement>,
@@ -66,6 +67,7 @@ impl DropDownButton {
     pub fn new(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Self {
         Self {
             id: id.into(),
+            preview_width: None,
             click_mode: Default::default(),
             content: None,
             focus: None,
@@ -91,6 +93,10 @@ impl DropDownButton {
     }
     pub fn content(mut self, content: impl IntoElement) -> Self {
         self.content = Some(content.into_any_element());
+        self
+    }
+    pub(crate) fn color_preview(mut self, width: f32) -> Self {
+        self.preview_width = Some(width);
         self
     }
     pub fn focus_handle(mut self, handle: gpui::FocusHandle) -> Self {
@@ -200,6 +206,15 @@ impl RenderOnce for DropDownButton {
                 colors,
             ));
 
+        if let Some(width) = self.preview_width {
+            btn = btn
+                .w(px(width))
+                .pl(px(6.))
+                .pr(px(7.))
+                .py(px(5.))
+                .gap(px(9.))
+                .h(px(33.));
+        }
         if has_menu {
             btn = btn.child(anchor_bounds_tracker(key));
         }

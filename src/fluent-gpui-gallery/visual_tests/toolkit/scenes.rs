@@ -1,3 +1,4 @@
+mod extra;
 use super::*;
 use gpui::{AnyElement, Div, rgb};
 const PALETTE: [u32; 6] = [0xc7e5ff, 0xc3efda, 0xffd6c2, 0xded2fc, 0xffedb9, 0xc2edf2];
@@ -35,6 +36,13 @@ fn host(w: f32, h: f32) -> Div {
 }
 impl Capture {
     pub(super) fn prepare(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        self.prepare_extra(w, cx);
+        if self.name == "ItemsRepeaterScrollHost" {
+            self.host_view.scroll_to_vertical_offset(self.t * 360., w)
+        }
+        if self.name == "FocusTracker" {
+            w.focus(&self.focus, cx)
+        }
         let i = self.step;
         let text = match self.name {
             "TokenizingTextBox" if i == 3 => "Att",
@@ -295,7 +303,7 @@ impl Capture {
                 .case("edit", || host(372., 136.).child(tile(1, "Review")))
                 .default_case(|| host(260., 70.).child(tile(2, "No recent activity")))
                 .into_any_element(),
-            name => panic!("Unknown toolkit fixture {name}"),
+            _ => self.extra(),
         }
     }
 

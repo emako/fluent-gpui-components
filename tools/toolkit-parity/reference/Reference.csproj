@@ -17,6 +17,10 @@
     <PackageReference Include="Microsoft.WindowsAppSDK" Version="1.8.260317003" />
     <PackageReference Include="Microsoft.Windows.SDK.BuildTools" Version="10.0.26100.4654" />
     <ProjectReference Include="$(Toolkit)\CameraPreview\src\CommunityToolkit.WinUI.Controls.CameraPreview.csproj" />
+    <ProjectReference Include="$(Toolkit)\ColorPicker\src\CommunityToolkit.WinUI.Controls.ColorPicker.csproj" />
+    <ProjectReference Include="$(Toolkit)\DeveloperTools\src\CommunityToolkit.WinUI.DeveloperTools.csproj" />
+    <ProjectReference Include="$(Toolkit)\RangeSelector\src\CommunityToolkit.WinUI.Controls.RangeSelector.csproj" />
+    <ProjectReference Include="$(Toolkit)\Segmented\src\CommunityToolkit.WinUI.Controls.Segmented.csproj" />
     <ProjectReference Include="$(Toolkit)\HeaderedControls\src\CommunityToolkit.WinUI.Controls.HeaderedControls.csproj" />
     <ProjectReference Include="$(Toolkit)\ImageCropper\src\CommunityToolkit.WinUI.Controls.ImageCropper.csproj" />
     <ProjectReference Include="$(Toolkit)\LayoutTransformControl\src\CommunityToolkit.WinUI.Controls.LayoutTransformControl.csproj" />

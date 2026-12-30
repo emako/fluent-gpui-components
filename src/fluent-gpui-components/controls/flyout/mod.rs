@@ -1,6 +1,8 @@
 //! Anchored, light-dismissable arbitrary content. The optional handle is local
 //! to the UI thread and supports explicit positioning without a trigger widget.
 mod backdrop;
+mod element;
+pub use element::*;
 mod window;
 use crate::{
     ActiveFluentTheme, FluentAnimator, PopupAnimStyle, PopupPlacement, anchor_bounds_tracker,
@@ -118,6 +120,7 @@ enum Trigger {
 
 #[derive(IntoElement)]
 pub struct Flyout {
+    default_shadow: bool,
     id: ElementId,
     content: AnyElement,
     trigger: Option<Trigger>,
@@ -150,6 +153,7 @@ pub struct Flyout {
 impl Flyout {
     pub fn new(id: impl Into<ElementId>, content: impl IntoElement) -> Self {
         Self {
+            default_shadow: true,
             id: id.into(),
             content: content.into_any_element(),
             trigger: None,
@@ -241,6 +245,10 @@ impl Flyout {
     }
     pub fn padding(mut self, padding: f32) -> Self {
         self.padding = padding.max(0.);
+        self
+    }
+    pub fn is_default_shadow_enabled(mut self, v: bool) -> Self {
+        self.default_shadow = v;
         self
     }
     pub fn light_dismiss(mut self, enabled: bool) -> Self {
@@ -525,41 +533,37 @@ impl RenderOnce for Flyout {
             w,
             cx,
         );
-        let mut surface = div()
-            .id(gpui::ElementId::Name(format!("{}-surface", self.id).into()))
-            .occlude()
-            .relative()
-            .w(px(width))
-            .h(px(height))
-            .opacity(alpha)
-            .p(px(self.padding))
-            .rounded(px(8.))
-            .border_1()
-            .border_color(colors.flyout_border)
-            .bg(fill)
-            .shadow_lg()
-            .overflow_hidden()
-            .children(
-                material
-                    .or(self.backdrop)
-                    .map(|el| div().absolute().inset_0().child(el)),
-            )
-            .child(self.content)
-            .on_key_down(move |ev, w, cx| {
-                if self.enabled
-                    && open
-                    && self
-                        .commands
-                        .iter()
-                        .any(|cmd| cmd.handle_key_down(ev, w, cx))
-                {
-                    return;
-                }
-                if open && ev.keystroke.key == "escape" {
-                    dismiss(false, w, cx);
-                    cx.stop_propagation()
-                }
-            });
+        let mut surface = super::presenters::flyout_surface(
+            self.padding,
+            self.default_shadow,
+            fill,
+            colors.flyout_border,
+        )
+        .id(gpui::ElementId::Name(format!("{}-surface", self.id).into()))
+        .w(px(width))
+        .h(px(height))
+        .opacity(alpha)
+        .children(
+            material
+                .or(self.backdrop)
+                .map(|el| div().absolute().inset_0().child(el)),
+        )
+        .child(self.content)
+        .on_key_down(move |ev, w, cx| {
+            if self.enabled
+                && open
+                && self
+                    .commands
+                    .iter()
+                    .any(|cmd| cmd.handle_key_down(ev, w, cx))
+            {
+                return;
+            }
+            if open && ev.keystroke.key == "escape" {
+                dismiss(false, w, cx);
+                cx.stop_propagation()
+            }
+        });
         if self.mode == FlyoutShowMode::TransientWithDismissOnPointerMoveAway && open {
             let over = state.clone();
             let hide = toggle.clone();

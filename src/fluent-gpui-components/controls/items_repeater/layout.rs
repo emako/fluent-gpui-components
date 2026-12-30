@@ -18,7 +18,7 @@ impl From<WrapLayout> for RepeaterLayout {
     }
 }
 
-pub(super) struct Index {
+pub(in crate::controls) struct Index {
     layout: RepeaterLayout,
     cross: f32,
     pub columns: usize,
@@ -27,7 +27,7 @@ pub(super) struct Index {
     ends: Vec<f32>,
 }
 impl RepeaterLayout {
-    pub(super) fn sideways(&self) -> bool {
+    pub(in crate::controls) fn sideways(&self) -> bool {
         matches!(self,Self::Wrap(layout) if layout.vertical)
     }
     fn same(&self, other: &Self) -> bool {
@@ -44,7 +44,7 @@ impl RepeaterLayout {
             _ => false,
         }
     }
-    pub(super) fn measure(&self, cross: f32, count: usize) -> Index {
+    pub(in crate::controls) fn measure(&self, cross: f32, count: usize) -> Index {
         let mut rects = Vec::with_capacity(count);
         let mut columns = 1;
         match self {

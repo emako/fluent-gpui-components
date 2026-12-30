@@ -1,5 +1,21 @@
 # Fluent GPUI 控件验收
 
+## WinUI 3 和 Toolkit 新增控件
+
+[浅色滑块动效对照](RangeMotion-Light.webp) 和 [深色滑块动效对照](RangeMotion-Dark.webp) 同时展示 Toolkit 原生模板与 GPUI 控件。每次状态改变后，在 0 到 256 毫秒之间按 16 毫秒间隔取样。两侧以四分之一速度播放，同一块区域放大 8 倍。原生端在模板上切换视觉状态并定位故事板，GPUI 端按相同时间推进动画时钟。原生端的强调色来自系统，GPUI 使用库内色板。
+
+在仓库根目录运行以下命令，重新生成浅色和深色各 28 组并排对照、16 段 Gallery 回放以及校验清单。
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File tools/toolkit-parity/extra.ps1
+```
+
+结果在 `target/Fluent-Review` 和 `target/Fluent-Review.zip`。对照动图在 `light`、`dark`，交互录制在 `replay`、`replay-dark`。测试只向隐藏的 Gallery 测试窗口派发事件。每次回放都检查操作结果。画面顶部标明事件或帧号，圆圈标出指针坐标。动画预览取自 `light/RangeMotion.webp` 和 `dark/RangeMotion.webp`。
+
+除 RangeMotion 外，原生对照是属性变化后的稳定画面。颜色选择器使用 640 × 520 DIP，其余使用 640 × 360 DIP。帧级差异按前景并集计算，排除与背景各通道相差不超过 4 的像素。回放是应用内实际输入序列，采用受控时钟。SwapChainPanel 使用 BGRA 帧与 GPUI 纹理，尚未实现 DXGI 交换链和独立输入源。Reveal 使用局部指针高光。MonochromaticOverlayPresenter 和系统材质只有 GPUI 回放，原生合成层不在位图捕获范围内。
+
+## 早期 Toolkit 21 个控件
+
 范围为 `f6388be2..82579ff` 引入的 21 个 Community Toolkit 控件。参照版本为 `vendor/community-toolkit-windows` 的 `141e405ebd79545e9a8436c87a1069a01db355b1`。旧实现为 `82579ffcb97509bd9f21f4aa121cd1b83f7820c4`，新版为本次构建的工作区。
 
 ## 查看

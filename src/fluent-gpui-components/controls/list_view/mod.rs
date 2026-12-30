@@ -11,7 +11,9 @@
 //! - `src/controls/draw/flux_adv_record.c` (`list_rec_list_cell`, `list_rec_pill`, `list_rec_checkbox`)
 //! - `src/controls/draw/flux_control_record.c` (`flux_list_record`, `flux_groupheader_record`)
 
+mod item;
 pub(super) mod loading;
+pub use item::*;
 pub(super) mod presenter;
 use crate::controls::callbacks::UiEvent;
 use loading::PageSource;

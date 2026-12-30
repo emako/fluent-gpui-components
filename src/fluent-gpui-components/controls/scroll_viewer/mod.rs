@@ -1,6 +1,8 @@
 mod annotated;
 pub use annotated::*;
+mod content;
 mod presenter;
+pub use content::*;
 pub use presenter::*;
 mod anchor;
 mod zoom;
@@ -153,11 +155,15 @@ impl ScrollViewerHandle {
 
 #[derive(Clone, Default)]
 struct Snap {
+    interval: Option<f32>,
     points: Vec<f32>,
     align: SnapPointsAlignment,
     kind: SnapPointsType,
 }
 impl Snap {
+    fn empty(&self) -> bool {
+        self.points.is_empty() && self.interval.is_none()
+    }
     fn fit(&self, value: f32, viewport: f32, limit: f32) -> f32 {
         let offset = match self.align {
             SnapPointsAlignment::Near => 0.,
@@ -167,6 +173,14 @@ impl Snap {
         let value = value.clamp(0., limit);
         if self.kind == SnapPointsType::None {
             return value;
+        }
+        if let Some(pitch) = self.interval {
+            let nearest = (((value + offset) / pitch).round() * pitch - offset).clamp(0., limit);
+            return if limit - value < (nearest - value).abs() {
+                limit
+            } else {
+                nearest
+            };
         }
         let closest = self
             .points
@@ -194,8 +208,20 @@ impl Snap {
     }
 
     fn step(&self, old: f32, delta: f32, viewport: f32, limit: f32) -> f32 {
-        if self.points.is_empty() || self.kind == SnapPointsType::None || delta == 0. {
+        if self.empty() || self.kind == SnapPointsType::None || delta == 0. {
             return (old + delta).clamp(0., limit);
+        }
+        if let Some(pitch) = self.interval {
+            let nearest = self.fit(old + delta, viewport, limit);
+            if (nearest - old) * delta > 0. {
+                return nearest;
+            }
+            return ((if delta > 0. {
+                (old / pitch).floor() + 1.
+            } else {
+                (old / pitch).ceil() - 1.
+            }) * pitch)
+                .clamp(0., limit);
         }
         let single = matches!(
             self.kind,
@@ -284,6 +310,36 @@ pub struct ScrollViewer {
     child: Option<AnyElement>,
 }
 
+/// Hosts a ScrollViewer with WinUI ItemsRepeaterScrollHost anchor ratios.
+/// Existing candidates and the current anchor stay on the viewer's handle.
+#[derive(IntoElement)]
+pub struct ItemsRepeaterScrollHost(ScrollViewer);
+pub fn items_repeater_scroll_host(viewer: ScrollViewer) -> ItemsRepeaterScrollHost {
+    ItemsRepeaterScrollHost(viewer)
+}
+impl ItemsRepeaterScrollHost {
+    pub fn handle(self, h: ScrollViewerHandle) -> Self {
+        Self(self.0.handle(h))
+    }
+    pub fn horizontal_anchor_ratio(self, ratio: f32) -> Self {
+        Self(self.0.horizontal_anchor_ratio(ratio))
+    }
+    pub fn vertical_anchor_ratio(self, ratio: f32) -> Self {
+        Self(self.0.vertical_anchor_ratio(ratio))
+    }
+    pub fn current_anchor(&self) -> Option<gpui::SharedString> {
+        self.0.control.as_ref()?.current_anchor()
+    }
+    pub fn scroll_viewer(&self) -> &ScrollViewer {
+        &self.0
+    }
+}
+impl RenderOnce for ItemsRepeaterScrollHost {
+    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        self.0
+    }
+}
+
 impl ScrollViewer {
     pub fn new(id: impl Into<ElementId>) -> Self {
         Self {
@@ -346,6 +402,11 @@ impl ScrollViewer {
     }
     pub fn horizontal_snap_points(mut self, points: impl IntoIterator<Item = f32>) -> Self {
         self.snap[0].points = points.into_iter().collect();
+        self
+    }
+    /// Constant-space snapping for fixed-pitch virtualizing panels.
+    pub(super) fn regular_snap(mut self, sideways: bool, pitch: f32) -> Self {
+        self.snap[usize::from(!sideways)].interval = Some(pitch.max(1.));
         self
     }
     pub fn vertical_snap_points(mut self, points: impl IntoIterator<Item = f32>) -> Self {
@@ -863,7 +924,7 @@ impl RenderOnce for ScrollViewer {
                             vp: gpui::Pixels,
                             limit: gpui::Pixels,
                             d: f32| {
-                    if d == 0. || policy.points.is_empty() || policy.kind == SnapPointsType::None {
+                    if d == 0. || policy.empty() || policy.kind == SnapPointsType::None {
                         return d;
                     }
                     let old = -f32::from(offset);

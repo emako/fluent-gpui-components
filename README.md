@@ -41,6 +41,8 @@ The workspace pins the following reference revisions.
 
 ## Gallery visual tests
 
+The [additional WinUI and Toolkit captures](tools/toolkit-parity/README.md) include paired native and GPUI frames and Gallery input replays in both themes. Compare the RangeSelector thumb storyboard in [light](tools/toolkit-parity/RangeMotion-Light.webp) or [dark](tools/toolkit-parity/RangeMotion-Dark.webp). Run `tools/toolkit-parity/extra.ps1` on Windows to rebuild the WebPs and validation manifest.
+
 The [gallery visual test](src/fluent-gpui-gallery/visual_tests.rs) captures both themes and checks interactions. It requires an interactive Windows session with DirectX, so the default test run skips it. Run it explicitly with
 
 ```powershell

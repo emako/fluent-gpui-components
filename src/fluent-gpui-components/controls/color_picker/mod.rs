@@ -1,4 +1,6 @@
 mod spectrum;
+mod toolkit;
+pub use toolkit::*;
 mod values;
 use crate::{ActiveFluentTheme, NumberBox, Slider, TextBox, TextInputState, button, rgba_bytes};
 use gpui::{

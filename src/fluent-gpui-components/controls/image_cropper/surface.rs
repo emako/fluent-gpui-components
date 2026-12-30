@@ -189,29 +189,15 @@ impl RenderOnce for ImageCropper {
             } else {
                 self.secondary
             };
-            let diameter = style.size.max(1.);
             let id = ElementId::Name(format!("{}-thumb-{thumb:?}", self.id).into());
             let thumb_key = anim_key(&id);
             let pressed = gesture.is_some_and(|g| g.thumb == Some(thumb));
-            let bg = if !self.enabled {
-                c.ctrl_on_image_disabled
-            } else if pressed {
-                c.ctrl_on_image_tertiary
-            } else {
-                style.background.unwrap_or(c.ctrl_on_image_default)
-            };
-            let mut grip = div()
-                .id(id)
-                .absolute()
-                .size(px(diameter))
-                .rounded_full()
-                .left(px(rect.x + (sx + 1.) * 0.5 * rect.width - diameter * 0.5))
-                .top(px(rect.y + (sy + 1.) * 0.5 * rect.height - diameter * 0.5))
-                .bg(bg)
-                .border_1()
-                .border_color(style.border.unwrap_or(c.ctrl_stroke_default))
-                .block_mouse_except_scroll()
-                .role(gpui::Role::Slider)
+            let mut grip = super::image_cropper_thumb(id)
+                .x(rect.x + (sx + 1.) * 0.5 * rect.width)
+                .y(rect.y + (sy + 1.) * 0.5 * rect.height)
+                .thumb_style(style)
+                .enabled(self.enabled)
+                .surface(pressed, cx)
                 .aria_label(thumb.label());
             #[cfg(feature = "test-support")]
             {

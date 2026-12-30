@@ -1,4 +1,5 @@
 use crate::controls::callbacks::{UiEvent, UiGuard};
+use crate::controls::primitives::paint_disc;
 use gpui::Refineable;
 use std::cell::Cell;
 use std::rc::Rc;
@@ -53,28 +54,6 @@ const IB_CLOSE_FONT: f32 = 16.0;
 struct InfoBarState {
     requested: Cell<bool>,
     visible: Cell<bool>,
-}
-
-/// Paint a filled disc centered at `(cx, cy)` with radius `r`.
-fn paint_disc(cx: f32, cy: f32, r: f32, color: Hsla, window: &mut Window) {
-    if r <= 0.0 || color.a <= 0.0 {
-        return;
-    }
-    let steps = if r >= 4.0 { 36usize } else { 18usize };
-    let mut pb = PathBuilder::fill();
-    for i in 0..steps {
-        let a = (i as f32 / steps as f32) * std::f32::consts::TAU;
-        let pt = point(px(cx + r * a.cos()), px(cy + r * a.sin()));
-        if i == 0 {
-            pb.move_to(pt);
-        } else {
-            pb.line_to(pt);
-        }
-    }
-    pb.close();
-    if let Ok(path) = pb.build() {
-        window.paint_path(path, color);
-    }
 }
 
 /// Paint a round-capped line segment (capsule) from `(x0, y0)` to `(x1, y1)` with stroke `width`.
