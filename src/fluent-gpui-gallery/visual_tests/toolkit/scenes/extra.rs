@@ -316,7 +316,7 @@ impl Capture {
             "ColorPickerButton" => color_picker_button("button", color)
                 .width(144.)
                 .into_any_element(),
-            "ToolkitColorPicker" => toolkit_color_picker("picker", color)
+            "ColorPicker" => color_picker("picker", color)
                 .alpha_enabled(i >= 3)
                 .show_accent_colors(i != 5)
                 .panel(

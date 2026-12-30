@@ -193,7 +193,7 @@ pub(crate) fn colors(app: &GalleryApp, cx: &mut Context<GalleryApp>) -> AnyEleme
         })
     };
     let toggle = cx.entity();
-    let picker = toolkit_color_picker("studio", d.color)
+    let picker = color_picker("studio", d.color)
         .alpha_enabled(true)
         .on_change(changed.clone())
         .on_panel_changed(move |panel, _, cx| {
@@ -242,7 +242,7 @@ pub(crate) fn colors(app: &GalleryApp, cx: &mut Context<GalleryApp>) -> AnyEleme
                 .on_change(move |h, w, cx| changed(HsvColor { h, ..value }.into(), w, cx)),
         ));
     page(
-        "Toolkit ColorPicker",
+        "ColorPicker",
         "Choose a color from the spectrum or palette, or enter exact channel values.",
     )
     .child(example_section(

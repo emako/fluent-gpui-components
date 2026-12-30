@@ -55,38 +55,166 @@ pub enum ColorPickerPanel {
 }
 
 #[derive(IntoElement)]
-pub struct ToolkitColorPicker {
-    base: ColorPicker,
+pub struct ColorPicker {
     palette: Option<Vec<Hsla>>,
     columns: usize,
     palette_visible: bool,
     accents: bool,
     panel: Option<ColorPickerPanel>,
     panel_changed: Option<UiEvent<ColorPickerPanel>>,
+    id: ElementId,
+    color: Hsla,
+    limits: Limits,
+    shape: ColorSpectrumShape,
+    pair: ColorSpectrumComponents,
+    on_change: Option<ColorCallback>,
+    changed: Option<ColorChanged>,
+    alpha_enabled: bool,
+    color_spectrum_visible: bool,
+    color_preview_visible: bool,
+    color_slider_visible: bool,
+    alpha_slider_visible: bool,
+    color_channel_text_input_visible: bool,
+    alpha_text_input_visible: bool,
+    hex_input_visible: bool,
+    enabled: bool,
+    hsv_channels: bool,
 }
-
 impl ColorPicker {
-    /// Retain the configured WinUI color constraints, shape and callbacks
-    /// while switching to the Toolkit's Spectrum, Palette and Channels pages.
-    pub fn toolkit(self) -> ToolkitColorPicker {
-        ToolkitColorPicker {
-            base: self,
+    pub fn new(id: impl Into<ElementId>, color: Hsla) -> Self {
+        Self {
             palette: None,
             columns: 6,
             palette_visible: true,
             accents: true,
             panel: None,
             panel_changed: None,
+            id: id.into(),
+            color,
+            limits: Limits::default(),
+            shape: Default::default(),
+            pair: Default::default(),
+            on_change: None,
+            changed: None,
+            alpha_enabled: false,
+            color_spectrum_visible: true,
+            color_preview_visible: true,
+            color_slider_visible: true,
+            alpha_slider_visible: true,
+            color_channel_text_input_visible: true,
+            alpha_text_input_visible: true,
+            hex_input_visible: true,
+            enabled: true,
+            hsv_channels: false,
         }
     }
 }
-pub fn toolkit_color_picker(
-    id: impl Into<ElementId>,
-    color: impl Into<Hsla>,
-) -> ToolkitColorPicker {
-    ColorPicker::new(id, color.into()).toolkit()
+pub fn color_picker(id: impl Into<ElementId>, color: impl Into<Hsla>) -> ColorPicker {
+    ColorPicker::new(id, color.into())
 }
-impl ToolkitColorPicker {
+impl ColorPicker {
+    pub fn on_change(mut self, f: impl Fn(Hsla, &mut Window, &mut App) + 'static) -> Self {
+        self.on_change = Some(Rc::new(f));
+        self
+    }
+    pub fn on_color_changed(
+        mut self,
+        f: impl Fn(Hsla, Hsla, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.changed = Some(Rc::new(f));
+        self
+    }
+    pub fn color_spectrum_shape(mut self, shape: ColorSpectrumShape) -> Self {
+        self.shape = shape;
+        self
+    }
+    pub fn color_spectrum_components(mut self, pair: ColorSpectrumComponents) -> Self {
+        self.pair = pair;
+        self
+    }
+    pub fn constrained_color(&self, c: Hsla) -> Hsla {
+        self.limits.clamp(c)
+    }
+    pub fn show_alpha(self, show: bool) -> Self {
+        self.alpha_enabled(show).alpha_slider_visible(show)
+    }
+    pub fn alpha_enabled(mut self, value: bool) -> Self {
+        self.alpha_enabled = value;
+        self
+    }
+    pub fn color_spectrum_visible(mut self, value: bool) -> Self {
+        self.color_spectrum_visible = value;
+        self
+    }
+    pub fn color_preview_visible(mut self, value: bool) -> Self {
+        self.color_preview_visible = value;
+        self
+    }
+    pub fn color_slider_visible(mut self, value: bool) -> Self {
+        self.color_slider_visible = value;
+        self
+    }
+    pub fn alpha_slider_visible(mut self, value: bool) -> Self {
+        self.alpha_slider_visible = value;
+        self
+    }
+    pub fn color_channel_text_input_visible(mut self, value: bool) -> Self {
+        self.color_channel_text_input_visible = value;
+        self
+    }
+    pub fn alpha_text_input_visible(mut self, value: bool) -> Self {
+        self.alpha_text_input_visible = value;
+        self
+    }
+    pub fn hex_input_visible(mut self, value: bool) -> Self {
+        self.hex_input_visible = value;
+        self
+    }
+    pub fn enabled(mut self, value: bool) -> Self {
+        self.enabled = value;
+        self
+    }
+    pub fn hsv_channels(mut self, value: bool) -> Self {
+        self.hsv_channels = value;
+        self
+    }
+    pub fn min_hue(mut self, value: i32) -> Self {
+        let value = value.clamp(0, 359) as f32;
+        self.limits.lo[0] = value;
+        self.limits.hi[0] = self.limits.hi[0].max(value);
+        self
+    }
+    pub fn max_hue(mut self, value: i32) -> Self {
+        let value = value.clamp(0, 359) as f32;
+        self.limits.hi[0] = value;
+        self.limits.lo[0] = self.limits.lo[0].min(value);
+        self
+    }
+    pub fn min_saturation(mut self, value: i32) -> Self {
+        let value = value.clamp(0, 100) as f32;
+        self.limits.lo[1] = value;
+        self.limits.hi[1] = self.limits.hi[1].max(value);
+        self
+    }
+    pub fn max_saturation(mut self, value: i32) -> Self {
+        let value = value.clamp(0, 100) as f32;
+        self.limits.hi[1] = value;
+        self.limits.lo[1] = self.limits.lo[1].min(value);
+        self
+    }
+    pub fn min_value(mut self, value: i32) -> Self {
+        let value = value.clamp(0, 100) as f32;
+        self.limits.lo[2] = value;
+        self.limits.hi[2] = self.limits.hi[2].max(value);
+        self
+    }
+    pub fn max_value(mut self, value: i32) -> Self {
+        let value = value.clamp(0, 100) as f32;
+        self.limits.hi[2] = value;
+        self.limits.lo[2] = self.limits.lo[2].min(value);
+        self
+    }
+
     pub fn custom_palette_colors(mut self, colors: impl IntoIterator<Item = Hsla>) -> Self {
         self.palette = Some(colors.into_iter().collect());
         self
@@ -124,18 +252,6 @@ impl ToolkitColorPicker {
         f: impl Fn(ColorPickerPanel, &mut Window, &mut App) + 'static,
     ) -> Self {
         self.panel_changed = Some(Rc::new(f));
-        self
-    }
-    pub fn on_change(mut self, f: impl Fn(Hsla, &mut Window, &mut App) + 'static) -> Self {
-        self.base = self.base.on_change(f);
-        self
-    }
-    pub fn alpha_enabled(mut self, v: bool) -> Self {
-        self.base = self.base.alpha_enabled(v);
-        self
-    }
-    pub fn enabled(mut self, v: bool) -> Self {
-        self.base = self.base.enabled(v);
         self
     }
 }
@@ -418,22 +534,21 @@ impl PanelContext {
     }
 }
 
-impl RenderOnce for ToolkitColorPicker {
+impl RenderOnce for ColorPicker {
     fn render(mut self, w: &mut Window, cx: &mut App) -> impl IntoElement {
         use ColorPickerPanel::*;
-        let base = &mut self.base;
-        let key = anim_key(&base.id);
-        let current = base.constrained_color(base.color);
-        let alpha = base.alpha_enabled;
+        let key = anim_key(&self.id);
+        let current = self.constrained_color(self.color);
+        let alpha = self.alpha_enabled;
         let (callback, changed, limits, enabled) = (
-            base.on_change.take(),
-            base.changed.take(),
-            base.limits,
-            base.enabled,
+            self.on_change.take(),
+            self.changed.take(),
+            self.limits,
+            self.enabled,
         );
         let ctx = PanelContext {
             key,
-            id: base.id.to_string(),
+            id: self.id.to_string(),
             current,
             emit: Rc::new(move |mut color, w, cx| {
                 if !enabled {
@@ -455,15 +570,15 @@ impl RenderOnce for ToolkitColorPicker {
             }),
         };
         let mut panels = Vec::new();
-        if base.color_spectrum_visible {
+        if self.color_spectrum_visible {
             panels.push(Spectrum)
         }
         if self.palette_visible {
             panels.push(Palette)
         }
-        if base.color_channel_text_input_visible
-            || base.hex_input_visible
-            || alpha && base.alpha_text_input_visible
+        if self.color_channel_text_input_visible
+            || self.hex_input_visible
+            || alpha && self.alpha_text_input_visible
         {
             panels.push(Channels)
         }
@@ -480,7 +595,7 @@ impl RenderOnce for ToolkitColorPicker {
             .gap(px(12.))
             .overflow_hidden();
         let mut height = 456.;
-        if base.color_preview_visible {
+        if self.color_preview_visible {
             height -= 44.;
             let cb = ctx.emit.clone();
             let mut preview = color_previewer(ctx.id("preview"))
@@ -494,6 +609,7 @@ impl RenderOnce for ToolkitColorPicker {
         }
         if panels.len() > 1 {
             height -= 44.;
+            let panel_changed = self.panel_changed.take();
             let items = panels
                 .iter()
                 .map(|p| match p {
@@ -510,7 +626,7 @@ impl RenderOnce for ToolkitColorPicker {
                     .on_select(move |indices, w, cx| {
                         if let Some(&p) = indices.first().and_then(|&i| panels.get(i)) {
                             state.read(cx).set(p);
-                            if let Some(changed) = &self.panel_changed {
+                            if let Some(changed) = &panel_changed {
                                 changed(p, w, cx)
                             }
                             w.refresh()
@@ -519,11 +635,11 @@ impl RenderOnce for ToolkitColorPicker {
             );
         }
         match active {
-            Some(Spectrum) => root.child(ctx.spectrum(base)),
+            Some(Spectrum) => root.child(ctx.spectrum(&self)),
             Some(Palette) => {
                 root.child(ctx.palette(self.palette, self.columns, height, enabled, w, cx))
             }
-            Some(Channels) => root.child(ctx.channels(base, w, cx)),
+            Some(Channels) => root.child(ctx.channels(&self, w, cx)),
             None => root,
         }
     }
@@ -532,7 +648,7 @@ impl RenderOnce for ToolkitColorPicker {
 #[derive(IntoElement)]
 pub struct ColorPickerButton {
     id: ElementId,
-    picker: ToolkitColorPicker,
+    picker: ColorPicker,
     width: f32,
     flyout_style: Option<Box<dyn FnOnce(Flyout) -> Flyout>>,
 }
@@ -542,7 +658,7 @@ pub fn color_picker_button(
 ) -> ColorPickerButton {
     let id = id.into();
     ColorPickerButton {
-        picker: toolkit_color_picker(format!("{id}-picker"), selected_color),
+        picker: color_picker(format!("{id}-picker"), selected_color),
         id,
         width: 63.,
         flyout_style: None,
@@ -550,16 +666,13 @@ pub fn color_picker_button(
 }
 impl ColorPickerButton {
     pub fn selected_color(mut self, color: impl Into<Hsla>) -> Self {
-        self.picker.base.color = color.into();
+        self.picker.color = color.into();
         self
     }
-    pub fn color_picker(&self) -> &ToolkitColorPicker {
+    pub fn color_picker(&self) -> &ColorPicker {
         &self.picker
     }
-    pub fn color_picker_style(
-        mut self,
-        style: impl FnOnce(ToolkitColorPicker) -> ToolkitColorPicker,
-    ) -> Self {
+    pub fn color_picker_style(mut self, style: impl FnOnce(ColorPicker) -> ColorPicker) -> Self {
         self.picker = style(self.picker);
         self
     }
@@ -585,8 +698,8 @@ impl ColorPickerButton {
 }
 impl RenderOnce for ColorPickerButton {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
-        let color = self.picker.base.color;
-        let enabled = self.picker.base.enabled;
+        let color = self.picker.color;
+        let enabled = self.picker.enabled;
         let preview = div()
             .relative()
             .w(px(self.width - 32.))

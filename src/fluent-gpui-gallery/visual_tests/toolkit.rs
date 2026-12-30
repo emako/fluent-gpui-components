@@ -11,11 +11,7 @@ use std::path::{Path, PathBuf};
 const CASES: &str = include_str!("toolkit/cases.tsv");
 const EXTRA: &str = include_str!("toolkit/extra.tsv");
 fn scene_height(name: &str) -> f32 {
-    if name == "ToolkitColorPicker" {
-        520.
-    } else {
-        360.
-    }
+    if name == "ColorPicker" { 520. } else { 360. }
 }
 struct Capture {
     host_view: ScrollViewerHandle,

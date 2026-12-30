@@ -6,7 +6,7 @@ FocusTracker	Toolkit	4
 ColorPreviewer	Toolkit	18
 ColorPickerSlider	Toolkit	21
 ColorPickerButton	Toolkit	16
-ToolkitColorPicker	Toolkit	6
+ColorPicker	Toolkit	6
 ParallaxView	WinUI	17
 VariableSizedWrapGrid	WinUI	12
 InfoBarPanel	WinUI	13

@@ -113,7 +113,7 @@ fn color_picker_hex_edit_preserves_fractional_hue_and_alpha_exactly_once() {
             let log = self.2.clone();
             color_picker("picker", color.get())
                 .alpha_enabled(self.0)
-                .more_button_visible(false)
+                .is_color_palette_visible(false)
                 .color_spectrum_visible(false)
                 .color_preview_visible(false)
                 .color_slider_visible(false)
@@ -129,8 +129,8 @@ fn color_picker_hex_edit_preserves_fractional_hue_and_alpha_exactly_once() {
         }
     }
     for (alpha, text, expected) in [
-        (true, "#81FF0001", "#81FF0001"),
-        (false, "#FF0001", "#80FF0001"),
+        (true, "81FF0001", "#81FF0001"),
+        (false, "FF0001", "#FFFF0001"),
     ] {
         let mut app = TestAppContext::single();
         app.update(init);
@@ -141,7 +141,7 @@ fn color_picker_hex_edit_preserves_fractional_hue_and_alpha_exactly_once() {
             w.activate_window();
             cx.write_to_clipboard(ClipboardItem::new_string(text.into()));
         });
-        cx.simulate_click(point(px(30.), px(54.)), Modifiers::default());
+        cx.simulate_click(point(px(210.), px(24.)), Modifiers::default());
         cx.simulate_keystrokes("ctrl-a ctrl-v enter");
         assert_eq!(*log.borrow(), [expected]);
         assert_eq!(format_color_hex(color.get(), true), expected);
@@ -221,7 +221,6 @@ fn picker_clamps_both_hsv_edges_and_retains_alpha_across_spectrum_modes() {
     impl Render for View {
         fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
             let picker = color_picker("spectrum", gpui::blue())
-                .previous_color(gpui::red())
                 .min_saturation(35)
                 .max_saturation(70)
                 .min_value(45)

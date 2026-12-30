@@ -239,7 +239,7 @@ impl Film<'_> {
         self.record(1080, "Keyboard tooltip", None);
         self.finish();
 
-        self.start(Page::ToolkitColorPicker, "ToolkitColorPicker");
+        self.start(Page::ColorPicker, "ColorPicker");
         let prior = self.inspect(|d| d.color);
         self.drag_from("studio-picker", (-87., -62.), 163., 108.);
         self.inspect(|d| assert_ne!(prior, d.color));
@@ -264,7 +264,7 @@ impl Film<'_> {
         self.drag_from("studio-hue", (-70., 0.), 134., 0.);
         self.finish();
 
-        self.start(Page::ToolkitColorPicker, "ColorPickerButton");
+        self.start(Page::ColorPicker, "ColorPickerButton");
         self.click("picker-button-anchor", (0., 0.), "Open picker");
         self.click("studio-button-picker-tabs-segment-1", (0., 0.), "Palette");
         self.key("escape", 45);

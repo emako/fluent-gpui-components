@@ -12,7 +12,6 @@ pub enum Page {
     ToggleSplit,
     Checkbox,
     ColorPicker,
-    ToolkitColorPicker,
     Combo,
     Radio,
     RadioButtons,
@@ -121,7 +120,7 @@ pub struct Entry {
     pub blurb: &'static str,
 }
 
-pub const ENTRIES: [Entry; 106] = [
+pub const ENTRIES: [Entry; 105] = [
     Entry {
         page: Page::Home,
         kind: NavKind::Item,
@@ -184,14 +183,6 @@ pub const ENTRIES: [Entry; 106] = [
         category: Some(Page::CatBasic),
         icon: None,
         label: Some("ColorPicker"),
-        blurb: "",
-    },
-    Entry {
-        page: Page::ToolkitColorPicker,
-        kind: NavKind::Child,
-        category: Some(Page::CatBasic),
-        icon: None,
-        label: Some("Toolkit ColorPicker"),
         blurb: "Choose a spectrum, a palette swatch or individual channels.",
     },
     Entry {
@@ -1004,9 +995,9 @@ pub const ALIASES: [(Page, &str); 109] = [
     (Page::Hub, "HubSection"),
     (Page::OverlayPresenter, "MonochromaticOverlayPresenter"),
     (Page::OverlayPresenter, "SystemBackdropElement"),
-    (Page::ToolkitColorPicker, "ColorPickerButton"),
-    (Page::ToolkitColorPicker, "ColorPickerSlider"),
-    (Page::ToolkitColorPicker, "ColorPreviewer"),
+    (Page::ColorPicker, "ColorPickerButton"),
+    (Page::ColorPicker, "ColorPickerSlider"),
+    (Page::ColorPicker, "ColorPreviewer"),
     (Page::TileLayouts, "EqualPanel"),
     (Page::TileLayouts, "VariableSizedWrapGrid"),
     (Page::TileLayouts, "LayoutPanel"),
@@ -1228,9 +1219,9 @@ mod tests {
             Some(Page::OverlayPresenter)
         );
         assert_eq!(find("SystemBackdropElement"), Some(Page::OverlayPresenter));
-        assert_eq!(find("ColorPickerButton"), Some(Page::ToolkitColorPicker));
-        assert_eq!(find("ColorPickerSlider"), Some(Page::ToolkitColorPicker));
-        assert_eq!(find("ColorPreviewer"), Some(Page::ToolkitColorPicker));
+        assert_eq!(find("ColorPickerButton"), Some(Page::ColorPicker));
+        assert_eq!(find("ColorPickerSlider"), Some(Page::ColorPicker));
+        assert_eq!(find("ColorPreviewer"), Some(Page::ColorPicker));
         assert_eq!(find("EqualPanel"), Some(Page::TileLayouts));
         assert_eq!(find("VariableSizedWrapGrid"), Some(Page::TileLayouts));
         assert_eq!(find("LayoutPanel"), Some(Page::TileLayouts));

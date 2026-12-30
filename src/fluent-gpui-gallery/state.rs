@@ -4,9 +4,9 @@ use fluent_gpui_components::{
     Backdrop, CalendarDate, CheckState, ClockTime, ConnectedKind, DialogResult, DropOperation,
     NavPaneMode, NavTransitionKind, ReducedMotionOverride, SortDir, SplitViewDisplayMode,
     SplitViewPlacement, TaskDialogHandle, TextInputEvent, TextInputState, ThemeTransitionKind,
-    TreeNode, prop_mask, rgb_bytes,
+    TreeNode, prop_mask,
 };
-use gpui::{AppContext, Context, Entity, Hsla, Subscription};
+use gpui::{AppContext, Context, Entity, Subscription};
 
 use crate::gallery_pages::Page;
 
@@ -46,7 +46,6 @@ pub struct GalleryApp {
     pub toggle_split_open: bool,
     pub checkbox_basic: bool,
     pub checkbox_tri: CheckState,
-    pub picker_color: Hsla,
     pub combo_color_open: bool,
     pub combo_color_selected: Option<usize>,
     pub combo_font_open: bool,
@@ -387,7 +386,6 @@ impl GalleryApp {
             toggle_split_open: false,
             checkbox_basic: true,
             checkbox_tri: CheckState::Indeterminate,
-            picker_color: rgb_bytes(0, 95, 184),
             combo_color_open: false,
             combo_color_selected: Some(0),
             combo_font_open: false,

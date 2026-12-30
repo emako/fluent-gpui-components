@@ -1,7 +1,7 @@
 use fluent_gpui_components::{
     ButtonStyle, CheckState, FluentAnimator, MenuFlyout, MenuFlyoutEntry, PopupAnimStyle,
     PopupPlacement, SliderSnap, TickPlacement, anchor_bounds_tracker, anim_key, button, checkbox,
-    color_picker, combo_box, compute_popup_position, copy_button, dropdown_button,
+    combo_box, compute_popup_position, copy_button, dropdown_button,
     eval_popup_menu_frame_directed, hyperlink_button, icon_button, menu_flyout, radio_button,
     radio_buttons, rating_control, repeat_button, rgb_bytes, slider, split_button,
     step_popup_open_progress, toggle_button, toggle_split_button, toggle_switch, with_tooltip,
@@ -498,36 +498,6 @@ pub fn render_checkbox(
                     });
                 }),
             Some(format!("State: {tri_label}")),
-        ))
-        .into_any_element()
-}
-
-pub fn render_color_picker(
-    app: &GalleryApp,
-    _w: &mut Window,
-    cx: &mut Context<GalleryApp>,
-) -> AnyElement {
-    let v = cx.entity().clone();
-    let out = fluent_gpui_components::format_color_hex(app.picker_color, true);
-
-    div()
-        .w_full()
-        .flex()
-        .flex_col()
-        .gap(px(20.0))
-        .child(page_header(
-            "ColorPicker",
-            "Adjust hue, saturation, brightness and opacity. Enter a hexadecimal ARGB color to apply it.",
-        ))
-        .child(example_section(
-            "Pick a color from the spectrum, hue strip, or swatches.",
-            color_picker("cp-main", app.picker_color).alpha_enabled(true).horizontal(true).on_change(move |c, _, cx| {
-                v.update(cx, |a, cx| {
-                    a.picker_color = c;
-                    cx.notify();
-                });
-            }),
-            Some(out),
         ))
         .into_any_element()
 }
