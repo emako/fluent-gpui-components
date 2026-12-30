@@ -16,8 +16,6 @@ use crate::controls::primitives::{hairline_px, inner_border_stroke_layer};
 use crate::motion::{FluentAnimator, anim_key};
 use crate::theme::{ActiveFluentTheme, rgba_bytes};
 
-// Exact WinUI 3 ContentDialog metrics & timings ported from
-// `vendor/fluxent/src/controls/behavior/flux_content_dialog.c`.
 const DLG_MIN_W: f32 = 320.0;
 const DLG_MAX_W: f32 = 548.0;
 const DLG_MIN_H: f32 = 184.0;
@@ -36,7 +34,7 @@ const DLG_FADE_SECS: f64 = 0.083;
 type ClickCallback = Rc<dyn Fn(&mut Window, &mut App)>;
 type ResultCallback = Rc<dyn Fn(DialogResult, &mut Window, &mut App)>;
 
-/// Result of closing a `ContentDialog`, matching `FluxDialogResult` (`flux_content_dialog_data.h`).
+/// Result of closing a `ContentDialog`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[repr(i32)]
 pub enum DialogResult {
@@ -52,7 +50,7 @@ impl DialogResult {
     }
 }
 
-/// Which button is accented and invoked by pressing `Enter`, matching `XtkDialogButton`.
+/// Which button is accented and invoked by pressing `Enter`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum DialogButton {
     #[default]
@@ -220,7 +218,6 @@ struct DialogAnimState {
     opened: bool,
 }
 
-/// TaskDialog retains the original Fluxent entrance easing.
 pub(crate) fn eval_dialog_entrance(elapsed_secs: f64, animate: bool) -> (f32, f32, bool) {
     if !animate || elapsed_secs >= DLG_ANIM_SECS {
         return (1.0, 1.0, false);
@@ -616,7 +613,7 @@ impl RenderOnce for ContentDialog {
         let has_secondary = self.secondary_text.is_some();
         let has_close = self.close_text.is_some();
 
-        // Command area (`flux_content_dialog.c:434-441`): equal-width buttons (`flex_1`)
+        // Command area: equal-width buttons (`flex_1`)
         // on card's `solid_background`, with `default_button` styled as `Accent`.
         let command_h = 2.0 * DLG_PADDING
             + if has_primary || has_secondary || has_close {
@@ -890,7 +887,7 @@ mod tests {
     }
 
     #[test]
-    fn dialog_entrance_matches_fluxent_250ms_scale_and_83ms_fade() {
+    fn dialog_entrance_matches_250ms_scale_and_83ms_fade() {
         let (s0, f0, a0) = eval_dialog_entrance(0.0, true);
         assert!(a0);
         assert!((s0 - 1.05).abs() < 1e-4);

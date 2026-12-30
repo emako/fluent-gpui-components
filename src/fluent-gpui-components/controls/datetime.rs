@@ -1,6 +1,5 @@
 //! Shared date, clock, and canvas helpers for `calendar_view`, `date_picker`,
-//! `time_picker`, and `looping_selector`. Ported from `vendor/fluxent`
-//! (`flux_date.c`, `flux_calendar_record.c`, `flux_looping_record.c`).
+//! `time_picker`, and `looping_selector`.
 
 mod calendar;
 pub use calendar::{CalendarFields, CalendarIdentifier};
@@ -16,8 +15,6 @@ use gpui::{
 use crate::theme::FluentThemeColors;
 use crate::typography::UI_FONT_FAMILY;
 
-/// Gregorian storage and event value, shared across all display calendars.
-/// Algorithms match `vendor/fluxent/src/runtime/flux_date.c`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct CalendarDate {
     pub year: i32,
@@ -47,12 +44,12 @@ impl CalendarDate {
         year >= 1 && (1..=12).contains(&month) && day >= 1 && day <= days_in_month(year, month)
     }
 
-    /// Pack into `YYYYMMDD` integer matching `flux_date_pack`.
+    /// Pack into `YYYYMMDD` integer.
     pub fn to_ymd(self) -> i32 {
         self.year * 10_000 + (self.month as i32) * 100 + self.day as i32
     }
 
-    /// Unpack from `YYYYMMDD` integer matching `flux_date_valid`.
+    /// Unpack from `YYYYMMDD` integer.
     pub fn from_ymd(ymd: i32) -> Option<Self> {
         if ymd <= 0 {
             return None;
@@ -77,7 +74,7 @@ impl CalendarDate {
         Self::from_serial(days)
     }
 
-    /// Serial day count since 1970-01-01 (`date_serial` in `flux_date.c`).
+    /// Serial day count since 1970-01-01.
     pub fn serial(self) -> i64 {
         let y = self.year;
         let m = self.month as i32;
@@ -90,7 +87,7 @@ impl CalendarDate {
         (era as i64) * 146_097 + (doe as i64) - 719_468
     }
 
-    /// Inverse of `serial` (`date_from_serial` in `flux_date.c`).
+    /// Inverse of `serial`.
     pub fn from_serial(serial: i64) -> Self {
         let z = serial + 719_468;
         let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
@@ -104,22 +101,22 @@ impl CalendarDate {
         Self::new(y, m as u32, d as u32)
     }
 
-    /// Weekday where `0 = Sunday .. 6 = Saturday` (`flux_date_weekday`).
+    /// Weekday where `0 = Sunday .. 6 = Saturday`.
     pub fn weekday(self) -> u32 {
         (self.serial() + 4).rem_euclid(7) as u32
     }
 
-    /// Shift by signed day offset (`flux_date_shift`).
+    /// Shift by signed day offset.
     pub fn shift_days(self, days: i32) -> Self {
         Self::from_serial(self.serial() + days as i64)
     }
 
-    /// Signed number of days from `self` to `other` (`flux_date_between`).
+    /// Signed number of days from `self` to `other`.
     pub fn days_between(self, other: Self) -> i32 {
         (other.serial() - self.serial()) as i32
     }
 
-    /// Shift by signed month offset, clamping day to last day of target month (`flux_date_shiftmonth`).
+    /// Shift by signed month offset, clamping day to last day of target month.
     pub fn shift_months(self, months: i32) -> Self {
         let index = self.year * 12 + (self.month as i32 - 1) + months;
         let year = index.div_euclid(12).max(1);
@@ -260,7 +257,7 @@ impl ClockTime {
     }
 }
 
-/// Simple float rect used by ported C geometry helpers.
+/// Simple float rect used by geometry helpers.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct FRect {
     pub x: f32,
@@ -354,8 +351,7 @@ pub(crate) fn paint_stroke_rounded(
     ));
 }
 
-/// Outset WinUI 3 keyboard focus visual matching `flux_rec_focus_rect`
-/// (`FLUX_FOCUS_OUTER_PAD = 2px`, `thick = 2px` outer; `1px` inner) — never obscures inner chrome.
+/// Draw the keyboard focus ring outside the control so its contents stay visible.
 pub(crate) fn paint_focus_rect(
     rect: FRect,
     ox: f32,
@@ -365,7 +361,7 @@ pub(crate) fn paint_focus_rect(
     window: &mut Window,
 ) {
     // GPUI borders stroke inward, so outset outer rect by 3px (2px outer + 1px inner)
-    // to sit strictly outside `rect`, matching `flux_rec_focus_rect`.
+    // to sit strictly outside `rect`.
     let outer = FRect::new(rect.x - 3.0, rect.y - 3.0, rect.w + 6.0, rect.h + 6.0);
     let inner = FRect::new(rect.x - 1.0, rect.y - 1.0, rect.w + 2.0, rect.h + 2.0);
     paint_stroke_rounded(
@@ -384,8 +380,6 @@ pub(crate) fn paint_focus_rect(
     );
 }
 
-/// Solid caret outline (`ic_fluent_caret_up_20_filled` U+E2BD at 8px, Y-up) matching `details_header`
-/// and `L"\xEDDB"` (Up) / `L"\xEDDC"` (Down) in `flux_calendar_record.c` and `flux_looping_record.c`.
 const CARET_INK_L: f32 = 1.916;
 const CARET_INK_T: f32 = -5.200;
 const CARET_INK_W: f32 = 4.168;
@@ -526,7 +520,6 @@ mod tests {
         assert_eq!(days_in_month(2026, 2), 28);
         // 2026-12-01 is Tuesday (2)
         assert_eq!(weekday(2026, 12, 1), 2);
-        // Serial round-trip and shift math match flux_date.c
         let d = CalendarDate::new(2026, 10, 14);
         assert_eq!(CalendarDate::from_serial(d.serial()), d);
         assert_eq!(d.shift_days(18), CalendarDate::new(2026, 11, 1));

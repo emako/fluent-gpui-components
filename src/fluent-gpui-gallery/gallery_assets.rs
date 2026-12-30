@@ -23,7 +23,6 @@ pub fn frame_png() -> FluentImageSource {
     FluentImageSource::from_bytes("gallery:frame.png", FRAME_PNG)
 }
 
-/// Ported 1:1 from `vendor/fluxent/examples/gallery_shared/gallery_assets.c::gallery_wallpaper`.
 pub fn wallpaper() -> FluentImageSource {
     let win_dir = std::env::var_os("WINDIR")
         .map(PathBuf::from)

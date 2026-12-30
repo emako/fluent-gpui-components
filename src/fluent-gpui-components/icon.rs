@@ -36,7 +36,7 @@ pub const FLUENT_FILLED_ICONS: &[(&str, &str)] = &[
 /// `a3de63245b4fa49c30e20d9838593a105affe774`).
 ///
 /// Keys drop the `ic_fluent_` prefix and the `_20_regular` suffix (`add`,
-/// `chevron_down`). PascalCase keys keep the `flux_icon.h` names, plus the
+/// `chevron_down`). PascalCase keys include the
 /// caption, caret, and weather glyphs the controls already look up.
 ///
 /// Names are sorted so [`resolve_icon_glyph`] can binary-search the table.
@@ -3016,7 +3016,7 @@ pub fn resolve_icon(name_or_glyph: &str) -> (SharedString, &'static str) {
     (resolve_icon_glyph(name_or_glyph), ICON_FONT_FAMILY)
 }
 
-/// WinUI 3 `FontIcon` element ported from `flux_font_icon_data.h` / `oxent::fonticon`.
+/// WinUI 3 `FontIcon` element.
 #[derive(IntoElement, Clone)]
 pub struct FontIcon {
     glyph: SharedString,
@@ -3146,15 +3146,14 @@ pub const ICON_OPTICAL_SCALE: f32 = 1.15;
 /// Optical scale for `CaretSolid*` (`ic_fluent_caret_*_16_filled`) glyphs.
 /// Their contour span is `0.508em × 0.376em` inside the em box, whereas WinUI 3's
 /// `Segoe Fluent Icons` `CaretSolid*` (`U+EDD9..EDDC`) spans `1.000em × 0.750em`.
-/// Scaling by `1.97` makes `size(8.0)` render `8.01 × 5.93 px`, matching C
-/// `fluxent`'s `8.0 × 6.0 px` ScrollBar / PipsPager / FlipView carets.
+/// Scaling by `1.97` makes `size(8.0)` render `8.01 × 5.93 px`, matching the `8.0 × 6.0 px` ScrollBar / PipsPager / FlipView carets.
 const CARET_SOLID_OPTICAL_SCALE: f32 = 1.97;
 
 /// Optical scales for Windows caption button aliases (`ChromeMinimize`,
 /// `ChromeMaximize`, `ChromeRestore`, `ChromeClose`).
 ///
 /// In `Segoe Fluent Icons` (`U+E921`, `U+E922`, `U+E923`, `U+E8BB`), all four
-/// glyphs fill `1.000em` across, so C `fluxent`'s `10.0` DIP font renders a full
+/// glyphs fill `1.000em` across, so a `10.0` DIP font renders a full
 /// `10.0` DIP (`15px` @ 150% DPI) symbol. In `FluentSystemIcons-Regular`
 /// (`UPEM = 500`), their actual ink contours have large per-glyph insets:
 /// - `ChromeMinimize` (`U+EBD0`): `x = [75..425]` (`0.700em`) -> `1.43x`
@@ -3165,7 +3164,7 @@ const CHROME_MIN_MAX_OPTICAL_SCALE: f32 = 1.43;
 const CHROME_RESTORE_OPTICAL_SCALE: f32 = 1.25;
 const CHROME_CLOSE_OPTICAL_SCALE: f32 = 1.67;
 
-/// Converts a WinUI 3 / `fluxent` logical icon size (DIPs) to the font size
+/// Converts a WinUI 3 logical icon size (DIPs) to the font size
 /// needed for `FluentSystemIcons-Regular` to match `Segoe Fluent Icons` visually.
 pub fn icon_optical_size(size: f32) -> f32 {
     size * ICON_OPTICAL_SCALE

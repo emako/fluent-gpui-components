@@ -16,15 +16,13 @@ use crate::theme::{ActiveFluentTheme, metrics, rgba_bytes};
 
 type BoolCallback = Rc<dyn Fn(bool, &mut Window, &mut App)>;
 
-// Exact constants from `vendor/fluxent/src/controls/draw/flux_control_draw.h`
-// and `vendor/fluxent/src/controls/behavior/flux_expander.c`.
 const EXP_MIN_WIDTH: f32 = 96.0;
-const EXP_MIN_HEIGHT: f32 = 48.0; // FLUX_EXPANDER_MIN_HEIGHT
-const EXP_HEADER_PAD: f32 = 16.0; // FLUX_EXPANDER_HEADER_PAD
-const EXP_CHEVRON_BOX: f32 = 32.0; // FLUX_EXPANDER_CHEVRON_BOX
-const EXP_CHEVRON_ML: f32 = 20.0; // FLUX_EXPANDER_CHEVRON_ML
-const EXP_CHEVRON_MR: f32 = 8.0; // FLUX_EXPANDER_CHEVRON_MR
-const EXP_CONTENT_PAD: f32 = 16.0; // FLUX_EXPANDER_CONTENT_PAD
+const EXP_MIN_HEIGHT: f32 = 48.0;
+const EXP_HEADER_PAD: f32 = 16.0;
+const EXP_CHEVRON_BOX: f32 = 32.0;
+const EXP_CHEVRON_ML: f32 = 20.0;
+const EXP_CHEVRON_MR: f32 = 8.0;
+const EXP_CONTENT_PAD: f32 = 16.0;
 const EXP_EXPAND_SECS: f64 = 0.333; // EXP_EXPAND_MS
 const EXP_COLLAPSE_SECS: f64 = 0.167; // EXP_COLLAPSE_MS
 
@@ -78,7 +76,6 @@ impl ExpanderStore {
     }
 }
 
-/// Evaluate exact `flux_expander.c::expander_step` translate Y offset and whether animation continues.
 pub(crate) fn eval_expander_slide(
     elapsed_secs: f64,
     expanding: bool,
@@ -109,12 +106,12 @@ pub enum ExpandDirection {
     Up,
 }
 
-/// WinUI 3 `Expander` ported 1:1 from `vendor/fluxent`:
+/// WinUI 3 `Expander`.
 /// - Header height `48px`, `4px` corner radius, `16px` left pad, `32x32` chevron box (`ml=20`, `mr=8`)
-/// - Hover/press highlight strictly on the `32x32` chevron button box (`flux_container_record.c:39-64`)
-/// - Exact 260-frame 60fps Lottie Up/Down Chevron (`flux_animated_chevron.c`)
-/// - Asymmetric OutCubic clipped slide animation (`333ms` expand, `167ms` collapse, `flux_expander.c:20-81`)
-/// - Content fill `rgba(255,255,255,0x08)` (Dark) / `rgba(0xf6,0xf6,0xf6,0x80)` (Light) (`flux_container_record.c:77-84`)
+/// - Hover/press highlight strictly on the `32x32` chevron button box
+/// - Exact 260-frame 60fps Lottie Up/Down Chevron
+/// - Asymmetric OutCubic clipped slide animation
+/// - Content fill `rgba(255,255,255,0x08)` (Dark) / `rgba(0xf6,0xf6,0xf6,0x80)` (Light)
 #[derive(IntoElement)]
 pub struct Expander {
     settings: Option<crate::TemplateSettingsHandle<ExpanderTemplateSettings>>,
@@ -489,7 +486,6 @@ impl RenderOnce for Expander {
         }
 
         let body = if show_content && !self.content.is_empty() {
-            // Exact `flux_rec_expbody` background (`flux_container_record.c:80`).
             let body_bg = if is_dark {
                 rgba_bytes(255, 255, 255, 0x08)
             } else {
@@ -610,7 +606,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn expander_slide_matches_flux_expander_c() {
+    fn expander_slide_uses_expected_motion() {
         // Expanding: starts at -h, eases OutCubic over 333ms to 0.0
         let (dy0, a0) = eval_expander_slide(0.0, true, 120.0);
         assert!(a0);

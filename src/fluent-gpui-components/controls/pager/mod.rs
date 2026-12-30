@@ -20,7 +20,7 @@ const PAGE_MIN_WIDTH: f32 = 32.;
 const PAGER_SPACING: f32 = 5.;
 const PAGER_AUTO_PAGES: usize = 10;
 
-/// WinUI 3 `PagerControl` display mode matching `FluxPagerDisplayMode`.
+/// WinUI 3 `PagerControl` display mode.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum PagerDisplayMode {
     #[default]
@@ -30,7 +30,7 @@ pub enum PagerDisplayMode {
     ButtonPanel,
 }
 
-/// WinUI 3 `PagerControl` navigation button visibility matching `FluxPagerButtonVis`.
+/// WinUI 3 `PagerControl` navigation button visibility.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum PagerButtonVisibility {
     #[default]
@@ -53,7 +53,6 @@ pub enum PagerCell {
     Ellipsis,
 }
 
-/// Exact port of `flux_pager_nav_state` (`vendor/fluxent/src/controls/data/flux_pager_data.h:92-105`).
 pub(crate) fn compute_nav_state(
     slot: usize,
     vis: PagerButtonVisibility,
@@ -87,7 +86,6 @@ pub(crate) fn compute_nav_state(
     }
 }
 
-/// Exact port of `flux_pager_build_cells` (`vendor/fluxent/src/controls/data/flux_pager_data.h:107-153`).
 pub(crate) fn build_pager_cells(count: usize, selected: usize, hide_ends: bool) -> Vec<PagerCell> {
     let ends = !hide_ends;
     if count < 8 {
@@ -208,7 +206,7 @@ impl Actions {
 /// - `NumberBox`: `Prefix` ("Page") + editable numeric box (Up/Down `±1`, PageUp/PageDown `±5`,
 ///   Enter/blur commit, no spin buttons) + `Suffix` ("of") + total count
 /// - `ComboBox`: `Prefix` ("Page") + interactive `ComboBox` (`1..=N`) + `Suffix` ("of") + total count
-/// - `Auto`: uses `ComboBox` when `< 10` pages, `NumberBox` otherwise (`FLUX_PAGER_AUTO_PAGES = 10`)
+/// - `Auto`: uses `ComboBox` when `< 10` pages, `NumberBox` otherwise
 #[derive(IntoElement)]
 pub struct PagerControl {
     id: ElementId,
@@ -826,7 +824,7 @@ mod tests {
     }
 
     #[test]
-    fn pager_cells_match_flux_pager_data_h() {
+    fn pager_cells_follow_spec() {
         // Fewer than 8 pages: all shown
         assert_eq!(
             build_pager_cells(5, 0, false),
@@ -893,7 +891,7 @@ mod tests {
     }
 
     #[test]
-    fn pager_nav_states_match_flux_pager_data_h() {
+    fn pager_nav_states_follow_spec() {
         assert_eq!(
             compute_nav_state(0, PagerButtonVisibility::Visible, 0, 32),
             PagerNavState::Disabled

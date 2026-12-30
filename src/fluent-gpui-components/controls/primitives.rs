@@ -11,7 +11,7 @@ pub const POPUP_PICKER_CLOSE_SECS: f64 = 0.167;
 pub const POPUP_MENU_CLOSED_SCALE: f32 = 0.5;
 pub const POPUP_FLYOUT_OFFSET_DIP: f32 = 24.0;
 
-/// WinUI 3 popup reveal animation style ported from `FluxPopupAnimStyle` (`flux_popup.c`).
+/// WinUI 3 popup reveal animation style.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PopupAnimStyle {
     /// Bidirectional split-open clip expansion around anchor (`ComboBox`, `250ms`).
@@ -42,7 +42,7 @@ pub struct PopupMenuFrame {
     pub opacity: f32,
 }
 
-/// Step a WinUI 3 popup open/close animation timeline (`flux_popup.c:732-840`).
+/// Step a WinUI 3 popup open/close animation timeline.
 /// Returns `None` when completely hidden, or `Some((eased_progress, is_closing))`.
 pub fn step_popup_open_progress(
     key: u64,
@@ -85,7 +85,6 @@ pub fn step_popup_open_progress(
     }
 }
 
-/// Exact port of `popup_split_band` (`vendor/fluxent/src/popup/flux_popup.c:593-612`).
 pub fn eval_popup_split_frame(
     full_h: f32,
     closed_h: f32,
@@ -130,14 +129,13 @@ pub fn eval_popup_split_frame(
     }
 }
 
-/// Exact port of `flux_popup_menutransition` (`vendor/fluxent/src/popup/flux_popup.c:871-893`).
 pub fn eval_popup_menu_frame(full_h: f32, eased: f32) -> PopupMenuFrame {
     eval_popup_menu_frame_directed(full_h, eased, false)
 }
 
-/// Directed menu reveal transition (`flux_popup_menutransition` + `flux_menu_flyout.c:560-567`):
+/// Directed menu reveal transition:
 /// - `upward = false` (placed below anchor): shell unfolds downward from 50% to 100% height,
-///   content translates from `+remaining` to `0` with full opacity (matching C `fluxent`).
+///   content translates from `+remaining` to `0` with full opacity.
 /// - `upward = true` (flipped above anchor): shell unfolds upward from bottom edge
 ///   (`draw_y = pos.y + remaining`), content translates from `-2 * remaining` to `0` relative
 ///   to the shell's top edge (which equals `-remaining` in final popup coordinates).
@@ -151,7 +149,7 @@ pub fn eval_popup_menu_frame_directed(full_h: f32, eased: f32, upward: bool) -> 
     }
 }
 
-/// WinUI 3 popup placement modes ported 1-to-1 from `FluxPlacement` (`flux_popup.c:404-488`).
+/// WinUI 3 popup placement modes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PopupPlacement {
     Bottom,
@@ -202,7 +200,7 @@ impl PopupPlacement {
     }
 }
 
-/// Resolved window-space popup position & final (possibly flipped) placement (`flux_popup.c:628-660`).
+/// Resolved window-space popup position & final (possibly flipped) placement.
 #[derive(Clone, Copy, Debug)]
 pub struct PopupPositionResult {
     pub x: f32,
@@ -210,8 +208,6 @@ pub struct PopupPositionResult {
     pub final_placement: PopupPlacement,
 }
 
-/// Exact port of `popup_compute_position` + `popup_needs_flip` + `popup_flip_placement` +
-/// `popup_clamp_window_rect` (`vendor/fluxent/src/popup/flux_popup.c:404-488`).
 pub fn compute_popup_position(
     anchor: Bounds<Pixels>,
     popup_w: f32,
@@ -234,9 +230,6 @@ pub fn compute_popup_position(
     let work_bottom = win_h - MARGIN;
 
     let raw_pos = |pl: PopupPlacement| -> (f32, f32) {
-        // Exact port of `popup_anchor_is_control` (`flux_popup.c:319`):
-        // `anchor->w > 0.5f || anchor->h > 0.5f` so cursor-anchored tooltips (`w = 0, h = 20`)
-        // center horizontally on the cursor and sit `4px` below `anchor.y + anchor.h`.
         let anchored = aw > 0.5 || ah > 0.5;
         let g = if anchored { GAP } else { 0.0 };
         match pl {
@@ -323,8 +316,6 @@ pub fn compute_popup_position(
     }
 }
 
-/// Resolved centered ComboBox popup geometry ported 1-to-1 from `combo_layout_centered`
-/// and `combo_show_centered` (`vendor/fluxent/src/controls/behavior/flux_combo_box.c:320-401`).
 #[derive(Clone, Copy, Debug)]
 pub struct ComboCenteredLayout {
     pub x: f32,
@@ -334,7 +325,6 @@ pub struct ComboCenteredLayout {
     pub offset_from_center: f32,
 }
 
-/// Exact port of `combo_layout_centered` + `combo_show_centered` (`flux_combo_box.c:320-401`).
 pub fn compute_combo_centered_layout(
     selected: Option<usize>,
     item_count: usize,
@@ -474,8 +464,8 @@ fn snap_stroke_px(logical: f32, scale_factor: f32) -> f32 {
     }
 }
 
-/// Paint a WinUI 3 elevation gradient border matching `flux_rec_elevation_border`
-/// (`vendor/fluxent/src/controls/draw/flux_rec_chrome.c` and `flux_fluent.h`).
+/// Paint a WinUI 3 elevation gradient border.
+
 ///
 /// - Dark mode (non-accent): top 3dp highlight band (`ctrl_stroke_secondary` -> `ctrl_stroke_default`).
 /// - Light mode or accent: bottom 3dp shadow band (`ctrl_stroke_secondary` -> `ctrl_stroke_default`
@@ -589,7 +579,7 @@ pub fn paint_elevation_border(
     }
 }
 
-/// Paint WinUI 3 control chrome matching `flux_rec_button_chrome` (`flux_button_record.c`):
+/// Paint WinUI 3 control chrome.
 /// - Non-accent fills are inset by the 1px stroke width so semi-transparent borders never
 ///   double-blend over the control background.
 /// - Accent fills extend to the full outer bounds beneath the on-accent border.
@@ -703,8 +693,8 @@ pub fn control_chrome_layer(
         .into_any_element()
 }
 
-/// Paint WinUI 3 text-input chrome matching `flux_rec_textbox_frame`
-/// (`vendor/fluxent/src/controls/draw/flux_textbox_record.c`):
+/// Paint WinUI 3 text-input chrome.
+
 /// - Background fill inset by the 1px stroke so semi-transparent borders never double-blend.
 /// - Disabled: uniform 1px `ctrl_stroke_default` rounded stroke.
 /// - Unfocused: 1px rounded stroke transitioning over the bottom 2dp from
@@ -762,8 +752,6 @@ fn paint_input_surface(
     }
 
     let scale = window.scale_factor();
-    // XAML rounds a 1 DIP border to two pixels at 150%. Existing Flux
-    // controls retain their half-toward-zero chrome.
     let stroke_w = if toolkit {
         scale.round().max(1.) / scale
     } else {
@@ -878,7 +866,7 @@ fn paint_input_surface(
             });
         }
     } else {
-        // Unfocused: matches `tb_elevation_border(..., focused = false)` with a 2dp bottom band
+        // When unfocused, draw a 2dp band along the bottom edge
         // (bottom 1dp solid `ctrl_strong_stroke_default`, next 1dp ramping to `ctrl_stroke_default`).
         let band_px = (2.0 * scale).round().clamp(1.0, height_px);
         let pure_px = (1.0 * scale).round().clamp(stroke_px.min(band_px), band_px);
@@ -949,20 +937,11 @@ pub(super) fn input_chrome_layer(
         .into_any_element()
 }
 
-/// 1 physical device pixel expressed in logical pixels (matching `flux_rec_hairline`
-/// from `vendor/fluxent` PR #17 so 1px hairline borders stay crisp at 100%–250% DPI).
 #[inline]
 pub fn hairline_px(window: &Window) -> Pixels {
     px(1.0 / window.scale_factor().max(1.0))
 }
 
-/// Paint a WinUI 3 `InnerBorderEdge` surface (matching `flux_rec_inner_border_rounded`
-/// from `vendor/fluxent` PR #17):
-/// - Snaps outer bounds to whole device pixels matching GPUI's `snap_bounds`.
-/// - Paints `fill` strictly inside the 1-device-pixel hairline stroke on enabled edges,
-///   with concentric inner corner radii so translucent strokes (`card_stroke_default`,
-///   `flyout_border`) composite directly over the backdrop instead of blending over the fill.
-/// - Paints the 1-device-pixel hairline stroke along enabled outer edges.
 pub fn paint_inner_border_surface(
     bounds: Bounds<Pixels>,
     corners: Corners<Pixels>,
@@ -1167,7 +1146,7 @@ mod tests {
     }
 
     #[test]
-    fn popup_split_and_menu_frames_match_fluxent_endpoints() {
+    fn popup_split_and_menu_frames_match_endpoints() {
         // ComboBox split open: starts at 32px around center, expands to full height 200px
         let start = eval_popup_split_frame(200.0, 32.0, 0.0, 0.0, false, false);
         let mid = eval_popup_split_frame(200.0, 32.0, 0.0, 0.5, false, false);
@@ -1177,7 +1156,7 @@ mod tests {
         assert!((end.visible_h - 200.0).abs() < 0.01);
         assert!((end.visible_top - 0.0).abs() < 0.01);
 
-        // Menu unfold (`flux_popup.c:871-893`): starts at 50% height with +50% content offset
+        // Menu unfold: starts at 50% height with +50% content offset
         // when opening downward (and -100% relative to the shifted top when opening upward),
         // full opacity throughout, ending at 100% / 0 offset.
         let m0 = eval_popup_menu_frame(160.0, 0.0);

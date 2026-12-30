@@ -37,12 +37,9 @@ use crate::theme::{ActiveFluentTheme, FluentThemeColors, metrics, rgba_bytes};
 type IndexCallback = Rc<dyn Fn(usize, &mut Window, &mut App)>;
 type ClickCallback = Rc<dyn Fn(&mut Window, &mut App)>;
 
-/// Reserved selection ID for the built-in Settings footer item (`FLUX_NAV_SETTINGS`).
+/// Reserved selection ID for the built-in Settings footer item.
 pub const NAV_SETTINGS_ID: usize = usize::MAX;
 
-// Exact WinUI 3 / `vendor/fluxent` NavigationView geometry & timing constants
-// (`flux_control_draw.h:226-251`, `flux_adv_record.c:13-30`, `flux_nav_view.c:33-53`,
-//  `flux_nav_chrome.c:18-23`, `flux_nav_top.c:16-26`).
 const NAV_PANE_EXPANDED_W: f32 = 320.0;
 const NAV_PANE_COMPACT_W: f32 = 48.0;
 const NAV_PANE_SHADOW_W: f32 = 9.0;
@@ -100,7 +97,7 @@ const NAV_HEADER_OUT_SECS: f64 = 0.100;
 const NAV_ADAPT_COMPACT_W: f32 = 641.0;
 const NAV_ADAPT_EXPANDED_W: f32 = 1008.0;
 
-/// Navigation item kind matching `oxent::NavKind` / `XtkNavItemKind`.
+/// Navigation item kind.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum NavKind {
     #[default]
@@ -112,7 +109,7 @@ pub enum NavKind {
     FooterHeader,
 }
 
-/// Navigation pane mode matching `oxent::NavPaneMode` / `FluxNavPaneDisplayMode`.
+/// Navigation pane mode.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum NavPaneMode {
     #[default]
@@ -123,7 +120,7 @@ pub enum NavPaneMode {
     Top,
 }
 
-/// Resolved runtime display mode matching `FluxNavDisplayMode`.
+/// Resolved runtime display mode.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NavDisplayMode {
     Expanded,
@@ -263,7 +260,7 @@ impl NavItem {
     }
 }
 
-/// Exact `nav_ease_lead` (`flux_nav_view.c:55-58`).
+/// Ease the leading edge of the navigation indicator.
 #[inline]
 pub(crate) fn nav_ease_lead(t: f32) -> f32 {
     let t = t.clamp(0.0, 1.0);
@@ -529,7 +526,7 @@ impl NavViewStore {
     }
 }
 
-/// WinUI 3 `NavigationView` ported 1:1 from `vendor/fluxent`.
+/// WinUI 3 `NavigationView`.
 #[derive(IntoElement)]
 pub struct NavigationView {
     template_observer: Option<crate::TemplateSettingsHandle<NavigationViewTemplateSettings>>,
@@ -3699,7 +3696,7 @@ mod tests {
     }
 
     #[test]
-    fn adaptive_breakpoints_match_flux_nav_view_c() {
+    fn adaptive_breakpoints_follow_spec() {
         assert_eq!(
             NavViewState::resolve_mode(NavPaneMode::Auto, 500.0),
             NavDisplayMode::Minimal

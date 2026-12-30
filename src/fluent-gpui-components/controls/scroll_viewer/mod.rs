@@ -261,14 +261,14 @@ impl Snap {
 type Manipulation = Rc<dyn Fn(&mut Window, &mut App)>;
 type ViewCallback = Rc<dyn Fn(ScrollViewState, &mut Window, &mut App)>;
 
-/// WinUI 3 `ScrollViewer` ported 1:1 from `vendor/fluxent`:
+/// WinUI 3 `ScrollViewer`.
 /// - `160ms` cubic ease-out (`1 - (1 - t)^3`) smooth wheel scrolling with mid-flight retargeting
-///   (`flux_scroll_viewer.c:35-58`, `flux_input_scroll.c:615-652`)
+///
 /// - Immediate 1:1 tracking for precision touchpad pixel deltas (`ScrollDelta::Pixels`)
 /// - Nested scroll chaining when a child reaches its scroll bounds
 /// - Auto-hiding Fluent overlay scrollbars: first show is the slim indicator; the standard
 ///   bar opens on edge-hover (`24px`) or drag. Scroll activity holds the slim thumb for `0.6s`
-///   then fades it over `0.4s` (`flux_scroll.c:18-25`) without widening it. Width eases with
+///   then fades it over `0.4s` without widening it. Width eases with
 ///   `1 - exp(-dt * 16.0)`.
 #[derive(IntoElement)]
 pub struct ScrollViewer {
@@ -618,11 +618,10 @@ impl ScrollViewer {
     }
 }
 
-/// Convert a GPUI `ScrollEvent` into `(dx, dy, smooth)` matching `flux_input.c:982-984`.
+/// Convert a GPUI `ScrollEvent` into `(dx, dy, smooth)`.
 pub fn scroll_event_delta(ev: &ScrollEvent, allow_x: bool, allow_y: bool) -> (f32, f32, bool) {
     match ev.delta {
         ScrollDelta::Lines(pt) => {
-            // Windows wheel typically reports 3.0 lines/detent -> 3 * 16 = 48px == FLUX_SCROLLBAR_SMALL_CHANGE
             let px_per_line = SCROLLBAR_SMALL_CHANGE / 3.0;
             let mut dx = -pt.x * px_per_line;
             let mut dy = -pt.y * px_per_line;

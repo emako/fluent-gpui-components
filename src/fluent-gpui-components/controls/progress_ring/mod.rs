@@ -7,7 +7,6 @@ use crate::controls::progress_bar::{ProgressStore, progress_unit};
 use crate::motion::{Easing, FluentAnimator, MotionTween, anim_key, cubic_bezier};
 use crate::theme::ActiveFluentTheme;
 
-// Visual state codes matching `RING_*` enum in `flux_progress_record.c:204-209`.
 const RING_INACTIVE: u32 = 0;
 const RING_DETERMINATE: u32 = 1;
 const RING_INDETERMINATE: u32 = 2;
@@ -19,7 +18,6 @@ fn ring_ease(t: f32) -> f32 {
     cubic_bezier(progress_unit(t), 0.167, 0.167, 0.833, 1.0 - 0.167)
 }
 
-/// Exact port of `ring_determinate_trim` (`flux_progress_record.c:237-252`).
 pub(crate) fn ring_determinate_trim(p: f32) -> f32 {
     const KEYS: [(f32, f32); 6] = [
         (0.0083333, 0.0001),
@@ -50,7 +48,6 @@ pub(crate) struct RingArc {
     pub stroke: f32,
 }
 
-/// Exact port of `ring_indeterminate` (`flux_progress_record.c:227-235`).
 pub(crate) fn eval_ring_indeterminate(phase: f64, size: f32) -> RingArc {
     let t = (phase.rem_euclid(RING_LOOP_PERIOD_SECS) / RING_LOOP_PERIOD_SECS) as f32;
     let late = t >= 0.5;
@@ -64,9 +61,6 @@ pub(crate) fn eval_ring_indeterminate(phase: f64, size: f32) -> RingArc {
     }
 }
 
-/// Exact port of `ring_determinate` tween update (`flux_progress_record.c:256-270`):
-/// - Decreases snap immediately (`target < current`).
-/// - Increases play linearly with proportional duration `|delta| * 2.0s`.
 pub(crate) fn step_ring_determinate_tween(
     tw: &mut MotionTween,
     target: f32,
@@ -87,8 +81,6 @@ pub(crate) fn step_ring_determinate_tween(
     tw.update(target, dur, now, Easing::Linear, animate)
 }
 
-/// Paint a round-capped circular arc (`XENT_STROKE_CAP_ROUND`) as a single seamless filled
-/// annular sector with semicircular endcaps so caps never show flat corners or seam artifacts.
 pub(super) fn paint_round_arc(
     cx: f32,
     cy: f32,
@@ -180,14 +172,6 @@ pub(super) fn paint_round_arc(
     }
 }
 
-/// WinUI 3 `ProgressRing` ported 1-to-1 from
-/// `vendor/fluxent/src/controls/draw/flux_progress_record.c:204-302` and
-/// `vendor/fluxent/src/controls/factory/flux_factory.c:328-352`:
-/// - Indeterminate: 2.0s dual-phase breathing arc rotating `900°` per cycle (`ring_indeterminate`).
-/// - Determinate: immediate snap on decrease, proportional `|delta| * 2.0s` linear playback across
-///   the 6-keyframe trim curve (`ring_determinate`).
-/// - Round stroke caps (`XENT_STROKE_CAP_ROUND`), no background track circle in standard Light/Dark
-///   themes, and `.active(bool)` support matching `inactive`.
 #[derive(IntoElement)]
 pub struct ProgressRing {
     accessible_name: Option<gpui::SharedString>,
@@ -362,7 +346,7 @@ impl RenderOnce for ProgressRing {
             let store = ProgressStore::ensure(cx);
             let entry = store.rings.entry(key).or_default();
             entry.vstate.update(state, now);
-            // Exact `progress_ring_phase` (`flux_progress_record.c:215`): start initial cycle at 0.
+            // Start the first cycle at phase zero.
             if entry.vstate.since < 0.0 {
                 entry.vstate.since = now;
             }
@@ -481,7 +465,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn progress_ring_indeterminate_and_determinate_match_fluxent() {
+    fn progress_ring_indeterminate_and_determinate_follow_spec() {
         let a0 = eval_ring_indeterminate(0.0, 32.0);
         assert!((a0.from - 0.0).abs() < 1e-5);
         assert!((a0.to - 0.0).abs() < 1e-5);
@@ -514,7 +498,7 @@ mod tests {
         assert!((v_done - 0.7).abs() < 1e-5);
         assert!(!act_done);
 
-        // Decrease snaps immediately (`flux_progress_record.c:265`).
+        // Decrease snaps immediately.
         let (v_dec, act_dec) = step_ring_determinate_tween(&mut tw, 0.3, 2.5, true);
         assert!((v_dec - 0.3).abs() < 1e-6);
         assert!(!act_dec);

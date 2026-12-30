@@ -264,7 +264,7 @@ pub(crate) fn focus_ring_overlay(radius: f32, outset: f32, outer: Hsla, inner: H
         .into_any_element()
 }
 
-/// Paint the exact 260-frame 60fps Lottie Up/Down chevron (`flux_animated_chevron.c`).
+/// Paint the exact 260-frame 60fps Lottie Up/Down chevron.
 pub(crate) fn up_down_chevron_canvas(
     frame: f32,
     color: Hsla,

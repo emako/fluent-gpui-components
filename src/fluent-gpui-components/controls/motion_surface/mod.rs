@@ -10,7 +10,7 @@ use crate::theme::{ActiveFluentTheme, rgba_bytes};
 const KAPPA: f32 = 0.552_284_8;
 
 /// Preserve the cubic corners as the rectangle is scaled around its pivot,
-/// rotated clockwise, then translated (flux_engine.c::build_node_transform).
+/// rotated clockwise, then translated.
 pub(super) fn build_transformed_rounded_rect(
     builder: &mut PathBuilder,
     bounds: Bounds<f32>,
@@ -73,7 +73,7 @@ fn xml_escape(s: &str) -> String {
     out
 }
 
-/// Compute GPUI [`TransformationMatrix`] matching `flux_engine.c::build_node_transform`
+/// Compute GPUI [`TransformationMatrix`].
 /// around `pivot` in logical pixels.
 fn gpui_node_matrix(
     pivot: Point<Pixels>,
@@ -143,7 +143,6 @@ fn build_two_line_svg(
 
 /// Hardware-accelerated 2D affine-transformed Fluent card supporting true rotation, scale,
 /// translation, corner-radius morphing, brush color interpolation, and opacity —
-/// ported 1:1 from `vendor/fluxent/src/render/flux_engine.c::build_node_transform`.
 #[derive(IntoElement)]
 pub struct TransformedCard {
     base_w: f32,
@@ -539,8 +538,6 @@ impl RenderOnce for ScaledTwoLineCard {
     }
 }
 
-/// Dual-layer dynamic Z-elevation shadow ported 1:1 from
-/// `vendor/fluxent/src/motion/flux_motion_connected.c::flux_motion_paint_shadow`.
 pub fn connected_shadow(
     rect: ConnectedRect,
     z: f32,

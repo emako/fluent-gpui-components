@@ -26,8 +26,6 @@ use crate::motion::{ANIM_FAST_SECS, Easing, FluentAnimator, anim_key};
 use crate::theme::{ActiveFluentTheme, metrics};
 use crate::typography::UI_FONT_FAMILY;
 
-// Exact WinUI 3 / `vendor/fluxent` TextBox & PasswordBox metrics
-// (`tb_metrics.h:6-24`, `flux_textbox_record.c:399-402, 482-510, 582-631`).
 pub(crate) const TB_HEIGHT: f32 = 32.0;
 pub(crate) const TB_FONT_SIZE: f32 = 14.0;
 pub(crate) const TB_LINE_HEIGHT: f32 = 20.0;
@@ -99,14 +97,6 @@ pub(crate) fn hit_test_input_x(
     }
 }
 
-/// WinUI 3 text and password inputs with native composition support, based on
-/// `vendor/fluxent/src/controls/draw/flux_textbox_record.c` and `src/controls/textbox/*`:
-/// - Full selection highlight (`accent_default` at 40% alpha), click/drag/double/triple-click selection,
-///   word navigation (`Ctrl+Left/Right`), horizontal caret-following scroll, 50-entry Undo/Redo (`Ctrl+Z/Y`).
-/// - `1px` `text_primary` caret blinking at `0.5s` phase, hidden while selection is active.
-/// - `TextBox`: inline Clear (`Close`) button (`30px` / `32px` in AutoSuggestBox) shown only when focused & non-empty.
-/// - `PasswordBox`: `●` (`U+25CF`) masking with press-and-hold Peek reveal (`RedEye`) button shown only when focused & non-empty.
-/// - IBeam cursor over text viewport, Arrow cursor over Clear / Reveal / Query action buttons.
 #[derive(IntoElement)]
 pub struct TextBox {
     accessible_name: Option<SharedString>,
@@ -547,7 +537,7 @@ impl RenderOnce for TextBox {
             && (focus_handle.is_focused(window) || menu_open)
             && window.is_window_active();
 
-        // Exact `tb_on_blur`: clear selection & re-mask password when focus leaves.
+        // Clear the selection and hide the password when focus leaves.
         let last = window.use_keyed_state(("editor-focus", key), cx, |_, cx| {
             let weak = self.state.downgrade();
             cx.on_release(move |focused: &mut std::cell::Cell<bool>, cx| {
@@ -1082,7 +1072,7 @@ impl RenderOnce for TextBox {
 
         field = field.child(viewport);
 
-        // PasswordBox press-and-hold Peek reveal button (`password_record_reveal`, `tb_input.c:357-370`)
+        // PasswordBox press-and-hold Peek reveal button
         if show_reveal {
             let (rev_hov, rev_prs) = FluentAnimator::global(cx)
                 .controls
@@ -1144,7 +1134,7 @@ impl RenderOnce for TextBox {
                     ),
             );
         } else if show_clear {
-            // TextBox Clear button (`tb_draw_delete`, `flux_textbox_record.c:482-510`)
+            // TextBox Clear button
             let (clr_hov, clr_prs) = FluentAnimator::global(cx)
                 .controls
                 .get(&clear_key)

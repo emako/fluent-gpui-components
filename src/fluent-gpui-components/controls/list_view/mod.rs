@@ -1,16 +1,3 @@
-//! WinUI 3 `ListView`: virtualized single/multi/extended selection list,
-//! variable-height row measurement, sticky group headers, marquee box-select,
-//! keyboard navigation & type-ahead, and WinUI 3 pill/checkbox/fill animations.
-//!
-//! Ported from `vendor/fluxent`:
-//! - `src/controls/behavior/flux_list_view.c`
-//! - `src/controls/behavior/flux_list_ranges.c`
-//! - `src/controls/behavior/flux_list_band.c`
-//! - `src/controls/behavior/flux_list_group.c`
-//! - `src/controls/behavior/flux_list_flow.c`
-//! - `src/controls/draw/flux_adv_record.c` (`list_rec_list_cell`, `list_rec_pill`, `list_rec_checkbox`)
-//! - `src/controls/draw/flux_control_record.c` (`flux_list_record`, `flux_groupheader_record`)
-
 mod item;
 pub(super) mod loading;
 pub use item::*;
@@ -181,7 +168,7 @@ enum ListHeight {
     Max(f32),
 }
 
-/// Selection mode matching WinUI 3 `ListViewSelectionMode` / `XtkListSelMode`.
+/// Selection mode matching WinUI 3 `ListViewSelectionMode`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ListSelectionMode {
     None,
@@ -197,8 +184,6 @@ impl ListSelectionMode {
     }
 }
 
-/// Sorted, merged, non-overlapping inclusive selection ranges `[first, last]`.
-/// Direct port of `vendor/fluxent/src/controls/behavior/flux_list_ranges.c`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct SelRanges {
     ranges: Vec<(usize, usize)>,
@@ -1088,7 +1073,7 @@ impl ListGeom {
         (first, last)
     }
 
-    /// Compute the sticky group header for `scroll_y`, matching `flux_list_stick`.
+    /// Compute the sticky group header for `scroll_y`.
     fn sticky_header(&self, scroll_y: f32, key: u64, cx: &App) -> Option<StickyHeader> {
         if !self.is_grouped() || scroll_y <= 0.5 {
             return None;
@@ -1152,7 +1137,7 @@ fn list_scroll_to_row(
     }
 }
 
-/// Apply WinUI 3 / `flux_list_view.c` selection gestures.
+/// Apply WinUI 3 selection gestures.
 fn apply_selection(
     key: u64,
     mode: ListSelectionMode,
@@ -1229,7 +1214,6 @@ fn select_all_toggle(
     }
 }
 
-/// Exact WinUI 3 `list_item_fill` color logic from `flux_adv_record.c:43-53`.
 fn list_item_fill_color(
     colors: &FluentThemeColors,
     selected: bool,
@@ -1409,7 +1393,7 @@ fn list_place(
     wrap.into_any_element()
 }
 
-/// Render a WinUI 3 `ListViewHeaderItem` matching `flux_groupheader_init` & `flux_groupheader_record`.
+/// Render a WinUI 3 `ListViewHeaderItem`.
 fn render_group_header(
     colors: &FluentThemeColors,
     focused: bool,
@@ -1461,8 +1445,6 @@ fn render_group_header(
     header.into_any_element()
 }
 
-/// Render a WinUI 3 `ListViewItem` matching `list_rec_list_cell`, `list_rec_pill`,
-/// and `list_rec_checkbox` in `flux_adv_record.c`, with per-frame Fluent animations.
 #[allow(clippy::too_many_arguments)]
 fn render_list_item(
     list_id: &str,
@@ -2666,7 +2648,7 @@ impl RenderOnce for ListView {
                 );
                 let mut cur_scroll = list_read_scroll(&handle_move, extent, cur_view_h);
 
-                // Marquee drag handling (flux_list_band.c:band_move)
+                // Marquee drag handling
                 let band = ListViewStore::band_state(key, cx);
                 if band != BandState::None {
                     if ev.pressed_button != Some(MouseButton::Left) {
@@ -2844,7 +2826,7 @@ impl RenderOnce for ListView {
                     ListViewStore::set_pressed(key, geom.item_of_row(row), cx);
                     window.refresh();
                 } else if spec_down.rect_select && spec_down.sel_mode.is_multi() {
-                    // Clicked in empty area below rows -> start marquee band (flux_list_band.c:band_down)
+                    // Clicked in empty area below rows -> start marquee band
                     let mode = if ev.modifiers.control {
                         BandMode::Invert
                     } else if ev.modifiers.shift {
@@ -3149,7 +3131,7 @@ impl RenderOnce for ListView {
             ListHeight::Max(mh) => root.flex().flex_col().w_full().max_h(px(mh)),
         };
 
-        // Marquee selection rectangle overlay (flux_control_record.c:481-492)
+        // Marquee selection rectangle overlay
         if let Some(br) = rt.band_rect {
             let mut fill = colors.system_accent;
             fill.a *= 0.5;
@@ -3199,7 +3181,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn sel_ranges_merge_cut_and_xor_match_fluxent() {
+    fn sel_ranges_merge_cut_and_xor_follow_spec() {
         let mut r = SelRanges::default();
         r.add(1, 3);
         r.add(5, 7);

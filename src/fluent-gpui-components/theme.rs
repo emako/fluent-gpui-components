@@ -3,7 +3,7 @@ use gpui::{
     hsla,
 };
 
-/// Exact WinUI 3 Fluent Design metrics ported from `vendor/fluxent/src/render/flux_fluent.h`.
+/// Exact WinUI 3 Fluent Design metrics.
 pub mod metrics {
     pub const CORNER_RADIUS: f32 = 4.0;
     pub const CARD_CORNER_RADIUS: f32 = 8.0;
@@ -60,7 +60,6 @@ pub fn rgb_bytes(r: u8, g: u8, b: u8) -> Hsla {
     rgba_bytes(r, g, b, 255)
 }
 
-/// Helper to construct `Hsla` from packed `0xRRGGBBAA` integer (matching `oxent`).
 #[inline]
 pub fn rgba_u32(rgba: u32) -> Hsla {
     rgba_bytes(
@@ -71,7 +70,7 @@ pub fn rgba_u32(rgba: u32) -> Hsla {
     )
 }
 
-/// Theme mode matching `FluxThemeMode` / `oxent::Theme`.
+/// Theme mode.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum ThemeMode {
     #[default]
@@ -80,7 +79,7 @@ pub enum ThemeMode {
     Dark,
 }
 
-/// Window backdrop material matching `FluxBackdropType` / `oxent::Backdrop`.
+/// Window backdrop material.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Backdrop {
     None,
@@ -90,7 +89,7 @@ pub enum Backdrop {
     Acrylic,
 }
 
-/// Anti-flicker two-phase delay matching `FLUX_WINDOW_BACKDROP_DELAY_MS` in `flux_window_internal.h`.
+/// Anti-flicker two-phase delay.
 pub const BACKDROP_SWITCH_DELAY_MS: u64 = 80;
 
 #[cfg(target_os = "windows")]
@@ -361,7 +360,7 @@ impl Backdrop {
         }
     }
 
-    /// Clamps unsupported backdrops to `Backdrop::None` matching `flux_window_setbackdrop`.
+    /// Clamps unsupported backdrops to `Backdrop::None`.
     pub fn clamp_supported(self) -> Self {
         if self != Backdrop::None && !Self::os_supported() {
             Backdrop::None
@@ -398,7 +397,6 @@ impl Backdrop {
         }
     }
 
-    /// Exact short name from `vendor/fluxent/examples/gallery_decl/pages/shell/materials.c`.
     pub fn short_label(self) -> &'static str {
         match self {
             Backdrop::None => "None",
@@ -408,7 +406,6 @@ impl Backdrop {
         }
     }
 
-    /// Exact DWM constant name from `vendor/fluxent/examples/gallery_decl/pages/shell/materials.c`.
     pub fn dwm_name(self) -> &'static str {
         match self {
             Backdrop::None => "DWMSBT_NONE",
@@ -418,7 +415,6 @@ impl Backdrop {
         }
     }
 
-    /// Exact description from `vendor/fluxent/examples/gallery_decl/pages/shell/materials.c`.
     pub fn description(self) -> &'static str {
         match self {
             Backdrop::None => {
@@ -450,7 +446,7 @@ impl Backdrop {
     }
 }
 
-/// Layout flow direction matching `oxent::Direction`.
+/// Layout flow direction.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum FlowDirection {
     #[default]
@@ -485,7 +481,7 @@ impl ContrastColors {
     }
 }
 
-/// Severity palette for InfoBar / InfoBadge ported from `flux_info_bar_record.c`.
+/// Severity palette for InfoBar / InfoBadge.
 #[derive(Clone, Copy, Debug)]
 pub struct SeverityPalette {
     pub bg: Hsla,
@@ -493,7 +489,7 @@ pub struct SeverityPalette {
     pub icon_fg: Hsla,
 }
 
-/// Complete WinUI 3 Fluent Design color tokens ported 1-to-1 from `FluxThemeColors`.
+/// Complete WinUI 3 Fluent Design color tokens.
 #[derive(Clone, Debug)]
 pub struct FluentThemeColors {
     pub ctrl_fill_default: Hsla,
@@ -578,7 +574,6 @@ pub struct FluentThemeColors {
 }
 
 impl FluentThemeColors {
-    /// Light palette matching `init_light_palette` in `vendor/fluxent/src/theme/flux_theme_manager.c`.
     pub fn light() -> Self {
         let accent_default = rgb_bytes(0, 95, 184);
         let inv = rgba_bytes(255, 255, 255, 0xff);
@@ -681,7 +676,6 @@ impl FluentThemeColors {
         }
     }
 
-    /// Dark palette matching `init_dark_palette` in `vendor/fluxent/src/theme/flux_theme_manager.c`.
     pub fn dark() -> Self {
         let accent_default = rgb_bytes(96, 205, 255);
         let inv = rgba_bytes(0, 0, 0, 0xe4);
@@ -823,9 +817,6 @@ pub struct FluentTheme {
     pub mode: ThemeMode,
     pub system_dark: bool,
     pub backdrop: Backdrop,
-    /// Mirrors C `flux_window.c`'s two-phase backdrop transition: when `true`, `window_bg()`
-    /// paints fully transparent so the DWM backdrop shows through; during the 80ms transition
-    /// between `None` and a material, this lags or leads DWM to avoid transparent-window flicker.
     pub surface_transparent: bool,
     backdrop_gen: u64,
     pub animations_enabled: bool,
@@ -879,9 +870,6 @@ impl FluentTheme {
         self.colors = palette;
     }
 
-    /// Background fill for the root window: fully transparent whenever a DWM system backdrop
-    /// (Mica, Mica Alt, Acrylic) is active and ready; opaque `solid_background` otherwise.
-    /// Matches `vendor/fluxent`'s transparent client area rule.
     pub fn window_bg(&self) -> Hsla {
         if self.surface_transparent {
             rgba_bytes(0, 0, 0, 0)
@@ -981,9 +969,6 @@ impl FluentTheme {
         win32_dwm::apply_dark_mode(window, resolved_dark);
     }
 
-    /// Applies a backdrop material using C `flux_window_setbackdrop`'s exact two-phase
-    /// 80ms transition (`vendor/fluxent/src/window/flux_window.c:1182-1204`) so the window
-    /// never flashes transparent without a DWM backdrop underneath.
     pub fn set_backdrop(backdrop: Backdrop, window: &mut Window, cx: &mut App) {
         let target = backdrop.clamp_supported();
         let (was_material, now_material, generation, resolved_dark) = {
@@ -1106,7 +1091,7 @@ mod tests {
     }
 
     #[test]
-    fn backdrop_metadata_and_surface_transparency_match_fluxent() {
+    fn backdrop_metadata_and_surface_transparency_follow_spec() {
         let expected = [
             (Backdrop::None, "None", "DWMSBT_NONE"),
             (Backdrop::Mica, "Mica", "DWMSBT_MAINWINDOW"),

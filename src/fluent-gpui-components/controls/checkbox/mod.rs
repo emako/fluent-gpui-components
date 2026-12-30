@@ -9,7 +9,7 @@ use gpui::{
 use crate::motion::{FluentAnimator, anim_key, lerp_color};
 use crate::theme::{ActiveFluentTheme, metrics};
 
-/// Three-state CheckBox value matching `FluxCheckState` / `oxent::CheckState`.
+/// Three-state CheckBox value.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum CheckState {
     #[default]
@@ -77,10 +77,6 @@ impl CheckEvents {
     }
 }
 
-/// WinUI 3 `CheckBox` with exact C animation fidelity from `flux_toggle_record.c`:
-/// - Linear-sRGB box fill & border tween
-/// - Exact 3-point checkmark vector stroke trim animation (`19/60s` draw-on `(0.55, 0, 0, 1)`,
-///   `4/60s` erase-off `(0.167, 0.167, 0.833, 0.833)`) painted via GPUI `canvas` + `PathBuilder`.
 #[derive(IntoElement)]
 pub struct CheckBox {
     id: ElementId,

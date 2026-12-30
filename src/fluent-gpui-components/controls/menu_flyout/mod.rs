@@ -21,8 +21,6 @@ use crate::theme::ActiveFluentTheme;
 
 type IndexCallback = Rc<dyn Fn(usize, &mut Window, &mut App)>;
 
-// Exact WinUI 3 MenuFlyout & MenuBar metrics ported from
-// `vendor/fluxent/include/fluxent/flux_menu.h` and `flux_control_draw.h`.
 const MENU_PRESENTER_PAD_TOP: f32 = 2.0;
 const MENU_PRESENTER_PAD_BOTTOM: f32 = 2.0;
 const MENU_PRESENTER_CORNER: f32 = 8.0;
@@ -307,7 +305,7 @@ pub(crate) fn last_enabled(entries: &[MenuFlyoutEntry]) -> Option<usize> {
     entries.iter().rposition(|e| e.is_enabled_item())
 }
 
-/// WinUI 3 `MenuFlyout` surface ported 1-to-1 from `vendor/fluxent/src/popup/flux_menu_flyout*.c`.
+/// WinUI 3 `MenuFlyout` surface.
 #[derive(IntoElement)]
 pub struct MenuFlyout {
     shadow: bool,
@@ -352,7 +350,6 @@ impl MenuFlyout {
         }
     }
 
-    /// Estimate width following `flux_menu_flyout_layout.c::menu_measure_standard`.
     pub fn measured_width(entries: &[MenuFlyoutEntry]) -> f32 {
         let mut has_icons = false;
         let mut has_toggles = false;
@@ -409,7 +406,6 @@ impl MenuFlyout {
         total_w.ceil().max(MENU_MIN_WIDTH)
     }
 
-    /// Estimate presenter height following `flux_menu_flyout_layout.c::menu_measure_standard`.
     pub fn estimated_height(entries: &[MenuFlyoutEntry]) -> f32 {
         let item_slot_h = MENU_ITEM_PAD_TOP
             + MENU_ITEM_LINE_H.max(MENU_ITEM_ICON_SIZE)
@@ -833,7 +829,7 @@ impl RenderOnce for MenuFlyout {
                         row = row.on_click(move |_, w, cx| cb(i, false, w, cx));
                     }
 
-                    // Keyboard-only focus ring (`menu_rec_focus_ring` in `flux_menu_flyout_render.c`)
+                    // Keyboard-only focus ring
                     if show_kb_ring {
                         row = row.child(crate::controls::interaction::focus_ring_overlay(
                             MENU_ITEM_CORNER,

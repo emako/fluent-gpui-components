@@ -1,12 +1,3 @@
-//! File Explorer column header, ported from
-//! `vendor/fluxent/src/controls/behavior/flux_colheader.c`,
-//! `vendor/fluxent/src/controls/data/flux_colheader_data.h`, and
-//! `vendor/fluxent/src/controls/draw/flux_colheader_record.c`.
-//!
-//! Press tilt's 3D `rotate_x` / `rotate_y` are drawn as foreshortening
-//! (`cos` of the angle) plus the original uniform `render_scale`. GPUI has no
-//! 3D transform; scale and timing match `flux_tilt.c`.
-
 use std::collections::HashMap;
 use std::f32::consts::PI;
 use std::rc::Rc;
@@ -59,7 +50,7 @@ type ReorderCb = Rc<dyn Fn(usize, i32, &mut Window, &mut App)>;
 /// Sort direction for one `DetailsHeader` column.
 ///
 /// `None` draws no chevron. Ascending is `CaretSolidUp` at 0°. Descending
-/// rotates that glyph to -180° over 200ms, matching `col_sort_angle`.
+/// rotates that glyph to -180° over 200ms.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum SortDir {
     #[default]
@@ -68,7 +59,7 @@ pub enum SortDir {
     None,
 }
 
-/// Horizontal alignment of a column label (`XtkTextAlign`).
+/// Horizontal alignment of a column label.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum DetailsAlign {
     #[default]
@@ -147,7 +138,7 @@ impl DetailsColumn {
     }
 }
 
-/// Move `key` to visual slot `to`, matching `msg_det_reorder`.
+/// Move `key` to visual slot `to`.
 pub fn reorder_column_slots(order: &mut [usize], key: usize, to: i32) {
     if to < 0 {
         return;
@@ -170,8 +161,7 @@ pub fn reorder_column_slots(order: &mut [usize], key: usize, to: i32) {
     order[to] = key;
 }
 
-/// Explorer column header (`flux_colheader` + `flux_colitem`) and the list
-/// rows that sit under it.
+/// Column header for an Explorer-style list.
 ///
 /// The parent owns column order, widths, and which column is sorted. Dragging
 /// a splitter reports `on_resize`, double-clicking it reports `on_fit`,

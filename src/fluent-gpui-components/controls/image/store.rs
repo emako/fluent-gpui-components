@@ -77,14 +77,14 @@ impl From<String> for FluentImageSource {
     }
 }
 
-/// Decoded image payload matching `FluxImagePixels` in `vendor/fluxent/src/render/flux_image_decode.h`.
+/// Decoded image payload.
 pub enum DecodedPayload {
     Raster {
         image: Arc<RenderImage>,
         /// Per-frame delay in seconds (length == `image.frame_count()`).
         delays: Vec<f64>,
         total_duration: f64,
-        /// `0` means loop forever, matching `FluxImagePixels::plays`.
+        /// `0` means loop forever.
         plays: u32,
     },
     Svg {
@@ -94,8 +94,6 @@ pub enum DecodedPayload {
     },
 }
 
-/// Lifecycle state matching `IMAGE_PENDING / IMAGE_SIZED / IMAGE_READY / IMAGE_FAILED`
-/// in `vendor/fluxent/src/render/flux_image.c`.
 pub enum ImageLoadState {
     Pending,
     Sized {
@@ -135,7 +133,6 @@ impl ImageLoadState {
     }
 }
 
-/// Exact port of `flux_image_frame` (`vendor/fluxent/src/render/flux_image.c:163-172`).
 pub fn frame_index_at(seconds: f64, delays: &[f64], total_duration: f64) -> usize {
     if delays.len() <= 1 || total_duration <= 0.0 {
         return 0;
@@ -189,7 +186,6 @@ fn looks_like_svg(bytes: &[u8]) -> bool {
     head.contains("<svg")
 }
 
-/// Exact port of `svg_size` (`vendor/fluxent/src/render/flux_image_decode.c:71-89`).
 fn probe_svg_size(bytes: &[u8]) -> Option<(f32, f32)> {
     let text = std::str::from_utf8(bytes).ok()?;
     let start = text.find("<svg")?;
@@ -263,7 +259,7 @@ pub(super) fn probe_dimensions(source: &FluentImageSource, bytes: &[u8]) -> Opti
     }
 }
 
-/// Parse NETSCAPE2.0 loop count from GIF bytes matching `gif_plays` (`flux_image_decode.c:268-285`).
+/// Read the loop count from the GIF NETSCAPE2.0 extension.
 fn parse_gif_plays(bytes: &[u8]) -> u32 {
     const SIG: &[u8] = b"\x21\xff\x0bNETSCAPE2.0\x03\x01";
     if let Some(pos) = bytes.windows(SIG.len()).position(|w| w == SIG) {
@@ -277,7 +273,7 @@ fn parse_gif_plays(bytes: &[u8]) -> u32 {
     1
 }
 
-/// Parse PNG `acTL` `num_plays` matching `flux_image_decode.c:444`.
+/// Parse PNG `acTL` `num_plays`.
 fn parse_apng_plays(bytes: &[u8]) -> u32 {
     if bytes.len() < 8 {
         return 0;
@@ -310,7 +306,6 @@ fn frame_delay_secs(frame: &Frame) -> f64 {
     } else {
         (num as f64) / (den as f64) / 1000.0
     };
-    // Exact `flux_image_decode.c:218`: `p->delay > 0.011f ? p->delay : 0.1f`.
     if secs > 0.011 { secs } else { 0.1 }
 }
 

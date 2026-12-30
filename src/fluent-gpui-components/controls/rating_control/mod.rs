@@ -13,7 +13,7 @@ use crate::icon::{icon_optical_size, resolve_icon};
 use crate::motion::anim_key;
 use crate::theme::ActiveFluentTheme;
 
-const FLUX_RATING_CAPTION_GAP: f32 = 12.0;
+const RATING_CAPTION_GAP: f32 = 12.0;
 
 // A press belongs to one mounted control in one window. Never keep the old
 // model or its callback in a process-wide drag record.
@@ -132,8 +132,6 @@ pub struct RatingItemInfo {
     pub enabled: bool,
     pub color: gpui::Hsla,
 }
-/// WinUI 3 `RatingControl` ported 1-to-1 from `vendor/fluxent/src/controls/behavior/flux_rating.c`
-/// and `vendor/fluxent/src/controls/draw/flux_value_record.c`.
 #[derive(IntoElement)]
 pub struct RatingControl {
     id: ElementId,
@@ -298,7 +296,6 @@ impl RenderOnce for RatingControl {
         };
         let fill_v = if hovering { hover_v } else { display_v };
 
-        // Matches `rating_fill_color` and `rating_unselected_color` in `flux_value_record.c`.
         let fill_color = if !enabled {
             colors.text_disabled
         } else if hovering && !has_value {
@@ -551,7 +548,7 @@ impl RenderOnce for RatingControl {
             if !caption.is_empty() {
                 row = row.child(
                     div()
-                        .pl(px(FLUX_RATING_CAPTION_GAP))
+                        .pl(px(RATING_CAPTION_GAP))
                         .text_size(px(12.0))
                         .font_weight(FontWeight::NORMAL)
                         .text_color(if enabled {
@@ -583,7 +580,7 @@ mod rating_tests {
         assert_eq!(star_scale(8.0, Some(56.0)), 1.0);
     }
     #[test]
-    fn rating_coercion_and_clear_semantics_match_fluxent() {
+    fn rating_coercion_and_clear_semantics_follow_spec() {
         use super::{rating_coerce, rating_next_for_set, rating_value_at};
         assert_eq!(rating_coerce(-1.0, 5), -1.0);
         assert_eq!(rating_coerce(0.4, 5), 1.0);

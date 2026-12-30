@@ -21,9 +21,6 @@ use crate::theme::{ActiveFluentTheme, FluentThemeColors, metrics};
 type CrumbTemplate = Rc<dyn Fn(usize, &SharedString) -> AnyElement>;
 type IndexCallback = Rc<dyn Fn(usize, &mut Window, &mut App)>;
 
-// Exact WinUI 3 / `vendor/fluxent` BreadcrumbBar metrics
-// (`flux_breadcrumb_internal.h:16-25`, `flux_breadcrumb.c:47-120`, `flux_adv_record.c:770-817`,
-//  `flux_menu_internal.h:10-13`, `flux_menu_flyout_layout.c:131-140`, `flux_menu_flyout_render.c:313-328`).
 const BC_ITEM_H: f32 = 26.0;
 const BC_FONT: f32 = 14.0;
 const BC_PAD_H: f32 = 1.0;
@@ -32,7 +29,7 @@ const BC_CHEVRON_CELL_W: f32 = 16.0;
 const BC_ELLIPSIS_FONT: f32 = 16.0;
 const BC_ELLIPSIS_W: f32 = 20.0;
 
-// Exact Breadcrumb Flyout metrics (`flux_menu_internal.h:10-13`, `flux_menu_flyout_layout.c:131-140`).
+// Breadcrumb overflow menu dimensions.
 const BC_FLYOUT_MARGIN_H: f32 = 5.0;
 const BC_FLYOUT_MARGIN_V: f32 = 3.0;
 const BC_FLYOUT_PAD_TOP: f32 = 7.0;
@@ -92,11 +89,6 @@ impl BreadcrumbStore {
     }
 }
 
-/// Exact port of `bc_first_to_render` (`vendor/fluxent/src/controls/behavior/flux_breadcrumb.c:79-88`).
-///
-/// `widths` has length `count + 1`, where `widths[0]` is the ellipsis element width
-/// and `widths[1..=count]` are the segment widths. Returns `(ellipsis_rendered, first_rendered)`
-/// where `first_rendered` is 1-based (`1..=count`), matching C `flux_breadcrumb.c`.
 pub(crate) fn compute_breadcrumb_layout(widths: &[f32], avail: f32) -> (bool, usize) {
     if widths.len() <= 1 {
         return (false, 1);
@@ -119,7 +111,6 @@ pub(crate) fn compute_breadcrumb_layout(widths: &[f32], avail: f32) -> (bool, us
     (true, first)
 }
 
-/// Exact port of `bc_key_left_target` (`vendor/fluxent/src/controls/behavior/flux_breadcrumb.c:216-220`).
 fn key_left_target(ellipsis_rendered: bool, first_rendered: usize, elem: usize) -> Option<usize> {
     if elem == 0 {
         return None;
@@ -135,13 +126,6 @@ fn key_right_target(first_rendered: usize, count: usize, elem: usize) -> Option<
     if next <= count { Some(next) } else { None }
 }
 
-/// WinUI 3 `BreadcrumbBar` ported 1:1 from `vendor/fluxent/src/controls/behavior/flux_breadcrumb.c`
-/// and `flux_adv_record.c:770-817`:
-/// - `26px` item height, `14px` regular font, `12px` chevron separator (non-clickable zone)
-/// - Pure foreground state color feedback (`text_primary` -> `text_secondary` hover -> `text_tertiary` press; last item static `text_primary`)
-/// - Automatic overflow collapsing into a leading `...` ellipsis button with a scrollable `167ms` Flyout menu
-///   listing hidden ancestor segments in reverse order (`first_rendered - 2` down to `0`)
-/// - Keyboard navigation (`Left` / `Right` / `Enter` / `Space` / `Escape`) with keyboard-only focus ring
 #[derive(IntoElement)]
 pub struct BreadcrumbBar {
     template: Option<CrumbTemplate>,
@@ -214,7 +198,6 @@ impl RenderOnce for BreadcrumbBar {
         let count = self.items.len();
         let disabled = self.disabled;
 
-        // Exact `bc_measure` (`flux_breadcrumb.c:47-65`):
         let chevron_cell_w = BC_CHEVRON_CELL_W;
         let ellipsis_content_w = BC_ELLIPSIS_W;
         let mut widths = Vec::with_capacity(count + 1);
@@ -321,7 +304,7 @@ impl RenderOnce for BreadcrumbBar {
             );
         }
 
-        // Keyboard navigation on the BreadcrumbBar (`flux_breadcrumb.c:222-241`).
+        // Keyboard navigation on the BreadcrumbBar.
         {
             let on_sel_kb = on_select.clone();
             let fly_focus_kb = flyout_focus.clone();
@@ -412,7 +395,6 @@ impl RenderOnce for BreadcrumbBar {
             let content_key = anim_key(&content_id);
             let (hovered, pressed) = control_hover_press(content_key, cx);
 
-            // Exact `breadcrumb_fg` (`flux_adv_record.c:777-783`):
             let fg = if disabled {
                 text_disabled
             } else if !is_last && pressed {
@@ -515,7 +497,7 @@ impl RenderOnce for BreadcrumbBar {
                 .child(content_el);
 
             if show_chevron {
-                // Chevron cell is strictly non-clickable (`flux_breadcrumb.c:212`).
+                // Chevron cell is strictly non-clickable.
                 cell = cell.child(
                     div()
                         .w(px(chevron_cell_w))
@@ -537,7 +519,7 @@ impl RenderOnce for BreadcrumbBar {
             row = row.child(cell);
         }
 
-        // Scrollable overflow flyout (`flux_breadcrumb.c:169-198`):
+        // Scrollable overflow flyout:
         if let Some(flyout_el) = render_breadcrumb_flyout(
             &id_str,
             key,
@@ -599,7 +581,6 @@ fn render_breadcrumb_flyout(
         let w = measure_text_w(window, items[idx].as_ref(), BC_FONT, FontWeight::NORMAL);
         max_label_w = max_label_w.max(w);
     }
-    // Exact `breadcrumb_flyout_measure` (`flux_menu_flyout_layout.c:131-140`):
     let chrome_pad_x = 2.0 * (BC_FLYOUT_ITEM_PAD_X + BC_FLYOUT_MARGIN_H + BC_FLYOUT_BORDER);
     let popup_w = (max_label_w + chrome_pad_x).ceil().min(BC_FLYOUT_MAX_W);
     let rows_h = hidden_indices.len() as f32 * BC_FLYOUT_SLOT_H;
@@ -830,7 +811,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn breadcrumb_overflow_matches_flux_breadcrumb_c() {
+    fn breadcrumb_overflow_uses_expected_layout() {
         // widths[0] = ellipsis (40), widths[1..=4] = [60, 80, 80, 70] => total 290
         let widths = [40.0, 60.0, 80.0, 80.0, 70.0];
         // Fits completely

@@ -15,18 +15,18 @@ use crate::controls::primitives::paint_control_chrome;
 use crate::icon::font_icon;
 use crate::theme::{FluentThemeColors, metrics};
 
-pub(crate) const FLUX_DATE_PICKER_W: f32 = 296.0;
-pub(crate) const FLUX_TIME_PICKER_W: f32 = 242.0;
-pub(crate) const FLUX_PICKER_BUTTON_H: f32 = 32.0;
+pub(crate) const DATE_PICKER_W: f32 = 296.0;
+pub(crate) const TIME_PICKER_W: f32 = 242.0;
+pub(crate) const PICKER_BUTTON_H: f32 = 32.0;
 
-pub(crate) const FLUX_PFLY_BORDER: f32 = 1.0;
-pub(crate) const FLUX_PFLY_SPACER: f32 = 1.0;
-pub(crate) const FLUX_PFLY_ROW_H: f32 = 41.0;
-pub(crate) const FLUX_PFLY_BAND_H: f32 = 40.0;
-pub(crate) const FLUX_PFLY_BAND_PAD: f32 = 4.0;
-pub(crate) const FLUX_PFLY_OVERLAY_PAD: f32 = 3.0;
-pub(crate) const FLUX_PFLY_MAX_H: f32 = 398.0;
-pub(crate) const FLUX_PFLY_RADIUS: f32 = 4.0;
+pub(crate) const PFLY_BORDER: f32 = 1.0;
+pub(crate) const PFLY_SPACER: f32 = 1.0;
+pub(crate) const PFLY_ROW_H: f32 = 41.0;
+pub(crate) const PFLY_BAND_H: f32 = 40.0;
+pub(crate) const PFLY_BAND_PAD: f32 = 4.0;
+pub(crate) const PFLY_OVERLAY_PAD: f32 = 3.0;
+pub(crate) const PFLY_MAX_H: f32 = 398.0;
+pub(crate) const PFLY_RADIUS: f32 = 4.0;
 
 pub(crate) const PICKER_BORDER: f32 = 1.0;
 pub(crate) const PICKER_MONTH_INSET: f32 = 10.0;
@@ -37,7 +37,7 @@ pub(crate) const DATE_MONTH_WEIGHT: f32 = 132.0;
 pub(crate) const DATE_MAX_YEARS: i32 = 1000;
 pub(crate) const DATE_CENTURY: i32 = 100;
 
-/// Clock format selector matching WinUI 3 `ClockIdentifier` / `XtkClock`.
+/// Clock format selector matching WinUI 3 `ClockIdentifier`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ClockIdentifier {
     #[default]
@@ -167,25 +167,25 @@ impl PickerStore {
     }
 }
 
-/// Split `inner_w` into weighted columns separated by 1px spacers (`flux_pgeom_split`).
+/// Split `inner_w` into weighted columns separated by 1px spacers.
 pub(crate) fn split_columns(weights: &[f32], inner_w: f32) -> Vec<(f32, f32)> {
     let n = weights.len();
     if n == 0 {
         return Vec::new();
     }
     let total: f32 = weights.iter().sum();
-    let room = (inner_w - (n - 1) as f32 * FLUX_PFLY_SPACER).max(0.0);
+    let room = (inner_w - (n - 1) as f32 * PFLY_SPACER).max(0.0);
     let mut out = Vec::with_capacity(n);
-    let mut x = FLUX_PFLY_BORDER;
+    let mut x = PFLY_BORDER;
     for &w in weights {
         let cw = if total > 0.0 { room * w / total } else { 0.0 };
         out.push((x, cw));
-        x += cw + FLUX_PFLY_SPACER;
+        x += cw + PFLY_SPACER;
     }
     out
 }
 
-/// Paint the WinUI 3 segmented picker trigger button (`flux_picker_record`).
+/// Paint the WinUI 3 segmented picker trigger button.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn paint_picker_trigger(
     bounds: Bounds<Pixels>,
@@ -259,7 +259,7 @@ pub(crate) fn paint_picker_trigger(
                     PICKER_BORDER,
                     y,
                     (bw - 2. * PICKER_BORDER).max(0.),
-                    FLUX_PFLY_SPACER,
+                    PFLY_SPACER,
                 );
                 paint_fill_rounded(
                     rule.to_bounds(ox, oy),
@@ -283,7 +283,7 @@ pub(crate) fn paint_picker_trigger(
             );
         }
     } else if n > 0 && total > 0.0 {
-        let room = (bw - 2.0 * PICKER_BORDER - (n - 1) as f32 * FLUX_PFLY_SPACER).max(0.0);
+        let room = (bw - 2.0 * PICKER_BORDER - (n - 1) as f32 * PFLY_SPACER).max(0.0);
         let mut x = PICKER_BORDER;
         for i in 0..n {
             let cw = room * weights[i] / total;
@@ -320,7 +320,7 @@ pub(crate) fn paint_picker_trigger(
                 let spacer = FRect::new(
                     x,
                     PICKER_BORDER,
-                    FLUX_PFLY_SPACER,
+                    PFLY_SPACER,
                     (bh - 2.0 * PICKER_BORDER).max(0.0),
                 );
                 paint_fill_rounded(
@@ -329,7 +329,7 @@ pub(crate) fn paint_picker_trigger(
                     colors.ctrl_stroke_default,
                     window,
                 );
-                x += FLUX_PFLY_SPACER;
+                x += PFLY_SPACER;
             }
         }
     }
@@ -346,7 +346,7 @@ pub(crate) fn paint_picker_trigger(
     }
 }
 
-/// Build the PickerFlyout chrome card (`flux_pickercard_record`) + wheel columns + Accept/Dismiss buttons.
+/// Build the PickerFlyout chrome card + wheel columns + Accept/Dismiss buttons.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn build_picker_flyout_shell(
     id_prefix: &str,
@@ -362,8 +362,8 @@ pub(crate) fn build_picker_flyout_shell(
     on_accept: UiAction,
     on_dismiss: UiAction,
 ) -> AnyElement {
-    let inner_w = (full_w - 2.0 * FLUX_PFLY_BORDER).max(0.0);
-    let body_h = (full_h - FLUX_PFLY_ROW_H - 2.0 * FLUX_PFLY_BORDER).max(40.0);
+    let inner_w = (full_w - 2.0 * PFLY_BORDER).max(0.0);
+    let body_h = (full_h - PFLY_ROW_H - 2.0 * PFLY_BORDER).max(40.0);
     let cols = split_columns(weights, inner_w);
     let weights_bg = weights.to_vec();
     let colors_bg = colors.clone();
@@ -380,43 +380,38 @@ pub(crate) fn build_picker_flyout_shell(
                     return;
                 }
                 // Card fill & outer border
-                paint_fill_rounded(
-                    bounds,
-                    FLUX_PFLY_RADIUS,
-                    colors_bg.flyout_background,
-                    window,
-                );
+                paint_fill_rounded(bounds, PFLY_RADIUS, colors_bg.flyout_background, window);
                 paint_stroke_rounded(
                     bounds,
-                    FLUX_PFLY_RADIUS,
+                    PFLY_RADIUS,
                     colors_bg.flyout_border,
-                    FLUX_PFLY_BORDER,
+                    PFLY_BORDER,
                     window,
                 );
 
-                // Center accent selection band (`flux_pgeom_band`)
+                // Center accent selection band
                 let pad = if is_time {
-                    FLUX_PFLY_OVERLAY_PAD
+                    PFLY_OVERLAY_PAD
                 } else {
-                    FLUX_PFLY_BAND_PAD
+                    PFLY_BAND_PAD
                 };
                 let band = FRect::new(
-                    FLUX_PFLY_BORDER + pad,
-                    FLUX_PFLY_BORDER + (body_h - FLUX_PFLY_BAND_H) * 0.5,
-                    (bw - 2.0 * (FLUX_PFLY_BORDER + pad)).max(0.0),
-                    FLUX_PFLY_BAND_H,
+                    PFLY_BORDER + pad,
+                    PFLY_BORDER + (body_h - PFLY_BAND_H) * 0.5,
+                    (bw - 2.0 * (PFLY_BORDER + pad)).max(0.0),
+                    PFLY_BAND_H,
                 );
                 paint_fill_rounded(
                     band.to_bounds(ox, oy),
-                    FLUX_PFLY_RADIUS,
+                    PFLY_RADIUS,
                     colors_bg.accent_default,
                     window,
                 );
 
                 // Column vertical dividers
-                let split = split_columns(&weights_bg, (bw - 2.0 * FLUX_PFLY_BORDER).max(0.0));
+                let split = split_columns(&weights_bg, (bw - 2.0 * PFLY_BORDER).max(0.0));
                 for col in split.iter().take(split.len().saturating_sub(1)) {
-                    let sep = FRect::new(col.0 + col.1, FLUX_PFLY_BORDER, FLUX_PFLY_SPACER, body_h);
+                    let sep = FRect::new(col.0 + col.1, PFLY_BORDER, PFLY_SPACER, body_h);
                     paint_fill_rounded(
                         sep.to_bounds(ox, oy),
                         0.0,
@@ -427,10 +422,10 @@ pub(crate) fn build_picker_flyout_shell(
 
                 // Bottom horizontal rule above Accept/Dismiss buttons
                 let rule = FRect::new(
-                    FLUX_PFLY_BORDER,
-                    FLUX_PFLY_BORDER + body_h,
-                    (bw - 2.0 * FLUX_PFLY_BORDER).max(0.0),
-                    FLUX_PFLY_SPACER,
+                    PFLY_BORDER,
+                    PFLY_BORDER + body_h,
+                    (bw - 2.0 * PFLY_BORDER).max(0.0),
+                    PFLY_SPACER,
                 );
                 paint_fill_rounded(
                     rule.to_bounds(ox, oy),
@@ -443,11 +438,11 @@ pub(crate) fn build_picker_flyout_shell(
         .size_full(),
     );
 
-    let row_y = FLUX_PFLY_BORDER + body_h;
+    let row_y = PFLY_BORDER + body_h;
     let half = inner_w * 0.5;
-    let btn_h = FLUX_PFLY_ROW_H - 8.0;
-    let accept_x = FLUX_PFLY_BORDER + if is_time { 2.0 } else { 4.0 };
-    let dismiss_x = FLUX_PFLY_BORDER + half + 2.0;
+    let btn_h = PFLY_ROW_H - 8.0;
+    let accept_x = PFLY_BORDER + if is_time { 2.0 } else { 4.0 };
+    let dismiss_x = PFLY_BORDER + half + 2.0;
     let btn_w = (half - 6.0).max(0.0);
 
     let hover_bg = colors.subtle_fill_secondary;
@@ -502,7 +497,7 @@ pub(crate) fn build_picker_flyout_shell(
             div()
                 .absolute()
                 .left(px(cx_pos))
-                .top(px(FLUX_PFLY_BORDER))
+                .top(px(PFLY_BORDER))
                 .w(px(cw))
                 .h(px(body_h))
                 .child(wheel),
@@ -517,7 +512,7 @@ pub(crate) fn build_picker_flyout_shell(
         .w(px(full_w))
         .h(px(split_visible_h.max(1.0)))
         .opacity(split_opacity)
-        .rounded(px(FLUX_PFLY_RADIUS))
+        .rounded(px(PFLY_RADIUS))
         .shadow_lg()
         .overflow_hidden()
         .on_mouse_down_out(move |_, w, cx| {
@@ -527,7 +522,7 @@ pub(crate) fn build_picker_flyout_shell(
         .into_any_element()
 }
 
-/// Constrain popup position within `[lo, hi]` matching `pfly_constrain`.
+/// Constrain popup position within `[lo, hi]`.
 #[inline]
 pub(crate) fn pfly_constrain(mut at: f32, size: f32, lo: f32, hi: f32, vertical: bool) -> f32 {
     let below = at <= lo;

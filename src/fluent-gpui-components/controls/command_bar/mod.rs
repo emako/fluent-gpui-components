@@ -23,7 +23,7 @@ use crate::icon::font_icon;
 use crate::motion::{FluentAnimator, anim_key, cubic_bezier, lerp_color};
 use crate::theme::{ActiveFluentTheme, FluentThemeColors};
 
-// Exact WinUI 3 CommandBar metrics ported from `vendor/fluxent/src/controls/data/flux_cmdbar_data.h`.
+// Exact WinUI 3 CommandBar metrics.
 const APPBAR_MIN_H: f32 = 64.0;
 const APPBAR_COMPACT_H: f32 = 48.0;
 const APPBAR_MINIMAL_H: f32 = 24.0;
@@ -75,7 +75,7 @@ const OVF_SEP_PAD: f32 = 4.0;
 type ItemCallback = Rc<dyn Fn(usize, &mut Window, &mut App)>;
 type BoolCallback = Rc<dyn Fn(bool, &mut Window, &mut App)>;
 
-/// Closed display mode matching `XtkAppBarMode` (`flux_cmdbar.c`).
+/// Closed display mode.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum CommandBarClosedDisplayMode {
     #[default]
@@ -84,7 +84,7 @@ pub enum CommandBarClosedDisplayMode {
     Hidden,
 }
 
-/// Default label placement matching `XtkLabelPosition` (`flux_cmdbar.c`).
+/// Default label placement.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum CommandBarLabelPosition {
     #[default]
@@ -93,7 +93,7 @@ pub enum CommandBarLabelPosition {
     Collapsed,
 }
 
-/// Overflow (`...`) button visibility matching `XtkOverflowButtonVisibility`.
+/// Overflow (`...`) button visibility.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum CommandBarOverflowVisibility {
     #[default]
@@ -422,8 +422,6 @@ struct BarMount {
     restore: RefCell<Option<FocusHandle>>,
 }
 impl CmdBarState {
-    /// Step exact C `flux_cmdbar.c::anim_step` (`250ms` open, `167ms` close,
-    /// `cubic_bezier(t, 0, 0, 0, 1)`). Returns `(reveal, animating)`.
     fn step_reveal(&mut self, open: bool, window: &Window, cx: &mut App) -> (f32, bool) {
         let now = FluentAnimator::global(cx).now();
         let animate = FluentAnimator::global(cx).animations_enabled();
@@ -470,8 +468,6 @@ impl CmdBarState {
     }
 }
 
-/// Port of `flux_cmdbar.c` dynamic overflow selection (`move_by_order` + `move_from_end` +
-/// adjacent separator cleanup). Returns the set of item indices moved into overflow.
 fn compute_dynamic_moved(
     items: &[CommandBarItem],
     label_pos: CommandBarLabelPosition,
@@ -570,7 +566,7 @@ fn compute_dynamic_moved(
             }
         }
     } else {
-        // `move_from_end` (`flux_cmdbar.c:246-254`)
+        // Move trailing commands into the overflow menu first.
         let mut start = list.len() - 1;
         for i in (1..list.len()).rev() {
             pw -= list[i].width;
@@ -596,8 +592,6 @@ fn compute_dynamic_moved(
         .collect()
 }
 
-/// WinUI 3 `CommandBar` ported 1-to-1 from `vendor/fluxent/src/controls/behavior/flux_cmdbar.c`,
-/// `flux_cmdbar_overflow.c`, and `flux_cmdbar_record.c`.
 #[derive(IntoElement)]
 pub struct CommandBar {
     elements: HashMap<usize, AppBarElementContainer>,
@@ -677,7 +671,7 @@ impl CommandBar {
         }
     }
 
-    /// Control open state externally (`None` = self-managed internal open state, matching C).
+    /// Control open state externally (`None` = self-managed internal open state).
     pub fn open(mut self, open: bool) -> Self {
         self.open = Some(open);
         self
@@ -905,7 +899,7 @@ fn render_primary_item(
                 .h(px(item_h))
                 .flex_shrink_0();
 
-            // Inner hover/checked pill matching `abb_inner` (`flux_cmdbar_record.c:63-68`).
+            // Highlight the inner pill when the button is hovered or checked.
             let mut inner_box = div()
                 .absolute()
                 .left(px(ABB_BORDER_H))
@@ -945,7 +939,7 @@ fn render_primary_item(
                 action_icon(slot, icon.clone(), icon_size, fg, is_enabled, window, cx)
             };
 
-            // Icon + label placement matching `abb_icon` & `abb_label` (`flux_cmdbar_record.c:70-97`).
+            // Position the icon and label within the button.
             match view {
                 AppBarView::Right => {
                     let label_x = ABB_ICON_RIGHT_LEFT + ABB_ICON + ABB_RIGHT_LABEL_LEFT;
@@ -1145,7 +1139,7 @@ impl RenderOnce for CommandBar {
             }
         });
 
-        // Measure actual available width from prior prepaint for dynamic overflow (`flux_cmdbar.c:297-320`).
+        // Measure actual available width from prior prepaint for dynamic overflow.
         let bar_bounds = mount.anchor.get();
         if self.dynamic && bar_bounds.is_none() {
             FluentAnimator::schedule_frame(window, cx);
@@ -1297,7 +1291,7 @@ impl RenderOnce for CommandBar {
             ));
         }
 
-        // Build More (`...`) button (`flux_cmdmore_record`)
+        // Build More (`...`) button
         let more_h = if lifted {
             content_h
         } else if self.mode == CommandBarClosedDisplayMode::Minimal {
@@ -1447,7 +1441,7 @@ impl RenderOnce for CommandBar {
             bar_inner.child(left_slot).child(primary_row).child(more_el)
         };
 
-        // Layout footprint is always `closed_h` (`flux_cmdbar.c:416`).
+        // Layout footprint is always `closed_h`.
         let measured = mount.clone();
         let mut root = div()
             .id(self.id)
@@ -1469,7 +1463,7 @@ impl RenderOnce for CommandBar {
             );
 
         if !lifted {
-            // Closed: transparent background, rendered inline (`flux_cmdbar_record.c:145`).
+            // Closed: transparent background, rendered inline.
             root = root.child(bar_inner);
             return root;
         }
@@ -1485,7 +1479,7 @@ impl RenderOnce for CommandBar {
         let ay = f32::from(anchor.origin.y);
         let aw = f32::from(anchor.size.width).max(CMDBAR_MORE_W);
 
-        // Build overflow rows (`flux_cmdbar_overflow.c::build_rows`)
+        // Build overflow rows
         let mut ovf_rows: Vec<OvfRow> = Vec::new();
         let mut with_icons = false;
         let mut with_toggles = false;
@@ -1657,7 +1651,7 @@ impl RenderOnce for CommandBar {
         }
         let mut ovf_bounds = None;
 
-        // Overflow menu popup sliding smoothly out from under/above the CommandBar (`flux_snap_cmdovf`).
+        // Overflow menu popup sliding smoothly out from under/above the CommandBar.
         if !ovf_rows.is_empty() && ovf_view > 0.0 {
             let slide_y = (1.0 - reveal) * ovf_view * if open_up { 1.0 } else { -1.0 };
             let hover_bg = colors.subtle_fill_secondary;

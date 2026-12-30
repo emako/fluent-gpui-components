@@ -23,7 +23,7 @@ pub enum ClickMode {
     Hover,
 }
 
-/// Button visual style matching `oxent::ButtonStyle` / `flux_button_record.c`.
+/// Button visual style.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ButtonStyle {
     #[default]
@@ -32,7 +32,7 @@ pub enum ButtonStyle {
     Subtle,
 }
 
-/// WinUI 3 `Button` with 83ms linear-sRGB fill tween (`flux_rec_tweenfill`).
+/// WinUI 3 `Button` with 83ms linear-sRGB fill tween.
 #[derive(IntoElement)]
 pub struct Button {
     id: ElementId,
@@ -321,7 +321,7 @@ impl RenderOnce for Button {
             );
         }
 
-        // Exact 83ms linear-sRGB fill transition (`flux_rec_tweenfill`)
+        // Exact 83ms linear-sRGB fill transition
         let bg =
             FluentAnimator::step_color(key, target_bg, ANIM_FAST_SECS, Easing::OutQuad, window, cx);
 

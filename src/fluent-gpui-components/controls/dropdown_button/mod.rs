@@ -44,8 +44,6 @@ impl DropDownMenuStore {
     }
 }
 
-/// WinUI 3 `DropDownButton` ported 1-to-1 from `flux_button_record.c::flux_rec_build_dropdown`
-/// and `flux_host_menu.c`, with animated down-chevron bounce and optional integrated `MenuFlyout`.
 #[derive(IntoElement)]
 pub struct DropDownButton {
     preview_width: Option<f32>,
@@ -117,8 +115,6 @@ impl DropDownButton {
         self
     }
 
-    /// Attach an integrated `MenuFlyout` that opens beneath the button with exact C
-    /// `flux_host_menu.c` placement (`PopupPlacement::Bottom`) and 250ms menu reveal.
     pub fn flyout(mut self, flyout: crate::Flyout) -> Self {
         self.flyout = Some(flyout);
         self

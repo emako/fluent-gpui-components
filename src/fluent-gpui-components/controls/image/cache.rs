@@ -613,7 +613,6 @@ impl FluentImageStore {
     }
 
     /// Resolve current frame index and playing status for an animated image instance,
-    /// matching `flux_image_frame` & `flux_image_playing` in `vendor/fluxent/src/render/flux_image.c`.
     pub fn step_playback(
         instance_key: u64,
         payload: &DecodedPayload,

@@ -18,8 +18,6 @@ use crate::controls::text_input::TextInputState;
 use crate::motion::{FluentAnimator, anim_key, cubic_bezier};
 use crate::theme::{ActiveFluentTheme, metrics};
 
-// Exact WinUI 3 / `vendor/fluxent` AutoSuggestBox constants
-// (`flux_auto_suggest.c:36-47, 210, 250-253`).
 const ASB_ROW_H: f32 = 40.0;
 const ASB_MAX_H: f32 = 374.0;
 const ASB_GAP: f32 = 2.0;
@@ -157,7 +155,6 @@ impl AsbStore {
     }
 }
 
-/// Exact port of `asb_popin_params` (`flux_auto_suggest.c:269-279`).
 pub(crate) fn eval_asb_row_popin(elapsed_secs: f64) -> (f32, f32, bool) {
     if elapsed_secs >= ASB_POPIN_SECS {
         return (1.0, 0.0, false);
@@ -169,7 +166,6 @@ pub(crate) fn eval_asb_row_popin(elapsed_secs: f64) -> (f32, f32, bool) {
     (alpha, slide, true)
 }
 
-/// Exact port of `asb_move_highlight` index cycling (`flux_auto_suggest.c:476-481`).
 pub(crate) fn cycle_asb_highlight(
     current: Option<usize>,
     count: usize,
@@ -193,7 +189,6 @@ pub(crate) fn cycle_asb_highlight(
     }
 }
 
-/// Exact port of `asb_ensure_visible` scroll target (`flux_auto_suggest.c:223-236`).
 pub(crate) fn compute_asb_scroll_target(index: usize, current_scroll: f32, viewport_h: f32) -> f32 {
     let top = (index as f32) * ASB_ROW_H;
     if top < current_scroll {
@@ -205,15 +200,6 @@ pub(crate) fn compute_asb_scroll_target(index: usize, current_scroll: f32, viewp
     }
 }
 
-/// WinUI 3 `AutoSuggestBox` ported 1-to-1 from
-/// `vendor/fluxent/src/controls/behavior/flux_auto_suggest.c`:
-/// - Focus-gated popup (`focused && !suggestions.is_empty()`), dismissed on selection, Enter, Escape, Tab, or blur.
-/// - `Down`/`Up` cycles highlight through `-1 -> 0..n-1 -> -1`, showing live preview text in the box
-///   without clobbering `user_text`, with `250ms` cubic-out smooth scroll into view.
-/// - `Enter` or clicking the `32×28` query icon button submits the query (`on_query` / `on_pick`).
-/// - `PopupAnimStyle::Flyout` (`167ms`) entrance + `367ms` `(0.1, 0.9, 0.2, 1.0)` row pop-in on live
-///   suggestion refresh (`ASB_POPIN_OFFSET = 50px`, alpha `83..166ms`).
-/// - `40px` rows with `3×16px` `accent_default` selection indicator pill on the highlighted row.
 #[derive(IntoElement)]
 pub struct AutoSuggestBox {
     popup: Option<SuggestionPopup>,
@@ -763,8 +749,7 @@ impl RenderOnce for AutoSuggestBox {
                         false
                     }
                     _ => {
-                        // If a preview item is highlighted and user starts typing/editing, commit preview first
-                        // only if we want editing to continue from user_text (C keeps user_text unless committed).
+                        // Let the text field handle editing keys without accepting the preview.
                         false
                     }
                 }
@@ -1136,7 +1121,7 @@ mod tests {
     }
 
     #[test]
-    fn asb_row_popin_matches_flux_auto_suggest_c() {
+    fn asb_row_popin_uses_expected_motion() {
         let (a0, s0, r0) = eval_asb_row_popin(0.0);
         assert_eq!(a0, 0.0);
         assert!((s0 - 50.0).abs() < 1e-4);

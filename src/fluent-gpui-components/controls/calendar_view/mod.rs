@@ -1,9 +1,3 @@
-//! WinUI 3 `CalendarView` ported 1-to-1 from `vendor/fluxent`:
-//! - `src/render/flux_calendar_geom.h`
-//! - `src/controls/behavior/flux_calendar.h`
-//! - `src/controls/behavior/flux_calendar.c`
-//! - `src/controls/draw/flux_calendar_record.c`
-
 mod appearance;
 use crate::{SelectionChanged, controls::selection::SelectionHandler};
 pub use appearance::*;
@@ -26,13 +20,13 @@ use crate::motion::{
 };
 use crate::theme::{ActiveFluentTheme, FluentThemeColors, metrics};
 
-const FLUX_CAL_BORDER: f32 = 1.0;
-const FLUX_CAL_DAY_CELL: f32 = 42.0;
-const FLUX_CAL_WEEKS: i32 = 6;
-const FLUX_CAL_YD_DIM: i32 = 4;
-const FLUX_CAL_DAY_MARGIN: f32 = 1.0;
-const FLUX_CAL_YD_MARGIN: f32 = 9.0;
-const FLUX_CAL_NAV_GLYPH: f32 = 8.0;
+const CAL_BORDER: f32 = 1.0;
+const CAL_DAY_CELL: f32 = 42.0;
+const CAL_WEEKS: i32 = 6;
+const CAL_YD_DIM: i32 = 4;
+const CAL_DAY_MARGIN: f32 = 1.0;
+const CAL_YD_MARGIN: f32 = 9.0;
+const CAL_NAV_GLYPH: f32 = 8.0;
 
 const CAL_SCROLL_S: f64 = 0.25;
 const CAL_WHEEL_IDLE_S: f64 = 0.12;
@@ -48,7 +42,7 @@ const CAL_NEXT: i32 = -4;
 type DateToggleCallback = Rc<dyn Fn(CalendarDate, bool, &mut Window, &mut App)>;
 type DateSelectCallback = Rc<dyn Fn(CalendarDate, &mut Window, &mut App)>;
 
-/// Selection mode matching WinUI 3 `CalendarViewSelectionMode` / `XtkCalendarMode`.
+/// Selection mode matching WinUI 3 `CalendarViewSelectionMode`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum CalendarSelectionMode {
     None,
@@ -117,27 +111,27 @@ fn cal_weekday_h() -> f32 {
 
 #[inline]
 fn cal_desired_size(weeks: i32) -> (f32, f32) {
-    let w = 2.0 * FLUX_CAL_BORDER + 4.0 + 7.0 * FLUX_CAL_DAY_CELL;
-    let h = 2.0 * FLUX_CAL_BORDER
+    let w = 2.0 * CAL_BORDER + 4.0 + 7.0 * CAL_DAY_CELL;
+    let h = 2.0 * CAL_BORDER
         + cal_row_h()
         + 1.0
         + 2.0
         + cal_weekday_h()
         + 2.0
-        + (weeks as f32) * FLUX_CAL_DAY_CELL
+        + (weeks as f32) * CAL_DAY_CELL
         + 2.0;
     (w, h)
 }
 
 fn cal_layout(view: CalView, w: f32, h: f32, dimensions: (i32, i32)) -> CalendarGeom {
     let inner = FRect::new(
-        FLUX_CAL_BORDER,
-        FLUX_CAL_BORDER,
-        (w - 2.0 * FLUX_CAL_BORDER).max(0.0),
-        (h - 2.0 * FLUX_CAL_BORDER).max(0.0),
+        CAL_BORDER,
+        CAL_BORDER,
+        (w - 2.0 * CAL_BORDER).max(0.0),
+        (h - 2.0 * CAL_BORDER).max(0.0),
     );
     let row = cal_row_h();
-    let nav_w = 12.0 + 12.0 + FLUX_CAL_NAV_GLYPH;
+    let nav_w = 12.0 + 12.0 + CAL_NAV_GLYPH;
     let right = inner.x + inner.w;
     let next = FRect::new(right - 7.0 - nav_w, inner.y + 6.0, nav_w, row - 13.0);
     let prev = FRect::new(next.x - 6.0 - nav_w, inner.y + 6.0, nav_w, row - 13.0);
@@ -333,8 +327,8 @@ impl CalendarState {
         Self {
             initialized: false,
             calendar: Default::default(),
-            weeks: FLUX_CAL_WEEKS,
-            year_dims: (FLUX_CAL_YD_DIM, FLUX_CAL_YD_DIM),
+            weeks: CAL_WEEKS,
+            year_dims: (CAL_YD_DIM, CAL_YD_DIM),
             last_display: None,
             last_view: None,
             style: Rc::new(CalendarViewStyle::default()),
@@ -945,8 +939,8 @@ impl CalendarView {
             rules: Default::default(),
             config: Default::default(),
             calendar: Default::default(),
-            weeks: FLUX_CAL_WEEKS,
-            year_dims: (FLUX_CAL_YD_DIM, FLUX_CAL_YD_DIM),
+            weeks: CAL_WEEKS,
+            year_dims: (CAL_YD_DIM, CAL_YD_DIM),
             dates: None,
             display: None,
             view: None,
@@ -1106,7 +1100,6 @@ impl CalendarView {
     }
 
     /// Callback receiving `(date, is_selected)` on every selection change,
-    /// matching `XTK_EVENT_DATE_SELECT`.
     pub fn on_date(
         mut self,
         f: impl Fn(CalendarDate, bool, &mut Window, &mut App) + 'static,
@@ -1321,9 +1314,9 @@ fn paint_cal_view(
             let cell = cal_cell_rect(&g, slot, rowpos);
             let style = &st.style;
             let margin = if view == CalView::Month {
-                style.day_item.margin.unwrap_or(FLUX_CAL_DAY_MARGIN)
+                style.day_item.margin.unwrap_or(CAL_DAY_MARGIN)
             } else {
-                style.month_year_item.margin.unwrap_or(FLUX_CAL_YD_MARGIN)
+                style.month_year_item.margin.unwrap_or(CAL_YD_MARGIN)
             };
             let margin = margin.max(0.).min((cell.w.min(cell.h) * 0.5 - 1.).max(0.));
             let item = scale_rect_around(cell.deflate(margin, margin), pivot_x, pivot_y, scale);
@@ -1755,11 +1748,7 @@ impl RenderOnce for CalendarView {
                             .unwrap_or((desired_w, desired_h));
                         let g = cal_layout(st.view, w, h, st.dims(st.view));
                         let max = st.max_row(st.view);
-                        let row_h = if g.row_h > 0.0 {
-                            g.row_h
-                        } else {
-                            FLUX_CAL_DAY_CELL
-                        };
+                        let row_h = if g.row_h > 0.0 { g.row_h } else { CAL_DAY_CELL };
                         let row = (at - wheel_y * SCROLLBAR_SMALL_CHANGE / row_h).clamp(0.0, max);
                         st.row[st.view as usize] = row;
                         st.scroll.start = -1.0;
@@ -1936,7 +1925,7 @@ impl RenderOnce for CalendarView {
                             bounds,
                             metrics::CORNER_RADIUS,
                             paint_colors.ctrl_stroke_default,
-                            FLUX_CAL_BORDER,
+                            CAL_BORDER,
                             window,
                         );
                         paint_fill_rounded(
@@ -2038,7 +2027,7 @@ impl RenderOnce for CalendarView {
                                     rect,
                                     ox,
                                     oy,
-                                    FLUX_CAL_NAV_GLYPH * nav_scales[(part == CAL_NEXT) as usize],
+                                    CAL_NAV_GLYPH * nav_scales[(part == CAL_NEXT) as usize],
                                     part == CAL_NEXT,
                                     fg,
                                     window,

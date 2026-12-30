@@ -13,8 +13,6 @@ use crate::icon::font_icon;
 use crate::motion::{FluentAnimator, anim_key, cubic_bezier, lerp_color};
 use crate::theme::{ActiveFluentTheme, metrics, rgb_bytes, rgba_bytes};
 
-// Exact WinUI 3 TeachingTip metrics & timings ported from
-// `vendor/fluxent/src/controls/behavior/flux_teaching_tip.c` and `draw/flux_teaching_tip.c`.
 const TIP_CARD_W: f32 = 320.0;
 const TIP_MIN_H: f32 = 40.0;
 const TIP_MAX_H: f32 = 520.0;
@@ -41,7 +39,7 @@ const TIP_CONTRACT_SECS: f64 = 0.200;
 type ClickCallback = Rc<dyn Fn(&mut Window, &mut App)>;
 type CloseReasonCallback = Rc<dyn Fn(TeachingTipCloseReason, &mut Window, &mut App)>;
 
-/// Placement modes matching `FluxTeachingTipPlacement` (`flux_teaching_tip_data.h`).
+/// Placement modes.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum TeachingTipPlacement {
     #[default]
@@ -61,7 +59,7 @@ pub enum TeachingTipPlacement {
     Center,
 }
 
-/// Close reasons matching `FluxTeachingTipCloseReason` (`flux_teaching_tip_data.h`).
+/// Close reasons.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(i32)]
 pub enum TeachingTipCloseReason {
@@ -76,7 +74,7 @@ impl TeachingTipCloseReason {
     }
 }
 
-/// Tail visibility matching `FLUX_TIP_TAIL_*` (`flux_teaching_tip_data.h`).
+/// Tail visibility.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum TeachingTipTailVisibility {
     #[default]
@@ -235,7 +233,7 @@ impl TipAnimEntry {
     }
 }
 
-/// Evaluate TeachingTip expand/contract bezier scale matching `flux_teaching_tip.c:591-603`.
+/// Evaluate TeachingTip expand/contract bezier scale.
 pub(crate) fn eval_tip_scale(
     expand: bool,
     elapsed_secs: f64,
@@ -302,7 +300,7 @@ fn paint_tip_surface(
         point(px(card_x), px(card_y)),
         point(px(card_x + card_w), px(card_y + card_h)),
     );
-    // Soft elevation shadow behind the tip card (`popup_draw_shadow` in `flux_popup.c`).
+    // Soft elevation shadow behind the tip card.
     let shadow_alpha = if is_dark { 0x26 } else { 0x14 };
     for (expand, dy, alpha) in [
         (4.0_f32, 4.0_f32, shadow_alpha / 2),
@@ -333,7 +331,7 @@ fn paint_tip_surface(
         BorderStyle::Solid,
     ));
 
-    // Optional tail triangle matching `tt_rec_tail` (`draw/flux_teaching_tip.c:52-87`).
+    // Optional tail triangle.
     if tail_edge != TailEdge::None {
         let (apex, base_a, base_b) = match tail_edge {
             TailEdge::Top => (
@@ -399,7 +397,7 @@ fn paint_tip_surface(
         }
     }
 
-    // Top 1px inner highlight (`tt_rec_highlight` in `draw/flux_teaching_tip.c:89-111`).
+    // Top 1px inner highlight.
     let hx0 = card_x + TIP_HIGHLIGHT_IN;
     let hx1 = card_x + card_w - TIP_HIGHLIGHT_IN;
     let hy = card_y + TIP_BORDER;
@@ -428,8 +426,6 @@ fn paint_tip_surface(
     }
 }
 
-/// WinUI 3 `TeachingTip` ported 1-to-1 from `vendor/fluxent/src/controls/behavior/flux_teaching_tip.c`
-/// and `vendor/fluxent/src/controls/draw/flux_teaching_tip.c`.
 #[derive(IntoElement)]
 pub struct TeachingTip {
     settings: Option<crate::TemplateSettingsHandle<TeachingTipTemplateSettings>>,
@@ -676,7 +672,7 @@ impl RenderOnce for TeachingTip {
         let has_close_btn = self.close_text.is_some() || self.close_content.is_some();
         let shows_x = !has_close_btn && !self.light_dismiss;
 
-        // Exact layout calculation (`tip_layout` in `flux_teaching_tip.c:168-201`).
+        // Exact layout calculation.
         let inner_w = TIP_CARD_W - 2.0 * TIP_PAD;
         let text_w = inner_w
             - if has_icon {
@@ -878,7 +874,7 @@ impl RenderOnce for TeachingTip {
             return div().into_any_element();
         }
 
-        // Compute origin & tail (`tip_position` + `tip_set_tail` in `flux_teaching_tip.c:384-533`).
+        // Compute origin & tail.
         let viewport = window.viewport_size();
         let win_w = f32::from(viewport.width);
         let win_h = f32::from(viewport.height);
@@ -999,7 +995,7 @@ impl RenderOnce for TeachingTip {
             )
         };
 
-        // Scaled bounding box around `(scale_cx, scale_cy)` matching `tip_apply_scale`.
+        // Scaled bounding box around `(scale_cx, scale_cy)`.
         let draw_x = origin_x + scale_cx * (1.0 - cur_sx);
         let draw_y = origin_y + scale_cy * (1.0 - cur_sy);
         let draw_w = (tip_w * cur_sx).max(1.0);
@@ -1150,7 +1146,7 @@ impl RenderOnce for TeachingTip {
             None
         };
 
-        // Action & Close buttons (`tip_layout_buttons` in `flux_teaching_tip.c:149-160`).
+        // Action & Close buttons.
         let btn_row = if has_action || has_close_btn {
             let mut row = div()
                 .w(px(inner_w))
@@ -1355,7 +1351,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn teaching_tip_expand_and_contract_curves_match_fluxent() {
+    fn teaching_tip_expand_and_contract_curves_follow_spec() {
         let (sx0, sy0, a0) = eval_tip_scale(true, 0.0, (0.01, 0.01), (1.0, 1.0));
         assert!(a0);
         assert!((sx0 - 0.01).abs() < 1e-4);

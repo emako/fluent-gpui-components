@@ -66,7 +66,7 @@ impl TimePicker {
             minute_hint: "minute".into(),
             clock: ClockIdentifier::System,
             minute_increment: 1,
-            width: FLUX_TIME_PICKER_W,
+            width: TIME_PICKER_W,
             enabled: true,
             controlled_open: None,
             overlay: false,
@@ -148,14 +148,14 @@ impl TimePicker {
         self
     }
 
-    /// Step increment for the minute wheel (`1..=59`, `0` = only `00`, matching `flux_time_picker.c`).
+    /// Step increment for the minute wheel.
     pub fn minute_increment(mut self, step: u32) -> Self {
         self.minute_increment = if step < 60 { step } else { 1 };
         self
     }
 
     pub fn width(mut self, width: f32) -> Self {
-        self.width = width.clamp(FLUX_TIME_PICKER_W, 456.0);
+        self.width = width.clamp(TIME_PICKER_W, 456.0);
         self
     }
 
@@ -403,7 +403,7 @@ impl RenderOnce for TimePicker {
             .track_focus(&focus_handle.clone().tab_stop(enabled))
             .relative()
             .w(px(self.width))
-            .h(px(FLUX_PICKER_BUTTON_H))
+            .h(px(PICKER_BUTTON_H))
             .cursor_default()
             .on_hover(move |hov, window, cx| {
                 if !enabled {
@@ -509,16 +509,16 @@ impl RenderOnce for TimePicker {
                 let full_w = f32::from(anchor.size.width)
                     .max(self.width)
                     .min(win_w - 16.0);
-                let full_h = FLUX_PFLY_MAX_H.min(win_h - 16.0);
-                let body_h = (full_h - FLUX_PFLY_ROW_H - 2.0 * FLUX_PFLY_BORDER).max(40.0);
+                let full_h = PFLY_MAX_H.min(win_h - 16.0);
+                let body_h = (full_h - PFLY_ROW_H - 2.0 * PFLY_BORDER).max(40.0);
 
                 let ax = f32::from(anchor.origin.x);
                 let ay = f32::from(anchor.origin.y);
-                let ah = f32::from(anchor.size.height).max(FLUX_PICKER_BUTTON_H);
+                let ah = f32::from(anchor.size.height).max(PICKER_BUTTON_H);
                 let center_y = ay + ah * 0.5;
                 let popup_x = pfly_constrain(ax, full_w, 8.0, win_w - 8.0, false).round();
                 let popup_y = pfly_constrain(
-                    center_y - (FLUX_PFLY_BORDER + body_h * 0.5),
+                    center_y - (PFLY_BORDER + body_h * 0.5),
                     full_h,
                     8.0,
                     win_h - 8.0,
@@ -584,7 +584,7 @@ impl RenderOnce for TimePicker {
                     })
                 };
 
-                let cols = split_columns(&weights, (full_w - 2.0 * FLUX_PFLY_BORDER).max(0.0));
+                let cols = split_columns(&weights, (full_w - 2.0 * PFLY_BORDER).max(0.0));
 
                 let h_sel_idx = if h12 {
                     (draft_h % 12) as usize

@@ -16,8 +16,6 @@ use crate::theme::{ActiveFluentTheme, metrics, rgb_bytes, rgba_bytes};
 
 type Callback = Rc<dyn Fn(&mut Window, &mut App)>;
 
-// Exact WinUI 3 / `vendor/fluxent` TitleBar metrics
-// (`vendor/fluxent/src/controls/data/flux_title_bar_data.h:13-27`).
 pub const TB_HEIGHT: f32 = 32.0;
 pub const TB_TALL_HEIGHT: f32 = 48.0;
 pub const TB_BTN_W: f32 = 40.0;
@@ -43,8 +41,6 @@ pub enum TitleBarHeight {
     Tall,
 }
 
-/// Chooses a title-bar height. An explicit mode wins over header slots.
-/// `None` is the fluxent rule: [`TB_TALL_HEIGHT`] when any slot is present, otherwise [`TB_HEIGHT`].
 pub fn resolve_title_bar_height(
     mode: Option<TitleBarHeight>,
     has_slots: bool,
@@ -247,7 +243,6 @@ mod win32_system_menu {
         }
     }
 
-    /// Mirrors `window_open_system_menu` in `vendor/fluxent/src/window/flux_window.c:850-867`.
     fn open_system_menu_blocking(hwnd: isize, x: i32, y: i32, dark: bool) {
         apply_menu_theme(dark);
         unsafe {
@@ -376,8 +371,6 @@ impl TitleBarStore {
     }
 }
 
-/// Exact gap after `left_header` before the app icon/title matching
-/// `vendor/fluxent/src/controls/data/flux_title_bar_data.h:112`.
 #[inline]
 pub fn titlebar_leading_content_gap(show_back: bool, show_pane_toggle: bool) -> f32 {
     if show_back == show_pane_toggle {
@@ -388,7 +381,7 @@ pub fn titlebar_leading_content_gap(show_back: bool, show_pane_toggle: bool) -> 
 }
 
 /// Computes whether the title/subtitle should collapse into compact mode when a center
-/// content slot is present, matching `titlebar_layout_slots` (`flux_title_bar.c:333-339`).
+/// content slot is present.
 #[inline]
 pub fn titlebar_should_compact_text(
     bar_width: f32,
@@ -465,8 +458,8 @@ fn width_observer(key: u64, slot: u8, refresh: bool) -> AnyElement {
         .into_any_element()
 }
 
-/// WinUI 3 custom `TitleBar` ported 1-to-1 from `vendor/fluxent`
-/// (`flux_title_bar_data.h`, `flux_title_bar.c`, `flux_title_bar_record.c`).
+/// WinUI 3 custom `TitleBar`.
+
 ///
 /// Features:
 /// - Height is [`TitleBarHeight`]: `System` (OS caption), `Compact` (32px), or `Tall` (48px).
@@ -550,9 +543,6 @@ impl TitleBar {
         self
     }
 
-    /// Force [`TitleBarHeight::Tall`] (`48px`) or [`TitleBarHeight::Compact`] (`32px`).
-    /// When omitted, matches C `flux_titlebar_frame`: `48px` whenever any slot is present,
-    /// `32px` otherwise.
     pub fn tall(self, tall: bool) -> Self {
         self.height(if tall {
             TitleBarHeight::Tall
@@ -604,13 +594,13 @@ impl TitleBar {
         self
     }
 
-    /// Left header slot (`XTK_TITLE_BAR_SLOT_LEFT_HEADER`), placed right after Back/Pane buttons.
+    /// Left header slot, placed right after Back/Pane buttons.
     pub fn left_header(mut self, el: impl IntoElement) -> Self {
         self.left_header_slot = Some(el.into_any_element());
         self
     }
 
-    /// Center content slot (`XTK_TITLE_BAR_SLOT_CONTENT`), centered in the available title-bar band.
+    /// Center content slot, centered in the available title-bar band.
     pub fn content(mut self, el: impl IntoElement) -> Self {
         self.center_slot = Some(el.into_any_element());
         self
@@ -622,7 +612,7 @@ impl TitleBar {
         self
     }
 
-    /// Right header slot (`XTK_TITLE_BAR_SLOT_RIGHT_HEADER`), placed `48px` left of the caption buttons.
+    /// Right header slot, placed `48px` left of the caption buttons.
     pub fn right_header(mut self, el: impl IntoElement) -> Self {
         self.right_header_slot = Some(el.into_any_element());
         self
@@ -713,7 +703,7 @@ impl RenderOnce for TitleBar {
             )
         });
 
-        // Compute `compact_text` matching `titlebar_layout_slots` (`flux_title_bar.c:325-349`)
+        // Compute `compact_text`
         let title_w = measure_text_w(window, &self.title, TB_TEXT_SIZE, FontWeight::NORMAL);
         let subtitle_w = self
             .subtitle
@@ -967,7 +957,6 @@ impl RenderOnce for TitleBar {
             );
         }
 
-        // Exact WinUI 3 / fluxent gap (`14px` if back == toggle, `2px` otherwise) + icon + title
         let leading_gap = titlebar_leading_content_gap(self.show_back, self.show_pane_toggle);
         let mut brand = apply_drag_area(
             div()
@@ -1133,7 +1122,7 @@ impl RenderOnce for TitleBar {
                 colors.text_primary
             };
 
-            // Minimize caption button (`flux_title_bar_record.c:85-120`)
+            // Minimize caption button
             let min_id = ElementId::Name(format!("{id_str}-min").into());
             let min_key = anim_key(&min_id);
             let (min_h, min_p) = control_hover_press(min_key, cx);
@@ -1152,7 +1141,7 @@ impl RenderOnce for TitleBar {
             let min_fg_key = anim_key(&ElementId::Name(format!("{id_str}-min-fg").into()));
             let (min_anim_bg, min_anim_fg) =
                 step_tb_colors(min_key, min_fg_key, min_bg, min_fg, window, cx);
-            // Caption rects are the full title-bar height (`flux_titlebar_layout`: `b->h`).
+            // Caption rects are the full title-bar height.
             // Min/Close are wrapped in a tooltip host with indefinite height, so `h_full()`
             // resolves to the glyph line box (~11.5px) instead of the bar.
             let min_btn = div()
@@ -1360,7 +1349,7 @@ mod tests {
     }
 
     #[test]
-    fn titlebar_metrics_match_fluxent() {
+    fn titlebar_metrics_follow_spec() {
         assert_eq!(TB_HEIGHT, 32.0);
         assert_eq!(TB_TALL_HEIGHT, 48.0);
         assert_eq!(TB_BTN_W, 40.0);
@@ -1374,7 +1363,7 @@ mod tests {
     }
 
     #[test]
-    fn leading_content_gap_matches_flux_titlebar_layout() {
+    fn leading_content_gap_follows_spec() {
         assert_eq!(titlebar_leading_content_gap(false, false), 14.0);
         assert_eq!(titlebar_leading_content_gap(true, true), 14.0);
         assert_eq!(titlebar_leading_content_gap(true, false), 2.0);

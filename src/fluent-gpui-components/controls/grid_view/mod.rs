@@ -40,11 +40,6 @@ enum GridNav {
     Edge,
 }
 
-/// Flat row geometry for a uniform or grouped grid.
-///
-/// Row indices match `flux_list_group.c`: ungrouped rows are item indices; grouped
-/// rows interleave one header slot in front of each group's items. Lines are the
-/// wrapped horizontal bands (a header always occupies a line of its own).
 struct GridGeom {
     cols: i32,
     item_h: f32,
@@ -59,7 +54,7 @@ struct GridGeom {
 struct GridSticky {
     group: usize,
     row: i32,
-    /// Content Y where the stuck header is drawn (`flux_list_stick`).
+    /// Content Y where the stuck header is drawn.
     content_y: f32,
     content_bottom: f32,
 }
@@ -632,12 +627,6 @@ fn grid_stroke_overlay(thickness: f32, color: Hsla, radius: f32) -> AnyElement {
     frame.into_any_element()
 }
 
-/// WinUI 3 `GridView`: virtualized uniform cells, auto-fit columns, 2D arrow
-/// navigation, accent selection ring, and sticky group headers.
-///
-/// Ported from `vendor/fluxent` `flux_list_view.c`, `flux_list_group.c`, and
-/// `list_rec_grid_cell` in `flux_adv_record.c`. The gallery page is the
-/// 10,000-cell host plus the grouped sticky-header sample.
 #[derive(IntoElement)]
 pub struct GridView {
     presenter: Presenter,
@@ -756,7 +745,7 @@ impl GridView {
     }
 
     /// Uniform cell slot size. The painted cell is 4px inset on the right and
-    /// bottom, matching `list_item_apply_chrome` for grid items.
+    /// bottom.
     pub fn item_size(mut self, width: f32, height: f32) -> Self {
         self.spec.item_w = width.max(1.0);
         self.spec.item_h = height.max(1.0);

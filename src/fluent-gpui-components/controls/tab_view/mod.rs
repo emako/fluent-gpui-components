@@ -35,8 +35,6 @@ pub struct TabDragEvent {
 type TabDragCallback = Rc<dyn Fn(TabDragEvent, &mut Window, &mut App)>;
 type MoveCallback = Rc<dyn Fn(usize, usize, &mut Window, &mut App)>;
 
-// Exact WinUI 3 / `vendor/fluxent` TabView constants
-// (`flux_control_draw.h:253-283`, `flux_tab_view.c:25-31`).
 const TAB_STRIP_TOP_PAD: f32 = 8.0;
 const TAB_MIN_H: f32 = 32.0;
 const TAB_STRIP_H: f32 = TAB_STRIP_TOP_PAD + TAB_MIN_H; // 40.0
@@ -77,7 +75,7 @@ const TAB_REPEAT_DELAY_SECS: f64 = 0.400;
 const TAB_REPEAT_INTERVAL_SECS: f64 = 0.100;
 const TAB_DRAG_THRESHOLD: f32 = 4.0;
 
-/// Tab width mode matching `FluxTabWidthMode` (`flux_tab_view_data.h:33-38`).
+/// Tab width mode.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum TabWidthMode {
     #[default]
@@ -86,7 +84,7 @@ pub enum TabWidthMode {
     Compact,
 }
 
-/// Close button overlay visibility mode matching `FluxTabCloseOverlayMode` (`flux_tab_view_data.h:26-31`).
+/// Close button overlay visibility mode.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum TabCloseOverlayMode {
     #[default]
@@ -181,7 +179,7 @@ struct TabViewState {
     width_update_deferred: bool,
     selected_last: Option<usize>,
 
-    // Drag reorder state (`flux_tab_view.c:484-552`)
+    // Drag reorder state
     drag_orig_idx: Option<usize>,
     drag_order: Vec<usize>,
     drag_active: bool,
@@ -189,7 +187,7 @@ struct TabViewState {
     drag_press_y: f32,
     drag_dx: f32,
 
-    // Overflow horizontal scroll state (`flux_tab_view.c:435-470, 687-711`)
+    // Overflow horizontal scroll state
     scroll_visible: bool,
     scroll_x: f32,
     scroll_from: f32,
@@ -259,7 +257,7 @@ impl TabViewState {
             return;
         }
 
-        // Prefix match => single new tab appended (`tv_items_prefix` in `flux_tab_view.c:1155-1182`).
+        // Prefix match => single new tab appended.
         let is_append = self.slots.len() + 1 == tabs.len()
             && self.slots.iter().zip(tabs).all(|(s, t)| s.matches(t));
 
@@ -658,9 +656,6 @@ impl TabViewStore {
     }
 }
 
-/// Exact port of `xtk_tab_selected_path` (`vendor/fluxent/src/render/flux_dl_replay.c:513-554`):
-/// Draws the WinUI 3 selected tab silhouette with `8px` top corners and `4px` bottom outward flares
-/// (`solid_background_tertiary` fill + clipped `1px` `card_stroke_default` top/side outline).
 fn paint_selected_tab_chrome(
     bounds: Bounds<Pixels>,
     fill: Hsla,
@@ -716,8 +711,7 @@ fn paint_selected_tab_chrome(
         window.paint_path(path, fill);
     }
 
-    // Clipped top/left/right 1px outline matching `tab_rec_selected_outline`
-    // (`flux_tab_view_record.c:86-92`).
+    // Clipped top/left/right 1px outline
     let clip = Bounds::from_corners(
         point(px(x0 - 1.0), px(y0)),
         point(px(x1 + 1.0), px(y1 - TAB_FLARE)),
@@ -749,15 +743,6 @@ fn paint_selected_tab_chrome(
     });
 }
 
-/// WinUI 3 `TabView` ported 1:1 from `vendor/fluxent/src/controls/behavior/flux_tab_view.c`,
-/// `flux_tab_view_record.c`, and `flux_dl_replay.c`:
-/// - `40px` transparent tab strip + `32px` tabs + `solid_background_tertiary` content area with `1px` seam
-/// - Exact WinUI 3 selected tab silhouette with `8px` top corners and `4px` outward bottom flares
-/// - `166ms` OutCubic close collapse animation with `defer_width_update` while pointer remains in strip
-/// - `250ms` OutCubic width transitions on tab add / remove / compact select
-/// - Native drag-to-reorder with `250ms` OutCubic neighbor slide animation (`on_move`)
-/// - Automatic overflow scroll buttons (`<` / `>`) with `400ms` repeat delay + `100ms` interval + `250ms` smooth scroll
-/// - Middle-click close, `Ctrl+Tab` / `Ctrl+Shift+Tab`, `Ctrl+F4`, `Left` / `Right` / `Home` / `End`
 #[derive(IntoElement)]
 pub struct TabView {
     handle: Option<TabViewHandle>,
@@ -1016,7 +1001,6 @@ impl TabView {
     }
 }
 
-/// Exact port of `tv_measure_width` (`flux_tab_view.c:181-192`).
 fn measure_tab_width(window: &Window, tab: &TabItem) -> f32 {
     let mut w = TAB_PAD_L
         + if tab.closable {
@@ -1327,7 +1311,6 @@ impl RenderOnce for TabView {
             let show_sep =
                 !is_sel && !hovered && !pressed && !is_dragged && !next_hot && !is_closing;
 
-            // Exact `tab_item_fg` (`flux_tab_view_record.c:160-166`)
             let fg = if pressed && !is_sel {
                 text_tertiary
             } else if !is_sel && !hovered && !pressed {
@@ -1696,7 +1679,7 @@ impl RenderOnce for TabView {
                     FluentAnimator::schedule_frame(window, cx);
                 }
             })
-            // Measure strip width + paint bottom seam line behind tabs (`flux_rec_tabs`).
+            // Measure strip width + paint bottom seam line behind tabs.
             .child(
                 div().absolute().inset_0().child(
                     canvas(
@@ -1977,7 +1960,6 @@ impl RenderOnce for TabView {
                     if !reorderable {
                         return true;
                     }
-                    // Exact `tv_drag_reorder_step` (`flux_tab_view.c:491-507`)
                     loop {
                         let Some(pos) = st.drag_order.iter().position(|&i| i == orig) else {
                             break;
@@ -2128,7 +2110,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn tab_mode_width_matches_flux_tab_view_c() {
+    fn tab_mode_width_uses_expected_layout() {
         assert!(
             (TabViewState::mode_width(TabWidthMode::Equal, 140.0, 200.0, false) - 200.0).abs()
                 < 0.01

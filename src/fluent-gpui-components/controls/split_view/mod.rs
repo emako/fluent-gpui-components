@@ -11,8 +11,6 @@ use crate::theme::{ActiveFluentTheme, ContrastColors, rgba_u32};
 
 type BoolCallback = Rc<dyn Fn(bool, &mut Window, &mut App)>;
 
-// Exact defaults from `vendor/fluxent/src/controls/data/flux_split_view_data.h`
-// and `vendor/fluxent/src/controls/behavior/flux_split_view.c`.
 const SPLITVIEW_DEFAULT_OPEN_LEN: f32 = 320.0;
 const SPLITVIEW_DEFAULT_COMPACT_LEN: f32 = 48.0;
 const SPLITVIEW_OVERLAY_OPEN_SECS: f64 = 0.350;
@@ -20,7 +18,7 @@ const SPLITVIEW_OVERLAY_CLOSE_SECS: f64 = 0.120;
 const SPLITVIEW_INLINE_OPEN_SECS: f64 = 0.200;
 const SPLITVIEW_INLINE_CLOSE_SECS: f64 = 0.100;
 
-/// WinUI 3 `SplitView` display mode matching `FluxSplitViewDisplayMode` / `oxent::SplitViewDisplayMode`.
+/// WinUI 3 `SplitView` display mode.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum SplitViewDisplayMode {
     #[default]
@@ -48,7 +46,7 @@ impl SplitViewDisplayMode {
     }
 }
 
-/// WinUI 3 `SplitView` pane placement matching `FluxSplitViewPanePlacement`.
+/// WinUI 3 `SplitView` pane placement.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum SplitViewPlacement {
     #[default]
@@ -97,7 +95,6 @@ pub(crate) struct SplitViewGeometry {
     pub pane_tx: f32,
 }
 
-/// Exact port of `split_geometry` + `split_apply_anim` (`vendor/fluxent/src/controls/behavior/flux_split_view.c:145-224`).
 pub(crate) fn compute_split_geometry(
     mode: SplitViewDisplayMode,
     placement: SplitViewPlacement,
@@ -164,7 +161,6 @@ pub(crate) fn compute_split_geometry(
     }
 }
 
-/// Exact port of `split_anim_step` (`vendor/fluxent/src/controls/behavior/flux_split_view.c:226-244`).
 pub(crate) fn eval_split_anim(
     elapsed_secs: f64,
     mode: SplitViewDisplayMode,
@@ -213,12 +209,6 @@ impl SplitViewTemplateSettings {
         -self.open_pane_length_minus_compact_length
     }
 }
-/// WinUI 3 `SplitView` with geometry based on Fluxent's `flux_split_view.c`.
-/// - Overlay / CompactOverlay: `350ms` open / `120ms` close, `cubic-bezier(0.1, 0.9, 0.2, 1.0)`
-/// - Inline / CompactInline: `200ms` open / `100ms` close, `cubic-bezier(0.0, 0.35, 0.15, 1.0)`
-/// - Exact slide transforms for non-compact modes & smooth width transitions for compact modes
-/// - Overlay light-dismiss on outside click or Escape (`on_open(false)`)
-/// - Overlay uses the WinUI pane brush and a transparent light-dismiss layer by default.
 #[derive(IntoElement)]
 pub struct SplitView {
     settings: Option<crate::TemplateSettingsHandle<SplitViewTemplateSettings>>,
@@ -487,7 +477,7 @@ impl RenderOnce for SplitView {
         });
         let on_dismiss_click = on_dismiss_key.clone();
 
-        // Content layer (matches `flux_splitbody_init`: positioned at `content_x + content_tx`).
+        // Content layer.
         let mut content_el = div()
             .id(ElementId::Name(format!("{id_str}-body").into()))
             .absolute()
@@ -535,7 +525,7 @@ impl RenderOnce for SplitView {
                 ));
         }
         let pane_el = (geom.pane_w > 0.5).then(|| {
-            // Inner child stays at full `open_w`, aligned Start (Left) or End (Right) (`flux_split_view.c:179-184`).
+            // Inner child stays at full `open_w`, aligned Start (Left) or End (Right).
             let inner = div()
                 .w(px(geom.open_w))
                 .h_full()
@@ -683,7 +673,7 @@ mod tests {
     }
 
     #[test]
-    fn split_view_geometry_matches_flux_split_view_c() {
+    fn split_view_geometry_uses_expected_layout() {
         // Inline Left open: content pushed right by open_len
         let g = compute_split_geometry(
             SplitViewDisplayMode::Inline,

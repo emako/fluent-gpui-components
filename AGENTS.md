@@ -1,29 +1,9 @@
 # Fluent GPUI Workspace Guide
 
-This workspace hosts the pure-Rust GPUI Fluent Design (WinUI 3) component library (`fluent-gpui-components`) and its interactive showcase (`fluent-gpui-gallery`), refactored from the Project Xent vendor repositories under `vendor/` (`fluxent`, `oxent`, `cwinrt`, `xent-core`, `xent-kit`). `vendor/microsoft-ui-xaml` is the WinUI 3 source submodule. `vendor/community-toolkit-windows` is the Windows Community Toolkit Gallery source, including its nested `tooling` submodule.
+This workspace hosts the pure-Rust GPUI Fluent Design (WinUI 3) component library (`fluent-gpui-components`) and its interactive showcase (`fluent-gpui-gallery`). `vendor/microsoft-ui-xaml` is the WinUI 3 source submodule. `vendor/community-toolkit-windows` is the Windows Community Toolkit Gallery source, including its nested `tooling` submodule.
 
 ## Upstream Vendor Provenance (Commit SHAs)
 
-- **`vendor/fluxent`** (`https://github.com/Project-Xent/fluxent.git`, fork `https://github.com/emako/fluxent.git`):
-  - Commit SHA: `330985260e9c735ed247e0198edee0d9d5a704de`
-  - Date: `2026-11-30 16:38:55 +0800`
-  - Subject: `fix: include stdlib.h where flux_host_txn.c uses malloc and free`
-- **`vendor/oxent`** (`https://github.com/Project-Xent/oxent.git`, fork `https://github.com/emako/oxent.git`):
-  - Commit SHA: `48ba926ac749d5b2f8b49e89b4122c69305c81db`
-  - Date: `2026-11-30 16:02:28 +0800`
-  - Subject: `feat: on_move for TabView and the SplitView page after the official sample`
-- **`vendor/cwinrt`** (`https://github.com/Project-Xent/cwinrt.git`):
-  - Commit SHA: `85a5e6135f572cd889d58bc9a4592aab7bf7021d`
-  - Date: `2026-11-30 14:00:07 +0800`
-  - Subject: `chore: version 0.4.1`
-- **`vendor/xent-core`** (`https://github.com/Project-Xent/xent-core.git`):
-  - Commit SHA: `7297b90b8528e223e2a40dc1a511193d675f8595`
-  - Date: `2026-11-30 14:00:05 +0800`
-  - Subject: `chore: version 0.4.1`
-- **`vendor/xent-kit`** (`https://github.com/Project-Xent/xent-kit.git`):
-  - Commit SHA: `bc2a38517bd3d0b6b98a84aa5c2063b1f7f6f806`
-  - Date: `2026-11-30 16:02:26 +0800`
-  - Subject: `feat: tab move event and payload`
 - **`vendor/microsoft-ui-xaml`** (`https://github.com/microsoft/microsoft-ui-xaml.git`):
   - Commit SHA: `e07a84fb6b69dd1fb674470dcc767889a8137159`
   - Date: `2026-12-08 10:55:10 -0800`
@@ -34,7 +14,7 @@ This workspace hosts the pure-Rust GPUI Fluent Design (WinUI 3) component librar
   - Subject: `Make TokenizingTextBox and RichSuggestBox items bindable under AOT (#923)`
   - Nested `tooling` (`https://github.com/CommunityToolkit/Tooling-Windows-Submodule.git`): `93c6518ea3a295d08f57c6796f89d3dfd834c23c` (`2026-12-07 11:38:03 -0800`, `Remove MSB4011 suppressions by fixing the duplicate imports (#333)`). The Gallery shell is `tooling/CommunityToolkit.App.Shared` and `tooling/ProjectHeads/AllComponents/Wasdk/CommunityToolkit.App.Wasdk.csproj`. Control samples stay in this repo under `components/`.
 
-See `src/fluent-gpui-components/AGENTS.md` for detailed module mapping, architecture, and sync instructions.
+See `src/fluent-gpui-components/AGENTS.md` for detailed workspace layout and component guidelines.
 
 ## Fluent System Icons font
 
@@ -49,7 +29,7 @@ Pinned source: `https://github.com/microsoft/fluentui-system-icons` commit `a3de
 
 Regular is what `icon.rs` uses (`ic_fluent_*_20_regular`). Filled is loaded alongside it; the Details header sort mark uses the filled caret.
 
-`FLUENT_ICONS` in `src/fluent-gpui-components/icon.rs` is the **complete** Regular 20px set, plus the PascalCase aliases (`flux_icon.h`, caption, caret, weather). Never shrink it back to the `flux_icon.h` subset.
+`FLUENT_ICONS` in `src/fluent-gpui-components/icon.rs` is the **complete** Regular 20px set, plus the PascalCase aliases (including caption, caret and weather). Keep the full set.
 
 When the user asks to update the fluentui-system-icons font, download **only** the Regular and Filled TTF files from the latest commit on `main` into `fonts/`. Do not `git clone` the repository. Do not download css, html, woff, or woff2, and do not commit the JSON.
 
@@ -108,7 +88,7 @@ Workspace crates use rustfmt's Rust Style Guide defaults, pinned in the root `ru
 - `newline_style = "Unix"`
 - 4 spaces, no tabs
 
-`edition = "2024"` in each crate's `Cargo.toml` selects style edition 2024. Do not copy `vendor/oxent/rustfmt.toml` (`max_width = 120`, `use_small_heuristics = "Max"`); that file applies only under `vendor/oxent`.
+`edition = "2024"` in each crate's `Cargo.toml` selects style edition 2024.
 
 After editing `.rs` files, run `cargo fmt --all` from the repository root. Do not hand-wrap to match upstream or vendor style.
 
@@ -123,11 +103,10 @@ After editing `.rs` files, run `cargo fmt --all` from the repository root. Do no
 ## Focus Visual Rules (Do Not Regress)
 
 - **Never draw focus rects on pointer/mouse click** ("white box after clicking" bug):
-  - In WinUI 3 and `vendor/fluxent` (`flux_input_setfocus(..., show_focus_rect)`), `focus_stroke_outer` is pure white (`#FFFFFF`) in Dark mode and dark ink in Light mode, and the focus visual is **keyboard-only** (`focus_visible` / `keyboard_focus`).
+  - In WinUI 3, `focus_stroke_outer` is pure white (`#FFFFFF`) in Dark mode and dark ink in Light mode, and the focus visual is **keyboard-only** (`focus_visible` / `keyboard_focus`).
   - Calling `window.focus(&focus_handle, cx)` on mouse down and then gating the focus border only on `focus.is_focused(window)` causes a white/black border to appear around clicked items.
   - Every focusable collection/item control MUST track a separate `keyboard_focus: bool` flag (like `ListViewStore` and `TreeStore`): clear it to `false` on every mouse down/up, set it to `true` only on keyboard navigation, and render the focus visual only when `focus.is_focused(window) && keyboard_focus`.
 - **GPUI borders stroke inward — expand focus rects outward so they never cover inner chrome (like the 3px selection pill)**:
-  - In `vendor/fluxent` (`flux_rec_focus_rect`), `FLUX_FOCUS_OUTER_PAD = 2px` (`thick = 2px`) and `FLUX_FOCUS_INNER_PAD = 1px` (`thick = 1px`) stroke *outside* the item background `ib`.
   - In GPUI, `.border_2()` + inner `.border_1()` stroke *inward* (total 3px). Placing that overlay at `ib.x` covers a `3px`-wide selection pill at `ib.x` completely. Always outset the focus overlay by `3px` outside `ib` so it sits around `ib` and never obscures the pill or content.
 
 ## Fluent Selection Visual Rules (Do Not Regress)

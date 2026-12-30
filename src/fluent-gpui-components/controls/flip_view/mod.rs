@@ -91,14 +91,6 @@ impl FlipViewStore {
     }
 }
 
-/// WinUI 3 `FlipView` carousel ported 1:1 from
-/// `vendor/fluxent/src/controls/behavior/flux_flip_view.c` and
-/// `vendor/fluxent/src/controls/draw/flux_flip_view.c`:
-/// - 350ms cubic ease-out (`1 - (1 - t)^3`) sliding transition for adjacent pages,
-///   instant jump for non-adjacent pages (matching `flip_go`).
-/// - Hover / 3s-activity overlay navigation arrows (`16x38px`, `1px` edge margin,
-///   `CaretSolid` `8px`/`7px` pressed glyph, no border, hidden at boundary).
-/// - 200ms direction-gated mouse wheel flipping and keyboard arrow/Home/End navigation.
 #[derive(IntoElement)]
 pub struct FlipView {
     accessible_name: Option<gpui::SharedString>,
@@ -501,7 +493,7 @@ impl RenderOnce for FlipView {
             });
         }
 
-        // Mouse wheel flipping with 200ms same-direction gate (flux_flip_handle_wheel).
+        // Mouse wheel flipping with 200ms same-direction gate.
         if let Some(ref cb) = on_change {
             let cb_wheel = cb.clone();
             root = root.on_scroll(move |ev: &ScrollEvent, w, cx| {

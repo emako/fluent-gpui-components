@@ -14,7 +14,7 @@ use crate::theme::ActiveFluentTheme;
 
 type ClickCallback = Rc<dyn Fn(&mut Window, &mut App)>;
 
-/// Pull axis matching `FluxPullDirection` (`flux_refresh_internal.h`).
+/// Pull axis.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum PullDirection {
     #[default]
@@ -591,15 +591,6 @@ impl RefreshDeferral {
 }
 type Requested = Rc<dyn Fn(&RefreshRequest, &mut Window, &mut App)>;
 
-/// WinUI 3 `RefreshContainer` / `PullToRefresh`.
-///
-/// Ported from `vendor/fluxent`:
-/// - `src/controls/behavior/flux_refresh.c` (idle / peeking / interacting / pending / refreshing,
-///   100ms linear settle, 300ms threshold pop, 500ms spin)
-/// - `src/controls/draw/flux_container_record.c` (`flux_rec_refresh_overlay`: parallax 0.5,
-///   indicator travels with the pull, opacity 0.4 until peeking / pending / refreshing)
-/// - `src/input/flux_input_scroll.c` (mouse pull only once the linked scroll is already on the
-///   pull edge, after a 10px drag)
 #[derive(IntoElement)]
 pub struct RefreshContainer {
     id: ElementId,
@@ -992,7 +983,7 @@ mod refresh_tests {
     }
 
     #[test]
-    fn armed_transitions_match_flux_refresh() {
+    fn armed_transitions_follow_spec() {
         let thr = 0.8;
         assert_eq!(
             refresh_armed_next(RefreshState::Idle, 0.0, true, thr),
@@ -1033,7 +1024,7 @@ mod refresh_tests {
     }
 
     #[test]
-    fn pull_offset_threshold_and_overpull_match_flux_refresh() {
+    fn pull_offset_threshold_and_overpull_follow_spec() {
         assert_eq!(refresh_offset_sign(PullDirection::TopToBottom), 1.0);
         assert_eq!(refresh_offset_sign(PullDirection::BottomToTop), -1.0);
         assert_eq!(
@@ -1069,7 +1060,7 @@ mod refresh_tests {
     }
 
     #[test]
-    fn glyph_motion_matches_flux_snap_refresh() {
+    fn glyph_motion_follows_spec() {
         assert!((refresh_pop_scale(0.0) - 1.0).abs() < 0.001);
         assert!((refresh_pop_scale(0.5) - 1.5).abs() < 0.001);
         assert!((refresh_pop_scale(1.0) - 1.0).abs() < 0.001);

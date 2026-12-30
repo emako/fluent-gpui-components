@@ -6,17 +6,13 @@ use gpui::{
     App, Bounds, ElementId, Global, Hsla, Pixels, Rgba, ScrollHandle, Window, WindowId, point, px,
 };
 
-/// Exact WinUI 3 animation durations (seconds) ported from `vendor/fluxent/src/render/flux_anim.h`.
+/// Exact WinUI 3 animation durations (seconds).
 pub const ANIM_FAST_SECS: f64 = 0.083;
 pub const ANIM_PRESS_SECS: f64 = 0.110;
 pub const ANIM_NORMAL_SECS: f64 = 0.167;
 pub const ANIM_SLOW_SECS: f64 = 0.250;
 pub const ANIM_EPS: f32 = 0.001;
 
-/// Exact WinUI 3 smooth scroll & overlay scrollbar constants ported from
-/// `vendor/fluxent/src/controls/behavior/flux_scroll_viewer.c`,
-/// `vendor/fluxent/src/controls/draw/flux_scroll.c`, and
-/// `vendor/fluxent/src/render/flux_scroll_geom.h`.
 pub const SCROLL_WHEEL_DURATION_SECS: f64 = 0.160;
 pub const SCROLL_ACTIVITY_HOLD_SECS: f64 = 0.6;
 pub const SCROLL_ACTIVITY_FADE_SECS: f64 = 0.4;
@@ -24,7 +20,7 @@ pub const SCROLL_EXPANSION_RATE: f32 = 16.0;
 pub const SCROLL_EDGE_HOVER_PX: f32 = 24.0;
 pub const SCROLLBAR_SMALL_CHANGE: f32 = 48.0;
 
-/// WinUI 3 standard cubic-bezier control points matching `vendor/fluxent`.
+/// WinUI 3 standard cubic-bezier control points.
 pub mod curves {
     /// Fluent Decelerate / ControlFastOutSlowIn: `(0.1, 0.9, 0.2, 1.0)`.
     pub const DECELERATE: (f32, f32, f32, f32) = (0.1, 0.9, 0.2, 1.0);
@@ -42,7 +38,7 @@ pub mod curves {
     pub const RING_EASE: (f32, f32, f32, f32) = (0.167, 0.167, 0.833, 0.833);
 }
 
-/// Bitmask for implicit property transitions, matching `FluxMotionPropMask`.
+/// Bitmask for implicit property transitions.
 pub mod prop_mask {
     pub const OPACITY: u32 = 1 << 0;
     pub const TRANSLATE_X: u32 = 1 << 1;
@@ -58,7 +54,6 @@ pub mod prop_mask {
     pub const ALL: u32 = 0x1FF;
 }
 
-/// Ported from `FluxThemeTransitionKind`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ThemeTransitionKind {
     #[default]
@@ -70,7 +65,6 @@ pub enum ThemeTransitionKind {
     Popup,
 }
 
-/// Ported from `FluxNavTransitionKind`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum NavTransitionKind {
     #[default]
@@ -82,7 +76,6 @@ pub enum NavTransitionKind {
     Suppress,
 }
 
-/// Ported from `FluxConnectedKind`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ConnectedKind {
     #[default]
@@ -92,7 +85,6 @@ pub enum ConnectedKind {
 }
 
 /// Query OS reduced-motion setting (`SPI_GETCLIENTAREAANIMATION` on Windows),
-/// matching `vendor/fluxent/src/theme/flux_theme_manager.c::theme_query_system_animations`.
 pub fn query_system_animations_enabled() -> bool {
     #[cfg(target_os = "windows")]
     {
@@ -123,7 +115,7 @@ pub fn query_system_animations_enabled() -> bool {
     }
 }
 
-/// Reduced-motion override matching `flux_set_animations_override`.
+/// Reduced-motion override.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ReducedMotionOverride {
     #[default]
@@ -168,7 +160,6 @@ pub fn ease_out_cubic(t: f32) -> f32 {
     1.0 - u * u * u
 }
 
-/// Exact sRGB <-> linear-space premultiplied color interpolation from `flux_anim.h`.
 #[inline]
 fn srgb_to_linear(c: f32) -> f32 {
     if c <= 0.04045 {
@@ -187,7 +178,7 @@ fn linear_to_srgb(c: f32) -> f32 {
     }
 }
 
-/// Premultiplied linear-space sRGB interpolation matching `flux_anim_lerp_color`.
+/// Premultiplied linear-space sRGB interpolation.
 pub fn lerp_color(a: Hsla, b: Hsla, t: f32) -> Hsla {
     if t <= 0.0 {
         return a;
@@ -210,7 +201,7 @@ pub fn lerp_color(a: Hsla, b: Hsla, t: f32) -> Hsla {
     })
 }
 
-/// Evaluate cubic Bezier curve at `x in [0, 1]`, matching `flux_cubic_bezier`.
+/// Evaluate cubic Bezier curve at `x in [0, 1]`.
 pub fn cubic_bezier(x: f32, x1: f32, y1: f32, x2: f32, y2: f32) -> f32 {
     if x <= 0.0 {
         return 0.0;
@@ -236,7 +227,6 @@ pub fn cubic_bezier(x: f32, x1: f32, y1: f32, x2: f32, y2: f32) -> f32 {
     3.0 * u * u * t * y1 + 3.0 * u * t * t * y2 + t * t * t
 }
 
-/// Ported from `flux_motion_exp_in`.
 pub fn exp_in(t: f32, exponent: f32) -> f32 {
     if t <= 0.0 {
         return 0.0;
@@ -250,7 +240,6 @@ pub fn exp_in(t: f32, exponent: f32) -> f32 {
     ((exponent * t).exp() - 1.0) / (exponent.exp() - 1.0)
 }
 
-/// Ported from `flux_motion_exp_out`.
 pub fn exp_out(t: f32, exponent: f32) -> f32 {
     if t <= 0.0 {
         return 0.0;
@@ -261,7 +250,6 @@ pub fn exp_out(t: f32, exponent: f32) -> f32 {
     1.0 - exp_in(1.0 - t, exponent)
 }
 
-/// Ported from `flux_motion_seg`.
 pub fn motion_seg(elapsed: f64, begin: f64, dur: f64, x1: f32, y1: f32, x2: f32, y2: f32) -> f32 {
     if elapsed <= begin {
         return 0.0;
@@ -293,7 +281,7 @@ impl Easing {
     }
 }
 
-/// Scalar tween ported from `FluxTween` / `FluxMotionTween`.
+/// Scalar tween.
 #[derive(Clone, Debug)]
 pub struct MotionTween {
     pub initialized: bool,
@@ -359,7 +347,6 @@ impl MotionTween {
         true
     }
 
-    /// Exact port of `flux_tween_update`: updates target on change, advances to `now`, returns `(value, active)`.
     pub fn update(
         &mut self,
         new_target: f32,
@@ -392,7 +379,7 @@ impl MotionTween {
     }
 }
 
-/// Linear-sRGB color tween ported from `FluxColorTween`.
+/// Linear-sRGB color tween.
 #[derive(Clone, Debug)]
 pub struct ColorTween {
     pub initialized: bool,
@@ -468,7 +455,7 @@ impl ColorTween {
     }
 }
 
-/// 4-channel state animation matching `FluxRecStateAnim` (`hover`, `press`, `focus`, `check`).
+/// 4-channel state animation.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct StateAnimValues {
     pub hover: f32,
@@ -478,7 +465,6 @@ pub struct StateAnimValues {
     pub active: bool,
 }
 
-/// Exact port of `vendor/fluxent/src/controls/draw/flux_animated_chevron.c`!
 pub mod chevron {
     use super::{cubic_bezier, lerpf};
 
@@ -1210,7 +1196,6 @@ pub mod chevron {
         ]
     }
 
-    /// Exact ComboBox chevron vertical bounce offset from `flux_animated_chevron.c`.
     pub fn down_bounce_offset(frame: f32) -> f32 {
         let raw = if frame < 10.0 {
             let t = (frame / 9.0).min(1.0);
@@ -1225,7 +1210,7 @@ pub mod chevron {
     }
 }
 
-/// Per-control cached animation state matching `FluxCacheEntry`.
+/// Per-control cached animation state.
 #[derive(Clone, Debug, Default)]
 pub struct ControlAnimCache {
     pub hovered: bool,
@@ -1255,9 +1240,6 @@ pub struct ControlAnimCache {
     pub caret_blink_timer_scheduled: bool,
 }
 
-/// Exact port of `flux_nav_view.c` elastic stretch-and-snap indicator pill (`NAV_IND_MS = 600ms`).
-/// Tracks exact pixel `y` coordinates + `selected_id` so separators, headers, and group expand/collapse
-/// never drift the pill away from the selected row.
 #[derive(Clone, Debug, Default)]
 pub struct NavIndicatorAnim {
     pub initialized: bool,
@@ -1352,7 +1334,6 @@ impl NavIndicatorAnim {
     }
 
     fn sample_bounds(&self, pill_len: f32, now: f64) -> (f32, f32) {
-        // Exact WinUI 3 elastic stretch-and-snap formula from `flux_nav_view.c::nav_same_level_frame`:
         let t = ((now - self.start_time) / Self::DURATION).clamp(0.0, 1.0) as f32;
         let stretch = 1.0 / 3.0;
         let forward = self.current_y >= self.prev_y;
@@ -1378,7 +1359,7 @@ impl NavIndicatorAnim {
     }
 }
 
-/// Indicator placement matching `FluxNavItemPlace` (`flux_nav_view_data.h:62-67`) plus
+/// Indicator placement.
 /// separate tracking for Left main list vs Footer so cross-container stretches work cleanly.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NavIndicatorPlace {
@@ -1387,8 +1368,7 @@ pub enum NavIndicatorPlace {
     Top,
 }
 
-/// Real laid-out pill anchor collected during GPUI prepaint, matching `FluxNavIndicator`
-/// (`flux_nav_view.c::nav_indicator_at`).
+/// Real laid-out pill anchor collected during GPUI prepaint.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct NavIndicatorAnchor {
     pub item_id: usize,
@@ -1400,8 +1380,7 @@ pub struct NavIndicatorAnchor {
     pub extent: f32,
 }
 
-/// Per-item indicator transform matching `FluxNavIndicatorFrame`
-/// (`flux_nav_view_data.h:103-109` & `flux_nav_view.c::flux_nav_indicator_frame`).
+/// Per-item indicator transform.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct NavIndicatorFrame {
     pub scale: f32,
@@ -1411,13 +1390,6 @@ pub struct NavIndicatorFrame {
     pub visible: bool,
 }
 
-/// Adapted from `vendor/fluxent/src/controls/behavior/flux_nav_view.c` layout-driven
-/// indicator tracker (`nav_indicator_tick`, `nav_indicator_transition`,
-/// `nav_same_level_frame`, `nav_cross_level_frame`).
-///
-/// Instead of estimating row `y` positions by summing hardcoded heights (which drifts on
-/// fractional DPI scales like 125%/150% due to Taffy pixel snapping), each item records its
-/// actual laid-out `Bounds` during `prepaint` and paints its own pill in `paint`.
 #[derive(Clone, Debug, Default)]
 pub struct NavIndicatorTracker {
     pub indicator: Option<NavIndicatorAnchor>,
@@ -1473,8 +1445,6 @@ impl NavIndicatorTracker {
             .unwrap_or(old)
     }
 
-    /// Resolve the transition state once per frame after all items have prepainted.
-    /// Mirrors `flux_nav_view.c::nav_indicator_tick` & `nav_indicator_transition`.
     pub fn resolve_frame(&mut self, now: f64, animate: bool) {
         if self.resolved_seq == self.frame_seq {
             return;
@@ -1527,7 +1497,7 @@ impl NavIndicatorTracker {
         self.indicator = next;
     }
 
-    /// Sample the indicator transform for a single item (`flux_nav_view.c::flux_nav_indicator_frame`).
+    /// Sample the indicator transform for a single item.
     pub fn sample_item(
         &self,
         item_id: usize,
@@ -1633,7 +1603,6 @@ impl NavIndicatorTracker {
     }
 
     fn cross_level_frame(&self, outgoing: bool, t: f32) -> NavIndicatorFrame {
-        // Exact port of `flux_nav_view.c::nav_cross_level_frame`
         let anchor = if outgoing {
             self.outgoing
         } else {
@@ -1659,7 +1628,6 @@ impl NavIndicatorTracker {
     }
 }
 
-/// Exact port of `flux_motion_implicit.c` (mid-flight retargetable implicit property transitions).
 #[derive(Clone, Debug)]
 pub struct ImplicitTarget {
     pub opacity: f32,
@@ -1791,7 +1759,6 @@ impl ImplicitMotionState {
     }
 }
 
-/// Exact port of `flux_motion_frame.c` (all 6 WinUI 3 Frame NavigationTransitionInfo kinds & Back direction).
 #[derive(Clone, Copy, Debug)]
 pub struct FramePose {
     pub opacity: f32,
@@ -2032,7 +1999,6 @@ impl FrameTransitionState {
     }
 }
 
-/// Exact port of `flux_motion_connected.c` (Gravity parabolic dip + dynamic elevation shadow, Direct, Basic).
 #[derive(Clone, Copy, Debug)]
 pub struct ConnectedRect {
     pub x: f32,
@@ -2042,7 +2008,6 @@ pub struct ConnectedRect {
 }
 
 /// Interpolated pose for a coordinated element flying alongside a connected hero,
-/// matching `flux_motion_connected.c::resolve_flight_coords` + `collect_coords_for_flight`.
 #[derive(Clone, Copy, Debug)]
 pub struct ConnectedCoordPose {
     pub x: f32,
@@ -2066,7 +2031,6 @@ pub struct ConnectedFlightSample {
 
 impl ConnectedFlightSample {
     /// Compute the exact coordinated-element pose for a target rect `coord_dst`,
-    /// ported 1:1 from `flux_motion_connected.c::resolve_flight_coords` & `collect_coords_for_flight`.
     pub fn coord_pose(&self, coord_dst: ConnectedRect) -> ConnectedCoordPose {
         if !self.active
             || self.dst.w <= 0.0
@@ -2204,7 +2168,6 @@ impl ConnectedFlightState {
             cubic_bezier(lin, 0.8, 0.0, 0.2, 1.0)
         };
 
-        // Exact `eval_gravity_dip` + `uniform_scale` check from `flux_motion_connected.c:50-69, 331`.
         let uniform_scale = (src.w - dst.w).abs() < 1.0 && (src.h - dst.h).abs() < 1.0;
         let (dip_y, dip_z, dip_s) = if self.kind == ConnectedKind::Gravity {
             let t_peak = 0.66;
@@ -2260,7 +2223,6 @@ pub struct ThemeItemLayout {
     pub h: f32,
 }
 
-/// Exact port of `flux_motion_lifecycle.c` (Enter/Exit PVL stagger, Retiring ghosts, Reorder delta glide).
 #[derive(Clone, Debug)]
 pub struct ThemeItemVisual {
     pub id: i32,
@@ -2300,7 +2262,7 @@ pub struct ThemeTransitionListState {
 
 impl ThemeTransitionListState {
     fn stagger_delay(idx: usize) -> f64 {
-        // PVL stagger matching `flux_theme_anim.c::flux_themeanim_stagger_delay`:
+        // PVL stagger.
         // 40ms base, 0.85 reduction factor, 240ms cap.
         let mut step = 40.0_f64;
         let mut total = step;
@@ -2311,7 +2273,6 @@ impl ThemeTransitionListState {
         total.min(240.0) / 1000.0
     }
 
-    /// Exact port of `flux_motion_lifecycle.c::reorder_remaining_offset`.
     fn reorder_remaining_offset(a: &ThemeItemAnim, now: f64) -> (f32, f32) {
         if !a.reorder {
             return (0.0, 0.0);
@@ -2453,7 +2414,6 @@ impl ThemeTransitionListState {
         }
 
         // Detect removed items -> move to unloading ghost storage (`retiring`), fading in-place
-        // (`from_y = 0`, 167ms, exact `flux_motion_lifecycle.c::flux_motion_try_retire`).
         let old_ids: Vec<i32> = self.known_slots.keys().copied().collect();
         for old_id in old_ids {
             if !ids.contains(&old_id) {
@@ -2547,13 +2507,6 @@ impl ThemeTransitionListState {
     }
 }
 
-/// Exact port of `FluxScrollData` wheel animation (`flux_scroll_viewer.c:35-58`),
-/// retargeting (`flux_input_scroll.c:615-652`), and overlay scrollbar motion
-/// (`flux_scroll.c:18-62`: 0.6s hold + 0.4s fade + `1 - exp(-dt * 16.0)` damping).
-///
-/// Activity only fades the slim indicator. Width expansion to the standard bar is
-/// pointer proximity, thumb drag, or a pressed arrow — the first time the bar
-/// appears it is slim.
 #[derive(Clone, Debug)]
 pub struct SmoothScrollState {
     pub handle: ScrollHandle,
@@ -2602,7 +2555,7 @@ impl Default for SmoothScrollState {
 }
 
 impl SmoothScrollState {
-    /// Sample current interpolated `(x, y)` at `now` matching `scroll_wheel_step`
+    /// Sample current interpolated `(x, y)` at `now`
     /// (`160ms` cubic ease-out: `1 - (1 - t)^3`).
     #[inline]
     pub fn sample_wheel(&self, now: f64) -> (f32, f32, bool) {
@@ -2618,7 +2571,6 @@ impl SmoothScrollState {
         (x, y, t < 1.0)
     }
 
-    /// Exact port of `flux_scroll.c::scroll_activity_expansion` (0.6s hold + 0.4s fade).
     #[inline]
     pub fn activity_expansion(&self, now: f64) -> f32 {
         if self.last_activity_time <= 0.0 {
@@ -2635,7 +2587,7 @@ impl SmoothScrollState {
         }
     }
 
-    /// Start or mid-flight retarget a smooth wheel animation (`flux_scroll_wheel_animate`).
+    /// Start smooth scrolling or update the destination while scrolling.
     pub fn start_wheel_anim(&mut self, from_x: f32, from_y: f32, to_x: f32, to_y: f32, now: f64) {
         self.wheel_from_x = from_x;
         self.wheel_from_y = from_y;
@@ -2775,8 +2727,7 @@ impl FluentAnimator {
         });
     }
 
-    /// Step the 500ms WinUI 3 caret blink cycle matching `tb_caret_visible`
-    /// (`vendor/fluxent/src/controls/draw/flux_textbox_record.c`).
+    /// Step the 500ms WinUI 3 caret blink cycle.
     pub fn step_caret_blink(
         key: u64,
         focused: bool,
@@ -2887,11 +2838,6 @@ impl FluentAnimator {
         entry.handle = handle;
     }
 
-    /// Route a wheel or step scroll delta through `SmoothScrollState`, matching
-    /// `flux_input_scroll.c::input_route_scroll_node` + `input_scroll_apply` +
-    /// `flux_scroll_viewer.c::flux_scroll_wheel_animate` (`160ms` cubic ease-out + retargeting).
-    ///
-    /// Returns `true` if any scroll delta was consumed (caller should `cx.stop_propagation()`).
     pub fn scroll_wheel(
         key: u64,
         delta_x: f32,
@@ -2965,7 +2911,7 @@ impl FluentAnimator {
         true
     }
 
-    /// Immediately jump scroll offset (used during thumb dragging, matching `flux_input_scroll.c:209`).
+    /// Jump to the requested scroll offset immediately.
     pub fn scroll_set_immediate(
         key: u64,
         x: Option<f32>,
@@ -3066,7 +3012,7 @@ impl FluentAnimator {
             .unwrap_or(0.0)
     }
 
-    /// Advance both smooth wheel interpolation (`flux_scroll_viewer.c:35-47`) and
+    /// Advance both smooth wheel interpolation and
     /// overlay scrollbar expansion, returning `expanded in [0.0, 1.0]`.
     ///
     /// The value starts at `0` (slim). It eases toward the standard bar only while
@@ -3134,8 +3080,6 @@ impl FluentAnimator {
         expanded
     }
 
-    /// Exact port of `flux_scroll.c::scroll_bar_expansion` (`1 - exp(-dt * 16.0)` damping)
-    /// for standalone `ScrollBar` controls.
     pub fn step_exp_expansion(key: u64, target: f32, window: &Window, cx: &mut App) -> f32 {
         let anim = Self::global_mut(cx);
         let now = anim.now();
@@ -3184,7 +3128,7 @@ impl FluentAnimator {
             .unwrap_or((0.0, 0.0))
     }
 
-    /// Update 4-channel state animation (`flux_rec_animstate`) and schedule next frame if animating.
+    /// Update all four channels and schedule another frame if the animation is still running.
     pub fn step_control_states(
         key: u64,
         enabled: bool,
@@ -3227,7 +3171,7 @@ impl FluentAnimator {
         }
     }
 
-    /// Smooth fill color tween (`flux_rec_tweenfill`, 83ms linear sRGB).
+    /// Smooth fill color tween.
     pub fn step_color(
         key: u64,
         target: Hsla,
@@ -3267,7 +3211,6 @@ impl FluentAnimator {
         val
     }
 
-    /// Exact CheckBox checkmark trim animation from `flux_toggle_record.c::check_trim`.
     pub fn step_check_trim(key: u64, checked: bool, window: &Window, cx: &mut App) -> (f32, f32) {
         let anim = Self::global_mut(cx);
         let now = anim.now();
@@ -3287,7 +3230,6 @@ impl FluentAnimator {
         if checked { (0.0, v) } else { (1.0 - v, 1.0) }
     }
 
-    /// Exact Slider inner thumb scale animation from `flux_value_record.c::slider_thumb_scale`.
     pub fn step_slider_scale(key: u64, enabled: bool, window: &Window, cx: &mut App) -> f32 {
         let anim = Self::global_mut(cx);
         let now = anim.now();
@@ -3311,7 +3253,6 @@ impl FluentAnimator {
         scale
     }
 
-    /// Exact 260-frame Up/Down Chevron playback from `flux_animated_chevron.c`.
     pub fn step_up_down_chevron(
         key: u64,
         enabled: bool,
@@ -3347,7 +3288,6 @@ impl FluentAnimator {
         frame
     }
 
-    /// Exact ComboBox 28-frame Down-Chevron bounce from `flux_animated_chevron.c`.
     pub fn step_down_chevron(key: u64, enabled: bool, window: &Window, cx: &mut App) -> f32 {
         let anim = Self::global_mut(cx);
         let now = anim.now();
@@ -3369,7 +3309,7 @@ impl FluentAnimator {
         chevron::down_bounce_offset(frame)
     }
 
-    /// Track discrete visual state transitions (`flux_rec_vstate`) and return `(prev_state, age_secs)`.
+    /// Track discrete visual state transitions and return `(prev_state, age_secs)`.
     pub fn step_visual_state(key: u64, state: u32, cx: &mut App) -> (u32, f64) {
         let anim = Self::global_mut(cx);
         let now = anim.now();
@@ -3596,7 +3536,7 @@ impl FluentAnimator {
     }
 }
 
-/// Compute navigation transition direction between page indices, matching `oxent::nav_transition`.
+/// Compute navigation transition direction between page indices.
 pub fn nav_transition(prev_idx: i32, next_idx: i32, is_top_nav: bool) -> NavTransitionKind {
     if prev_idx == next_idx {
         return NavTransitionKind::Suppress;
@@ -3774,7 +3714,7 @@ mod tests {
     }
 
     #[test]
-    fn nav_indicator_tracker_matches_flux_nav_view_c() {
+    fn nav_indicator_tracker_uses_expected_layout() {
         let mut tracker = NavIndicatorTracker::default();
 
         // Frame 1: resting on item 0 at y = 100.4 (fractional DPI snapped coord)

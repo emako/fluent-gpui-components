@@ -1,14 +1,3 @@
-//! WinUI 3 `TreeView`: flattened virtualized hierarchical list, exact WinUI 3 row
-//! geometry (fixed-left selection pill, 16px depth indent, 40px chevron zone),
-//! 300ms decelerate entrance animation on expand, multi-select tri-state cascade,
-//! and full keyboard navigation.
-//!
-//! Ported 1:1 from `vendor/fluxent`:
-//! - `src/controls/behavior/flux_tree_internal.h`
-//! - `src/controls/behavior/flux_tree_view.c`
-//! - `src/controls/draw/flux_adv_record.c` (`flux_rec_treeitem`, `tree_rec_background`,
-//!   `tree_rec_row_content`, `tree_rec_content`, `tree_rec_checkbox`, `list_item_fill`)
-
 mod selection;
 use crate::{
     SelectionChanged,
@@ -34,7 +23,6 @@ use crate::motion::{
 };
 use crate::theme::{ActiveFluentTheme, FluentThemeColors, metrics};
 
-// Exact constants from `vendor/fluxent/src/controls/behavior/flux_tree_internal.h`
 const TREE_ROW_H: f32 = 32.0;
 const TREE_ROW_MARGIN_H: f32 = 4.0;
 const TREE_ROW_MARGIN_V: f32 = 2.0;
@@ -66,7 +54,7 @@ type ExpandCallback = Rc<dyn Fn(usize, bool, &mut Window, &mut App)>;
 type SelectFlatCallback = Rc<dyn Fn(usize, bool, &mut Window, &mut App)>;
 type InvokeCallback = Rc<dyn Fn(usize, &mut Window, &mut App)>;
 
-/// Selection mode matching `XtkTreeSelMode` (`flux_tree_view.c`).
+/// Selection mode.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum TreeSelectionMode {
     None,
@@ -75,7 +63,7 @@ pub enum TreeSelectionMode {
     Multiple,
 }
 
-/// Tri-state selection value for multi-select rows (`FLUX_TREE_SEL_*`).
+/// Tri-state selection value for multi-select rows.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum TreeSelState {
     #[default]
@@ -84,7 +72,7 @@ enum TreeSelState {
     Partial,
 }
 
-/// Recursive `TreeNode` model matching `oxent::TreeNode` / `XtkTreeNodeDesc`.
+/// Recursive `TreeNode` model.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct TreeNode {
     pub text: String,
@@ -409,7 +397,7 @@ enum TreeHitZone {
     Row,
 }
 
-/// Hit-tests local x within a row (`tree_item_down` in `flux_tree_view.c:495-510`).
+/// Hit-tests local x within a row.
 fn hit_test_row_x(local_x: f32, depth: usize, has_children: bool, multi: bool) -> TreeHitZone {
     let ix = TREE_ROW_MARGIN_H + TREE_INDENT * depth as f32;
     if multi {
@@ -626,7 +614,6 @@ fn tree_scroll_to_flat(
     handle.set_offset(point(px(0.0), px(-next.clamp(0.0, max_scroll))));
 }
 
-/// Exact `list_item_fill` from `vendor/fluxent/src/controls/draw/flux_adv_record.c:43-53`.
 fn tree_row_fill(
     colors: &FluentThemeColors,
     enabled: bool,
@@ -653,7 +640,6 @@ fn tree_row_fill(
     gpui::transparent_black()
 }
 
-/// Exact `tree_row_fg` from `vendor/fluxent/src/controls/draw/flux_adv_record.c:335-340`.
 fn tree_row_fg(colors: &FluentThemeColors, enabled: bool, pressed: bool) -> Hsla {
     if !enabled {
         colors.text_disabled
@@ -664,8 +650,6 @@ fn tree_row_fg(colors: &FluentThemeColors, enabled: bool, pressed: bool) -> Hsla
     }
 }
 
-/// Renders the animated WinUI 3 checkbox box inside a multi-select TreeViewItem
-/// matching `tree_rec_checkbox` -> `flux_rec_checkbox_box` (`flux_toggle_record.c`).
 #[allow(clippy::too_many_arguments)]
 fn render_tree_checkbox(
     cb_key: u64,
@@ -891,7 +875,7 @@ impl TreeViewHandle {
 type TreeTemplate = Rc<dyn Fn(&TreeNode, &TreeItemInfo) -> AnyElement>;
 type TreeStyleSelector = Rc<dyn Fn(&TreeNode, &TreeItemInfo) -> TreeItemStyle>;
 
-/// Renders one `TreeViewItem` row matching `flux_rec_treeitem` (`flux_adv_record.c:442-464`).
+/// Renders one `TreeViewItem` row.
 #[allow(clippy::too_many_arguments)]
 fn render_tree_row(
     tree_id: &str,
@@ -934,7 +918,7 @@ fn render_tree_row(
         .foreground
         .unwrap_or_else(|| tree_row_fg(colors, enabled, pressed));
 
-    // Inner background rect `ib` inset by (4.0, 2.0) on each side (`flux_adv_record.c:451-453`)
+    // Inner background rect `ib` inset by (4.0, 2.0) on each side
     let mut ib = div()
         .absolute()
         .left(px(TREE_ROW_MARGIN_H))
@@ -944,7 +928,7 @@ fn render_tree_row(
         .rounded(px(metrics::CORNER_RADIUS))
         .bg(fill);
 
-    // Multi-select selected overlay fill (`flux_adv_record.c:400`)
+    // Multi-select selected overlay fill
     if multi && selected {
         ib = ib.child(
             div()
@@ -955,7 +939,7 @@ fn render_tree_row(
         );
     }
 
-    // Single-select indicator pill at `ib.x` (NEVER indented by depth!) (`flux_adv_record.c:401-403`)
+    // Single-select indicator pill at `ib.x` (NEVER indented by depth!)
     let pill = crate::controls::list_view::step_selection_pill(
         row_key,
         !multi && selected,
@@ -984,7 +968,7 @@ fn render_tree_row(
         );
     }
 
-    // Indented row content (`tree_rec_row_content`: `flux_adv_record.c:426-440`)
+    // Indented row content
     let ix = TREE_INDENT * row.depth as f32;
     let pt = if multi { 0.0 } else { TREE_CONTENT_PAD_T };
     let pb = if multi { 0.0 } else { TREE_CONTENT_PAD_B };
@@ -1002,7 +986,7 @@ fn render_tree_row(
         ix + TREE_CHEVRON_ZONE
     };
 
-    // Multi-select checkbox (`tree_rec_checkbox`: `flux_adv_record.c:377-389`)
+    // Multi-select checkbox
     if multi {
         let col_x = ix + TREE_CHECK_MARGIN_L;
         let ib_hx = hover_local_x - TREE_ROW_MARGIN_H;
@@ -1069,7 +1053,7 @@ fn render_tree_row(
         );
     }
 
-    // Optional node icon (`tree_rec_content`: `flux_adv_record.c:415-420`)
+    // Optional node icon
     if let Some(icon_name) = &row.icon {
         let icon_glyph = FLUENT_ICONS
             .binary_search_by_key(&icon_name.as_str(), |&(name, _)| name)
@@ -1105,7 +1089,7 @@ fn render_tree_row(
         }
     }
 
-    // Node label (`tree_rec_content`: `flux_adv_record.c:421-423`)
+    // Node label
     if custom.is_some() || !row.text.is_empty() {
         ib = ib.child(
             div()
@@ -1134,7 +1118,7 @@ fn render_tree_row(
         .opacity(opacity)
         .child(ib);
 
-    // Keyboard focus rect (`flux_rec_focus_rect` expands outside `ib` so it never covers the pill).
+    // Draw the keyboard focus ring outside the row.
     if focused && enabled {
         outer = outer.child(
             div()
@@ -1343,7 +1327,7 @@ impl TreeView {
         self
     }
 
-    /// Sets the inner row height (default `32.0`, matching `FLUX_TREE_ROW_H`).
+    /// Set the height of the row content.
     pub fn row_height(mut self, row_height: f32) -> Self {
         self.row_height_set = true;
         self.row_height = row_height.max(16.0);
@@ -1546,7 +1530,7 @@ impl RenderOnce for TreeView {
                     .collect(),
             );
         }
-        // Detect newly expanded / collapsed nodes to trigger C-exact 300ms entrance animation
+        // Detect newly expanded / collapsed nodes to trigger the 300ms entrance animation
         let now = FluentAnimator::global(cx).now();
         let animate = FluentAnimator::global(cx).animations_enabled();
         let mut cur_expanded = HashMap::new();
@@ -1630,7 +1614,7 @@ impl RenderOnce for TreeView {
             0.0
         };
 
-        // Visible window with overscan (`tree_window_range`: `flux_tree_view.c:175-191`)
+        // Visible window with overscan
         let (first, last) = if flat.is_empty() {
             (0, 0)
         } else if scrollable {
@@ -2001,7 +1985,7 @@ impl RenderOnce for TreeView {
                 let zone = hit_test_row_x(local_x, row.depth, row.has_children, multi);
                 match zone {
                     TreeHitZone::Chevron => {
-                        // Exact C behavior (`tree_item_down`): toggle expand on pointer down!
+                        // Toggle expansion on pointer down.
                         TreeStore::set_pressed(key, Some(flat_idx), true, false, cx);
                         if let Some(cb) = &on_toggle_down {
                             cb(row.path.clone(), window, cx);
@@ -2321,7 +2305,7 @@ mod tests {
     }
 
     #[test]
-    fn flatten_and_visible_descendants_match_fluxent() {
+    fn flatten_and_visible_descendants_follow_spec() {
         let roots = sample_tree();
         let mut flat = Vec::new();
         let mut prefix = Vec::new();
@@ -2339,7 +2323,7 @@ mod tests {
     }
 
     #[test]
-    fn hit_test_matches_fluxent_chevron_and_checkbox_zones() {
+    fn hit_test_matches_chevron_and_checkbox_zones() {
         // Depth 0 single: ix = 4, chevron = [4, 44)
         assert_eq!(hit_test_row_x(4.0, 0, true, false), TreeHitZone::Chevron);
         assert_eq!(hit_test_row_x(43.9, 0, true, false), TreeHitZone::Chevron);

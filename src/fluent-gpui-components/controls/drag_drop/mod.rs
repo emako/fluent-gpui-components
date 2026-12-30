@@ -11,8 +11,7 @@ use smallvec::SmallVec;
 
 use crate::motion::anim_key;
 
-/// OLE drop operation matching `XtkDropOperation` / `oxent::DropOperation`
-/// (`vendor/fluxent/src/shell/flux_dragdrop.c:39-46`).
+/// OLE drop operation.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[repr(u8)]
 pub enum DropOperation {
@@ -1107,8 +1106,8 @@ impl Element for DropTargetTracker {
     }
 }
 
-/// WinUI 3 / Windows OLE Drag and Drop container ported 1-to-1 from `vendor/fluxent`
-/// (`src/shell/flux_dragdrop.c`, `src/shell/flux_data.c`, and `xtk_dragdrop`).
+/// WinUI 3 / Windows OLE Drag and Drop container.
+
 ///
 /// Can act as a **drop target** (accepting `CF_HDROP` files and `CF_UNICODETEXT` text with the
 /// native Windows `IDropTargetHelper` drag image), a **drag source** (offering files and/or text
@@ -1360,7 +1359,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn drop_operation_discriminants_match_fluxent_xtk() {
+    fn drop_operation_discriminants_follow_spec() {
         assert_eq!(DropOperation::None.as_i32(), 0);
         assert_eq!(DropOperation::Copy.as_i32(), 1);
         assert_eq!(DropOperation::Move.as_i32(), 2);

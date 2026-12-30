@@ -130,7 +130,7 @@ impl Repeater {
     }
 }
 
-/// WinUI 3 `RepeatButton` ported 1-to-1 from `vendor/fluxent/src/controls/behavior/flux_repeat_button.c`.
+/// WinUI 3 `RepeatButton`.
 /// Fires immediately on pointer down, then repeats after `delay_ms` (default 400ms)
 /// every `interval_ms` (default 50ms) while pressed inside the button bounds.
 #[derive(IntoElement)]

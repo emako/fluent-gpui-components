@@ -10,8 +10,6 @@ use crate::theme::{ActiveFluentTheme, metrics};
 
 type ClickCallback = Rc<dyn Fn(&mut Window, &mut App)>;
 
-/// WinUI 3 `HyperlinkButton` ported 1-to-1 from `flux_control_record.c::flux_link_record`
-/// and `flux_hyperlink_action.c`.
 #[derive(IntoElement)]
 pub struct HyperlinkButton {
     id: ElementId,

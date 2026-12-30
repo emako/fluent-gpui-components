@@ -1,8 +1,3 @@
-//! Pure-Rust Fluent Design (WinUI 3) component library for GPUI.
-//!
-//! Refactored from `vendor/fluxent` and `vendor/oxent` into idiomatic, zero-FFI GPUI components
-//! with full per-frame WinUI 3 animations and motion system.
-
 pub mod controls;
 pub mod icon;
 pub mod motion;

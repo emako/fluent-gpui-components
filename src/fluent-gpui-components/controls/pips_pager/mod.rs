@@ -13,7 +13,7 @@ use crate::theme::ActiveFluentTheme;
 
 type IndexCallback = Rc<dyn Fn(usize, &mut Window, &mut App)>;
 
-/// Navigation button visibility for `PipsPager`, ported from `XtkPipsNavVis`.
+/// Navigation button visibility for `PipsPager`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum PipsNavVisibility {
     Collapsed,
@@ -61,9 +61,6 @@ impl PipsPagerStore {
     }
 }
 
-/// WinUI 3 `PipsPager` dot indicator strip ported from
-/// `vendor/fluxent/src/controls/behavior/flux_pips_pager.c` and
-/// `vendor/fluxent/src/controls/draw/flux_pager_record.c`.
 #[derive(IntoElement)]
 pub struct PipsPager {
     id: ElementId,

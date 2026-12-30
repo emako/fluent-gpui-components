@@ -3,7 +3,7 @@ name = "fluent-gpui-components"
 version = "0.1.0"
 edition = "2024"
 license = "0BSD"
-description = "Pure-Rust Fluent Design (WinUI 3) component library for GPUI, refactored from fluxent and oxent."
+description = "Pure-Rust Fluent Design (WinUI 3) component library for GPUI."
 
 [lib]
 path = "lib.rs"

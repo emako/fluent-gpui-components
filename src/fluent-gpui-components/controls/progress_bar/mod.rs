@@ -11,7 +11,7 @@ use crate::motion::{
 };
 use crate::theme::ActiveFluentTheme;
 
-/// Progress bar visual state matching `FluxProgressState` (`flux_progress_data.h`).
+/// Progress bar visual state.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ProgressState {
     #[default]
@@ -20,7 +20,6 @@ pub enum ProgressState {
     Error,
 }
 
-// Visual state codes matching `PB_*` enum in `flux_progress_record.c:18-26`.
 const PB_DETERMINATE: u32 = 0;
 const PB_PAUSED: u32 = 1;
 const PB_ERROR: u32 = 2;
@@ -38,9 +37,6 @@ const PB_INDET_RESUME_SECS: f64 = 0.5;
 const PB_INDET_EXIT_SECS: f64 = 0.333;
 const PB_LOOP_PERIOD_SECS: f64 = 2.0;
 
-/// Exact port of `FluxVisualState` (`flux_rec_chrome.c:8-19`).
-/// Initialized with `since = -1e9` so controls mounted in a resting state (such as
-/// `PB_IND_PAUSED` / `PB_IND_ERROR`) do not play spurious transition animations on first frame.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct VisualState {
     initialized: bool,
@@ -103,7 +99,6 @@ pub(crate) fn progress_unit(value: f32) -> f32 {
     clamp01(value)
 }
 
-/// Exact port of `progress_hold_offset` (`flux_progress_record.c:108-113`).
 pub(crate) fn progress_hold_offset(age: f64) -> f32 {
     if age < 0.167 {
         0.996 * cubic_bezier((age / 0.167) as f32, 1.0, 1.0, 0.0, 1.0)
@@ -115,8 +110,6 @@ pub(crate) fn progress_hold_offset(age: f64) -> f32 {
     }
 }
 
-/// Exact port of `progress_loop` dual-bar normalized `(left_frac, width_frac)` spans
-/// (`flux_progress_record.c:56-66`).
 pub(crate) fn progress_indeterminate_spans(phase: f64) -> [(f32, f32); 2] {
     let p = phase.rem_euclid(PB_LOOP_PERIOD_SECS);
     let t1 = cubic_bezier(progress_unit((p / 1.5) as f32), 0.4, 0.0, 0.6, 1.0);
@@ -133,8 +126,6 @@ pub(crate) fn progress_indeterminate_spans(phase: f64) -> [(f32, f32); 2] {
     ]
 }
 
-/// Exact port of `progress_reposition` (`flux_progress_record.c:122-139`), evaluated in normalized
-/// width fractions so layout resize does not trigger spurious value-change slides.
 pub(crate) fn eval_progress_reposition(
     entry_init: &mut bool,
     target_pct: &mut f32,
@@ -195,15 +186,6 @@ enum BarPaintPlan {
     },
 }
 
-/// WinUI 3 `ProgressBar` ported 1-to-1 from
-/// `vendor/fluxent/src/controls/draw/flux_progress_record.c:12-203` and
-/// `vendor/fluxent/src/controls/factory/flux_factory.c:287-326`:
-/// - Dual-bar 2.0s indeterminate wave (`bezier(0.4, 0, 0.6, 1)`) + `0.333s`/`0.5s` resume from hold.
-/// - `0.75s` indeterminate Pause/Error hold sweep (resting immediately when initially mounted).
-/// - `0.367s` `(0.1, 0.9, 0.2, 1.0)` `RepositionThemeTransition` sliding bar on determinate value change
-///   (instant snap while `Paused`).
-/// - `0.167s` track opacity fade-in when switching from indeterminate to determinate.
-/// - `0.167s` premultiplied linear-sRGB state color crossfade.
 #[derive(IntoElement)]
 pub struct ProgressBar {
     accessible_name: Option<gpui::SharedString>,
@@ -647,7 +629,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn visual_state_starts_settled_at_minus_1e9_like_flux_rec_vstate() {
+    fn visual_state_starts_settled_at_minus_1e9() {
         let mut vs = VisualState::default();
         let (prev, age) = vs.update(PB_IND_PAUSED, 10.0);
         assert_eq!(prev, PB_IND_PAUSED);
@@ -662,7 +644,7 @@ mod tests {
     }
 
     #[test]
-    fn progress_hold_offset_matches_fluxent_keyframes() {
+    fn progress_hold_offset_matches_keyframes() {
         assert!((progress_hold_offset(0.0) - 0.0).abs() < 1e-4);
         assert!(progress_hold_offset(0.166) > 0.9);
         assert!(progress_hold_offset(0.167) < -0.89);
@@ -671,7 +653,7 @@ mod tests {
     }
 
     #[test]
-    fn progress_indeterminate_dual_bar_wave_matches_fluxent() {
+    fn progress_indeterminate_dual_bar_wave_follows_spec() {
         let s0 = progress_indeterminate_spans(0.0);
         assert!((s0[0].0 - (-0.4)).abs() < 1e-4);
         assert!((s0[0].1 - 0.4).abs() < 1e-6);
@@ -726,7 +708,7 @@ mod tests {
         assert_eq!(s_end, 0.0);
         assert!(!a_end);
 
-        // Paused snaps immediately with zero shift (`flux_progress_record.c:128`).
+        // Paused snaps immediately with zero shift.
         let (sp, ap) = eval_progress_reposition(
             &mut init,
             &mut target,

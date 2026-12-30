@@ -20,8 +20,6 @@ use crate::icon::font_icon;
 use crate::motion::{ANIM_FAST_SECS, Easing, FluentAnimator, anim_key};
 use crate::theme::{ActiveFluentTheme, metrics};
 
-// Exact WinUI 3 / `vendor/fluxent` NumberBox constants
-// (`tb_metrics.h:8-19`, `tb_input.c:406-408`, `tb_factory.c:239-297`).
 const NB_SPIN_BTN_W: f32 = 32.0;
 const NB_UP_MARGIN: f32 = 4.0;
 const NB_DN_MARGIN_L: f32 = 0.0;
@@ -34,7 +32,7 @@ const NB_MIN_WIDTH: f32 = 64.0 + NB_DELETE_BTN_W + NB_SPIN_W; // 180.0
 const NB_REPEAT_DELAY_MS: u64 = 500;
 const NB_REPEAT_INTERVAL_MS: u64 = 33;
 
-/// Spin button placement matching `FluxNBSpinPlacement` (`flux_textbox_data.h:69-74`).
+/// Spin button placement.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum NumberBoxSpinPlacement {
     #[default]
@@ -43,7 +41,7 @@ pub enum NumberBoxSpinPlacement {
     Inline = 2,
 }
 
-/// Validation mode matching `FluxNBValidation` (`flux_textbox_data.h:76-80`).
+/// Validation mode.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum NumberBoxValidation {
     #[default]
@@ -114,7 +112,6 @@ impl NumberBoxStore {
     }
 }
 
-/// Exact port of `nb_spin_enabled` (`nb_validate.c:18-22`).
 pub(crate) fn nb_spin_enabled(
     value: f64,
     min: f64,
@@ -132,10 +129,8 @@ pub(crate) fn nb_spin_enabled(
     if up { value < max } else { value > min }
 }
 
-/// Format a `NumberBox` value cleanly matching `nb_format_value` (`nb_validate.c:105-134`):
-/// - Uses explicit `precision` when requested;
-/// - Otherwise formats whole numbers without `.0` (with thousands grouping omitted for clean editing
-///   or plain decimal matching `nb_format_int`) and decimals cleanly with up to 6 significant digits.
+/// Format the value at the requested precision. By default, round to six decimal
+/// places and trim trailing zeros and the decimal point when unnecessary.
 pub(crate) fn nb_format_value(v: f64, precision: Option<usize>) -> String {
     if v.is_nan() {
         return String::new();
@@ -154,7 +149,7 @@ pub(crate) fn nb_format_value(v: f64, precision: Option<usize>) -> String {
     }
 }
 
-/// Parse user-entered numeric string (trimming whitespace and thousands commas) matching `nb_parse`.
+/// Parse a number after removing surrounding whitespace and grouping commas.
 pub(crate) fn nb_parse_value(s: &str) -> Option<f64> {
     let trimmed = s.trim();
     if trimmed.is_empty() {
@@ -180,7 +175,7 @@ pub(crate) fn nb_parse_value(s: &str) -> Option<f64> {
     if v.is_finite() { Some(v) } else { None }
 }
 
-/// Coerce / wrap a stepped or validated value matching `nb_coerce_value` + `nb_wrap` (`nb_validate.c:140-263`).
+/// Clamp or wrap the value after a step or validation.
 pub(crate) fn nb_coerce_step(
     current: f64,
     delta: f64,
@@ -257,7 +252,7 @@ fn step_number_box(
     window: &mut Window,
     cx: &mut App,
 ) -> bool {
-    // First validate any pending user edit (`nb_step_value`, `nb_validate.c:248-263`).
+    // First validate any pending user edit.
     let base = apply_validated_text(key, min, max, precision, validation, on_change, window, cx);
     if base.is_nan() {
         return false;
@@ -376,15 +371,6 @@ fn spawn_spin_repeat(
         .detach();
 }
 
-/// WinUI 3 `NumberBox` ported 1-to-1 from
-/// `vendor/fluxent/src/controls/draw/flux_textbox_record.c:633-780`,
-/// `src/controls/textbox/{nb_validate,tb_input,tb_factory}.c`, and `src/input/flux_input_scroll.c:571-584`:
-/// - Full editable numeric text input with validation on `Enter` / blur and revert on `Escape`.
-/// - Keyboard stepping: `Up`/`Down` (`±step`), `PageUp`/`PageDown` (`±large_change`).
-/// - Mouse wheel stepping when focused (`±step`).
-/// - Inline Clear button (`40px` slot) for focused, non-empty editors wider than 5em.
-/// - Inline Spin buttons in exact WinUI 3 order (**Up** `40px` col, then **Down** `36px` col) with
-///   per-direction disabled state at `min`/`max`, independent hover chrome, and `500ms`/`33ms` hold-to-repeat.
 #[derive(IntoElement)]
 pub struct NumberBox {
     accessible_name: Option<SharedString>,
@@ -1050,7 +1036,7 @@ impl RenderOnce for NumberBox {
             );
         }
 
-        // Exact C inline spin buttons: Up FIRST (`40px` col), Down SECOND (`36px` col)!
+        // The up button takes the first 40px and the down button the next 36px.
         if spin_visible || compact {
             let (up_hov_raw, up_prs_raw) = FluentAnimator::global(cx)
                 .controls
@@ -1347,8 +1333,7 @@ impl RenderOnce for NumberBox {
                     }
                 })
                 .on_scroll(move |ev: &ScrollEvent, w, cx| {
-                    // Exact `input_dispatch_number_box_wheel` (`flux_input_scroll.c:571-575`):
-                    // only steps when focused!
+                    // Ignore wheel input until the number box has focus.
                     if !fh_wheel.is_focused(w) {
                         return;
                     }

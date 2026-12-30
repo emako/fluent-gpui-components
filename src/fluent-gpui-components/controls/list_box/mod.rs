@@ -156,8 +156,8 @@ enum ListBoxHeight {
     Fill,
 }
 
-/// WinUI 3 `ListBox` inline list control ported from `vendor/fluxent`
-/// (`flux_listbox_record`, `listbox_item_fill`, `list_item_apply_chrome`).
+/// WinUI 3 `ListBox` inline list control.
+
 ///
 /// Standard rows use neutral fills with the shared animated selection indicator.
 ///

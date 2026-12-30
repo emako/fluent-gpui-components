@@ -21,11 +21,9 @@ use gpui::{
     App, ClipboardItem, Context, EventEmitter, FocusHandle, Focusable, KeyDownEvent, Window,
 };
 
-// Exact WinUI 3 / `vendor/fluxent` TextBox constants
-// (`tb_internal.h:14-15`, `pb_mask.c:3, 23-25`).
 pub const TB_UNDO_MAX: usize = 50;
 pub const TB_TYPING_MERGE_MS: u64 = 1000;
-/// WinUI 3 password mask glyph (`U+25CF` Black Circle, `0xE2 0x97 0x8F` in `pb_mask.c:23-25`).
+/// WinUI 3 password mask glyph.
 pub const PB_MASK_CHAR: char = '\u{25CF}';
 pub const PB_MASK_UTF8_LEN: usize = 3;
 
@@ -52,7 +50,6 @@ fn word_class(b: u8) -> WordClass {
     }
 }
 
-/// Exact port of `tb_buffer_utf8_prev` (`tb_buffer.c:53-60`).
 pub(crate) fn utf8_prev(s: &str, pos: usize) -> usize {
     let mut p = pos.min(s.len());
     if p == 0 {
@@ -65,7 +62,6 @@ pub(crate) fn utf8_prev(s: &str, pos: usize) -> usize {
     p
 }
 
-/// Exact port of `tb_buffer_utf8_next` (`tb_buffer.c:133-139`).
 pub(crate) fn utf8_next(s: &str, pos: usize) -> usize {
     let len = s.len();
     if pos >= len {
@@ -78,7 +74,6 @@ pub(crate) fn utf8_next(s: &str, pos: usize) -> usize {
     p
 }
 
-/// Exact port of `tb_buffer_word_start` (`tb_buffer.c:228-248`).
 pub(crate) fn word_start(s: &str, pos: usize) -> usize {
     let bytes = s.as_bytes();
     let mut p = pos.min(s.len());
@@ -110,7 +105,6 @@ pub(crate) fn word_start(s: &str, pos: usize) -> usize {
     p
 }
 
-/// Exact port of `tb_buffer_word_end` (`tb_buffer.c:250-259`).
 pub(crate) fn word_end(s: &str, pos: usize) -> usize {
     let bytes = s.as_bytes();
     let len = s.len();
@@ -134,7 +128,6 @@ pub(crate) fn word_end(s: &str, pos: usize) -> usize {
     p
 }
 
-/// Exact port of `pb_build_mask` (`pb_mask.c:29-36`).
 pub(crate) fn pb_build_mask(src: &str) -> String {
     let count = src.chars().count();
     let mut out = String::with_capacity(count * PB_MASK_UTF8_LEN);
@@ -144,7 +137,6 @@ pub(crate) fn pb_build_mask(src: &str) -> String {
     out
 }
 
-/// Exact port of `pb_original_offset_to_mask` (`pb_mask.c:46-48`).
 pub(crate) fn pb_original_offset_to_mask(original: &str, original_byte_offset: usize) -> usize {
     let mut limit = original_byte_offset.min(original.len());
     while limit > 0 && !original.is_char_boundary(limit) {
@@ -153,7 +145,6 @@ pub(crate) fn pb_original_offset_to_mask(original: &str, original_byte_offset: u
     original[..limit].chars().count() * PB_MASK_UTF8_LEN
 }
 
-/// Exact port of `pb_mask_offset_to_original` (`pb_mask.c:38-44`).
 pub(crate) fn pb_mask_offset_to_original(original: &str, mask_byte_offset: usize) -> usize {
     let target_cp = mask_byte_offset / PB_MASK_UTF8_LEN;
     match original.char_indices().nth(target_cp) {
@@ -162,7 +153,6 @@ pub(crate) fn pb_mask_offset_to_original(original: &str, mask_byte_offset: usize
     }
 }
 
-/// Exact port of `tb_scroll_axis_into_view` + `tb_clamp_scroll` (`tb_scroll.c:284-334`).
 pub(crate) fn scroll_x_into_view(
     caret_x: f32,
     text_width: f32,
@@ -206,7 +196,6 @@ struct PendingEdit {
 }
 
 /// Pure-Rust GPUI `Entity` backing `TextBox`, `PasswordBox`, `NumberBox`, and `AutoSuggestBox`,
-/// ported 1-to-1 from `vendor/fluxent/src/controls/textbox/{tb_buffer,tb_undo,tb_input,tb_clipboard,pb_mask}.c`.
 pub struct TextInputState {
     input_focus: std::cell::Cell<bool>,
     scope: std::cell::RefCell<InputScope>,
@@ -481,8 +470,7 @@ impl TextInputState {
         cx.notify();
     }
 
-    /// Replace text programmatically without emitting `TextInputEvent::Changed`
-    /// (matches `tb_replace_text` / `asb_write_box` with `ignore_text = true`).
+    /// Replace text programmatically without emitting `TextInputEvent::Changed`.
     pub fn set_text_silent(&mut self, text: impl Into<String>, cx: &mut Context<Self>) {
         self.composition = None;
         self.formats = Formats::default();
@@ -551,7 +539,6 @@ impl TextInputState {
         cx.notify();
     }
 
-    /// Exact port of `tb_on_blur` (`tb_input.c:774-789`).
     pub fn on_blur(&mut self, cx: &mut Context<Self>) {
         self.cancel_composition();
         self.keyboard_requested.set(false);
@@ -575,7 +562,6 @@ impl TextInputState {
         cx.notify();
     }
 
-    /// Exact port of `tb_apply_click_selection` (`tb_input.c:431-453`).
     pub fn pointer_down(
         &mut self,
         byte_pos: usize,
@@ -612,7 +598,6 @@ impl TextInputState {
         cx.notify();
     }
 
-    /// Exact port of `tb_apply_pointer_position` during drag (`tb_input.c:318-326`).
     pub fn pointer_drag(&mut self, byte_pos: usize, cx: &mut Context<Self>) {
         if !self.dragging {
             return;

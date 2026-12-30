@@ -91,7 +91,7 @@ impl DatePicker {
             placeholders: ["month".into(), "day".into(), "year".into()],
             min_year: None,
             max_year: None,
-            width: FLUX_DATE_PICKER_W,
+            width: DATE_PICKER_W,
             enabled: true,
             controlled_open: None,
             overlay: false,
@@ -222,7 +222,7 @@ impl DatePicker {
     }
 
     pub fn width(mut self, width: f32) -> Self {
-        self.width = width.clamp(FLUX_DATE_PICKER_W, 456.0);
+        self.width = width.clamp(DATE_PICKER_W, 456.0);
         self
     }
 
@@ -521,7 +521,7 @@ impl RenderOnce for DatePicker {
             .track_focus(&focus_handle.clone().tab_stop(enabled))
             .relative()
             .w(px(self.width))
-            .h(px(FLUX_PICKER_BUTTON_H
+            .h(px(PICKER_BUTTON_H
                 * if vertical {
                     columns.len().max(1) as f32
                 } else {
@@ -632,16 +632,16 @@ impl RenderOnce for DatePicker {
                 let full_w = f32::from(anchor.size.width)
                     .max(self.width)
                     .min(win_w - 16.0);
-                let full_h = FLUX_PFLY_MAX_H.min(win_h - 16.0);
-                let body_h = (full_h - FLUX_PFLY_ROW_H - 2.0 * FLUX_PFLY_BORDER).max(40.0);
+                let full_h = PFLY_MAX_H.min(win_h - 16.0);
+                let body_h = (full_h - PFLY_ROW_H - 2.0 * PFLY_BORDER).max(40.0);
 
                 let ax = f32::from(anchor.origin.x);
                 let ay = f32::from(anchor.origin.y);
-                let ah = f32::from(anchor.size.height).max(FLUX_PICKER_BUTTON_H);
+                let ah = f32::from(anchor.size.height).max(PICKER_BUTTON_H);
                 let center_y = ay + ah * 0.5;
                 let popup_x = pfly_constrain(ax, full_w, 8.0, win_w - 8.0, false).round();
                 let popup_y = pfly_constrain(
-                    center_y - (FLUX_PFLY_BORDER + body_h * 0.5),
+                    center_y - (PFLY_BORDER + body_h * 0.5),
                     full_h,
                     8.0,
                     win_h - 8.0,
@@ -719,7 +719,7 @@ impl RenderOnce for DatePicker {
                     })
                 };
 
-                let cols = split_columns(&weights, (full_w - 2.0 * FLUX_PFLY_BORDER).max(0.0));
+                let cols = split_columns(&weights, (full_w - 2.0 * PFLY_BORDER).max(0.0));
                 let mut widths = [0.; 3];
                 for (&idx, col) in columns.iter().zip(cols) {
                     widths[idx] = col.1;

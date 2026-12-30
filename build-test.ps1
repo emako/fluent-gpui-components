@@ -1,4 +1,4 @@
-﻿# 打开 GPUI Gallery、Fluxent 声明式 Gallery、WinUI Gallery 与 Windows Community Toolkit Gallery，便于对照。
+﻿# 打开 GPUI Gallery、WinUI Gallery 与 Windows Community Toolkit Gallery，便于对照。
 # 任一程序打开失败（文件不存在或启动异常）都不报错。
 # 用法:
 #   .\build-test.ps1
@@ -7,7 +7,6 @@ $ErrorActionPreference = "Stop"
 $root = $PSScriptRoot
 
 $gpui = Join-Path $root "target\debug\fluent-gpui-gallery.exe"
-$flux = Join-Path $root "vendor\fluxent\build\mingw\x86_64\release\fluxent_gallery_decl.exe"
 $winui = Join-Path $root "vendor\microsoft-ui-xaml\BuildOutput\WinUIGallery\WinUIGallery.exe"
 $toolkit = Join-Path $root "vendor\community-toolkit-windows\tooling\ProjectHeads\AllComponents\Wasdk\bin\x64\Debug\net10.0-windows10.0.26100.0\win-x64\CommunityToolkit.App.Wasdk.exe"
 
@@ -50,7 +49,6 @@ function Copy-AppxSourceAssets([string]$LayoutDir) {
 Write-Host "已打开:"
 foreach ($item in @(
         @{ Name = "fluent-gpui-gallery"; Exe = $gpui },
-        @{ Name = "fluxent_gallery_decl"; Exe = $flux },
         @{ Name = "WinUIGallery"; Exe = $winui },
         @{
             Name        = "CommunityToolkit.App.Wasdk"

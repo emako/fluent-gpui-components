@@ -17,15 +17,11 @@ pub struct PersonContact {
     pub large_image: Option<FluentImageSource>,
 }
 
-/// Exact constants from `vendor/fluxent/src/controls/data/flux_person_picture_data.h`.
 pub const PERSON_PICTURE_DEFAULT_SIZE: f32 = 96.0;
 pub const PERSON_PICTURE_INITIALS_RATIO: f32 = 0.42;
 pub const PERSON_PICTURE_BADGE_RATIO: f32 = 0.5;
 pub const PERSON_PICTURE_BADGE_FONT_RATIO: f32 = 0.6;
 
-/// WinUI 3 `PersonPicture` circular avatar control, refactored 1:1 from
-/// `vendor/fluxent/src/controls/behavior/flux_person_picture.c` and
-/// `vendor/fluxent/src/controls/draw/flux_person_picture_record.c`.
 #[derive(IntoElement)]
 pub struct PersonPicture {
     contact: Option<PersonContact>,
@@ -166,12 +162,10 @@ impl PersonPicture {
         self
     }
 
-    /// Exact port of `pp_resolve_initials` (`flux_person_picture.c:62-78`).
     pub fn resolve_initials(&self) -> String {
         resolve_person_initials(self.initials.as_deref(), self.display_name.as_ref())
     }
 
-    /// Exact port of `flux_avatar_uia_name` (`flux_person_picture.c:193-200`).
     pub fn accessible_name(&self) -> String {
         let who = if self.is_group {
             "Group"
@@ -201,7 +195,6 @@ impl PersonPicture {
     }
 }
 
-/// Exact port of `pp_resolve_initials` (`flux_person_picture.c:32-78`).
 pub fn resolve_person_initials(initials: Option<&str>, display_name: &str) -> String {
     if let Some(custom) = initials {
         if !custom.is_empty() {
@@ -245,7 +238,7 @@ impl RenderOnce for PersonPicture {
             colors.text_primary
         };
 
-        // Load profile image if not in group mode (`flux_person_picture_record.c:93`).
+        // Load profile image if not in group mode.
         let profile_photo = if !self.is_group {
             self.profile_image()
                 .and_then(|src| {
@@ -314,13 +307,12 @@ impl RenderOnce for PersonPicture {
                         .child(initials),
                 );
             } else {
-                // `FLUX_PP_GLYPH_GROUP = 0xe716` ("People"), `FLUX_PP_GLYPH_CONTACT = 0xe77b` ("person").
                 let glyph = if self.is_group { "People" } else { "person" };
                 root = root.child(font_icon(glyph).size(font_sz).color(ink));
             }
         }
 
-        // Badge (`person_rec_badge` in `flux_person_picture_record.c:52-75`):
+        // Badge:
         // Positioned at top-right: `{x: box.x + box.w - plate + 4.0, y: box.y - 4.0, w: plate, h: plate}`.
         let has_glyph = self.badge_glyph.as_deref().is_some_and(|g| !g.is_empty());
         let show_badge = self.badge_image.is_some()

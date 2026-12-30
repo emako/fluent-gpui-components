@@ -118,11 +118,11 @@ pub fn render_home(
         .gap(px(20.0))
         .child(page_header(
             "Fluent GPUI Gallery",
-            "Pure-Rust Fluent Design (WinUI 3) component library for GPUI — refactored from vendor/fluxent and vendor/oxent.",
+            "Explore Fluent Design controls built with Rust and GPUI.",
         ))
         .child(
-            info_bar("home-welcome", "Pure Rust + GPUI").open(true).closable(false)
-                .message("WinUI 3 and Community Toolkit controls, light/dark tokens, bundled Fluent System Icons, and Windows 11 Mica/Acrylic backdrops run natively in GPUI.")
+            info_bar("home-welcome", "Try the controls").open(true).closable(false)
+                .message("Choose a WinUI 3 or Community Toolkit sample, then switch between light and dark themes to compare how it looks.")
                 .severity(InfoBarSeverity::Success),
         )
         .child(
@@ -395,7 +395,7 @@ pub fn render_settings(
                 .child(fluent_text("About").style(TypeStyle::BodyStrong).size(15.0))
                 .child(
                     fluent_text(
-                        "fluent-gpui-components + fluent-gpui-gallery — Pure-Rust GPUI Fluent Design rewrite of vendor/fluxent (33098526) and vendor/oxent (48ba926a).",
+                        "This gallery showcases the Fluent Design controls in the fluent-gpui-components crate.",
                     )
                     .size(13.0)
                     .secondary(),

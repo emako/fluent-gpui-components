@@ -16,7 +16,7 @@ use crate::icon::font_icon;
 use crate::motion::anim_key;
 use crate::theme::{ActiveFluentTheme, metrics};
 
-/// InfoBar severity matching `FluxInfoBarSeverity` / `oxent::InfoBarSeverity`.
+/// InfoBar severity.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum InfoBarSeverity {
     #[default]
@@ -33,8 +33,6 @@ pub enum InfoBarCloseReason {
 }
 type CloseHandler = Rc<dyn Fn(&mut Window, &mut App)>;
 
-// Exact WinUI 3 / `vendor/fluxent` InfoBar metrics
-// (`flux_info_bar_record.c:6-17`, `flux_info_bar.c:19-24`).
 const IB_MIN_HEIGHT: f32 = 48.0;
 const IB_PAD_LEFT: f32 = 16.0;
 const IB_PAD_RIGHT_CLOSE: f32 = 55.0;
@@ -100,7 +98,7 @@ fn paint_capsule(x0: f32, y0: f32, x1: f32, y1: f32, width: f32, color: Hsla, wi
 }
 
 /// Paint the exact WinUI 3 `StatusCircleInner` + `StatusCircle{Info,Checkmark,Exclamation,ErrorX}`
-/// badge (`flux_info_bar_record.c:16, 27, 102-103`) at 16x16 logical pixels.
+/// badge at 16x16 logical pixels.
 fn paint_severity_badge(
     bounds: Bounds<Pixels>,
     severity: InfoBarSeverity,
@@ -199,15 +197,6 @@ fn paint_severity_badge(
     }
 }
 
-/// WinUI 3 `InfoBar` ported 1-to-1 from
-/// `vendor/fluxent/src/controls/draw/flux_info_bar_record.c` and
-/// `vendor/fluxent/src/controls/behavior/flux_info_bar.c`:
-/// - Exact severity palettes (`Informational`, `Success`, `Warning`, `Error`) in Light & Dark modes.
-/// - Exact metrics (`48px` min height, `16px` left pad, `55px` right pad when closable, `38×38` close button).
-/// - WinUI 3 `StatusCircle*` severity icon (`16×16` solid disc + crisp inner vector glyph).
-/// - WinUI 3 `InfoBarPanel` wrap rule: title and message share a line when they fit, otherwise the
-///   message drops to the next line and wraps.
-/// - Keyboard-only Tab focus ring around the `38×38` close button + `Enter`/`Space` close (`flux_info_bar.c:91-96`).
 #[derive(IntoElement)]
 pub struct InfoBar {
     id: ElementId,
@@ -564,7 +553,7 @@ mod tests {
     use crate::theme::FluentThemeColors;
 
     #[test]
-    fn infobar_metrics_match_fluxent() {
+    fn infobar_metrics_follow_spec() {
         assert_eq!(IB_MIN_HEIGHT, 48.0);
         assert_eq!(IB_PAD_LEFT, 16.0);
         assert_eq!(IB_ICON_TOP, 16.0);

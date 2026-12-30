@@ -13,13 +13,12 @@ use gpui::{
 use crate::pages::home_settings::{example_plain, example_section, page_header};
 use crate::state::GalleryApp;
 
-/// Exact 1:1 port of `vendor/fluxent/examples/gallery_decl/pages/menus/breadcrumb.c`.
 pub fn render_breadcrumb(
     app: &GalleryApp,
     _w: &mut Window,
     cx: &mut Context<GalleryApp>,
 ) -> AnyElement {
-    const CRUMBS: [&str; 4] = ["Home", "Documents", "Projects", "FluXent"];
+    const CRUMBS: [&str; 4] = ["Home", "Documents", "Projects", "Fluent"];
     let folders: Vec<String> = (1..=150).map(|i| format!("Folder {i}")).collect();
     let v_basic = cx.entity().clone();
     let v_ovf = cx.entity().clone();
@@ -86,8 +85,6 @@ fn nav_demo_title(selected: usize) -> &'static str {
     }
 }
 
-/// Exact 1:1 port of `vendor/fluxent/examples/gallery_decl/pages/shell/navigationview.c`
-/// and `vendor/fluxent/examples/gallery_shared/gallery_nav_demo.c`.
 pub fn render_nav_view(
     app: &GalleryApp,
     _w: &mut Window,
@@ -256,7 +253,6 @@ pub fn render_nav_view(
         .into_any_element()
 }
 
-/// Exact 1:1 port of `vendor/fluxent/examples/gallery_decl/pages/menus/selector.c`.
 pub fn render_selector_bar(
     app: &GalleryApp,
     _w: &mut Window,
@@ -323,7 +319,6 @@ fn tab_selection_after_move(sel: usize, from: usize, to: usize) -> usize {
     }
 }
 
-/// Exact 1:1 port of `vendor/fluxent/examples/gallery_decl/pages/menus/tabs.c`.
 pub fn render_tabview(
     app: &GalleryApp,
     _w: &mut Window,
@@ -424,7 +419,6 @@ pub fn render_tabview(
         .into_any_element()
 }
 
-/// Exact 1:1 port of `vendor/fluxent/examples/gallery_decl/pages/status/badge.c`.
 pub fn render_badge(app: &GalleryApp, _w: &mut Window, cx: &mut Context<GalleryApp>) -> AnyElement {
     let v_add = cx.entity().clone();
     let v_sub = cx.entity().clone();
@@ -464,7 +458,6 @@ pub fn render_badge(app: &GalleryApp, _w: &mut Window, cx: &mut Context<GalleryA
         .into_any_element()
 }
 
-/// Exact 1:1 port of `vendor/fluxent/examples/gallery_decl/pages/status/infobar.c`.
 pub fn render_infobar(
     app: &GalleryApp,
     _w: &mut Window,
@@ -688,7 +681,6 @@ pub fn render_progress(
         .into_any_element()
 }
 
-/// Exact 1:1 port of `vendor/fluxent/examples/gallery_decl/pages/status/tooltip.c`.
 pub fn render_tooltip(
     _app: &GalleryApp,
     _w: &mut Window,
@@ -732,7 +724,6 @@ pub fn render_tooltip(
         .into_any_element()
 }
 
-/// Exact 1:1 port of `vendor/fluxent/examples/gallery_decl/pages/text/suggest.c`.
 pub fn render_autosuggest(
     app: &GalleryApp,
     _w: &mut Window,
@@ -830,7 +821,6 @@ pub fn render_autosuggest(
         .into_any_element()
 }
 
-/// Exact 1:1 port of `vendor/fluxent/examples/gallery_decl/pages/text/number.c`.
 pub fn render_numberbox(
     app: &GalleryApp,
     _w: &mut Window,
@@ -1197,7 +1187,7 @@ fn height_demo(id: &'static str, label: String, mode: TitleBarHeight) -> impl In
         .child(fluent_text(label).size(12.0).secondary())
         .child(
             card().w_full().padding(0.0).gap(0.0).child(
-                title_bar(id, "FluXent Gallery")
+                title_bar(id, "Fluent Gallery")
                     .subtitle("Preview")
                     .icon("Home")
                     .height(mode)
@@ -1206,7 +1196,6 @@ fn height_demo(id: &'static str, label: String, mode: TitleBarHeight) -> impl In
         )
 }
 
-/// Exact 1:1 port of `vendor/fluxent/examples/gallery_decl/pages/shell/titlebar.c`.
 pub fn render_title_bar(
     app: &GalleryApp,
     window: &mut Window,
@@ -1218,7 +1207,7 @@ pub fn render_title_bar(
     let v_pane3 = cx.entity().clone();
     let slots_visible = (app.tb_pane_clicks & 1) != 0;
 
-    let mut slots_bar = title_bar("tb-demo-slots", "FluXent Gallery")
+    let mut slots_bar = title_bar("tb-demo-slots", "Fluent Gallery")
         .subtitle("Preview")
         .integrate_window(false);
     if slots_visible {
@@ -1269,7 +1258,7 @@ pub fn render_title_bar(
         .child(example_plain(
             "Icon, title, subtitle, back and pane-toggle buttons.",
             card().w_full().padding(0.0).gap(0.0).child(
-                title_bar("tb-demo-basic", "FluXent Gallery")
+                title_bar("tb-demo-basic", "Fluent Gallery")
                     .subtitle("Preview")
                     .icon("Home")
                     .show_back(true)
@@ -1452,8 +1441,6 @@ pub fn render_materials(
         .into_any_element()
 }
 
-/// Exact 1:1 port of `vendor/fluxent/examples/gallery_decl/pages/shell/dragdrop.c`
-/// and `gallery_dd_prompt` / `gallery_dd_result` / `gallery_dd_completed` in `gallery_model.c`.
 pub fn render_drag_drop(
     app: &GalleryApp,
     _w: &mut Window,
@@ -1515,7 +1502,7 @@ pub fn render_drag_drop(
         );
 
     let source_text = drag_drop("dd-src-text")
-        .drag_text("Hello from Xent")
+        .drag_text("Hello from GPUI")
         .on_drag_completed(move |op, _, cx| {
             v_done1.update(cx, |a, cx| {
                 a.dd_done = Some(op);

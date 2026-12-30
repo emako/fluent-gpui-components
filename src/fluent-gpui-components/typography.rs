@@ -40,8 +40,6 @@ pub fn winui_text_features() -> gpui::FontFeatures {
     FEATURES.clone()
 }
 
-/// WinUI 3 Type Ramp matching `vendor/oxent/oxent/examples/gallery/pages/typography.rs`
-/// and `vendor/fluxent/examples/gallery_decl/pages/text/typography.c`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum TypeStyle {
     Caption,
@@ -233,9 +231,6 @@ fn styled_runs(
         .collect()
 }
 
-/// Text element styled with WinUI 3 Fluent Design typography tokens, ported from
-/// `vendor/fluxent/src/controls/draw/flux_control_record.c:32-119` and
-/// `src/controls/behavior/flux_text_select.c`.
 #[derive(IntoElement, Clone)]
 pub struct FluentText {
     options: LineOptions,
@@ -491,7 +486,7 @@ impl FluentText {
         self
     }
 
-    /// Enable WinUI 3 / `flux_text_select.c` text selection (click-drag, double-click select all,
+    /// Enable WinUI 3 text selection (click-drag, double-click select all,
     /// `Ctrl+A` / `Ctrl+C`, and `accent_default` 40% highlight).
     pub fn selectable(mut self, id: impl Into<ElementId>) -> Self {
         self.selectable_id = Some(id.into());
@@ -800,7 +795,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn type_ramp_matches_winui3_and_fluxent_typography() {
+    fn type_ramp_matches_winui3_typography() {
         assert_eq!(TypeStyle::Caption.font_size(), 12.0);
         assert_eq!(TypeStyle::Body.font_size(), 14.0);
         assert_eq!(TypeStyle::BodyStrong.font_size(), 14.0);

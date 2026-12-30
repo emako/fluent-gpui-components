@@ -24,7 +24,7 @@ const SLIDER_TICK_GAP: f32 = 4.0;
 const SLIDER_TICK_BAR: f32 = 4.0;
 const SLIDER_TICK_MIN_GAP: f32 = 20.0;
 
-/// Where `Slider` tick marks sit, matching `oxent::TickPlacement`.
+/// Where `Slider` tick marks sit.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum TickPlacement {
     /// Drawn across the track itself.
@@ -194,8 +194,6 @@ fn center_from_min_edge(pct: f32, main: f32, thumb: f32) -> f32 {
     thumb * 0.5 + pct.clamp(0.0, 1.0) * slider_travel(main, thumb)
 }
 
-/// Offsets from the minimum thumb center toward the maximum, in pixels.
-/// Mirrors `slider_draw_ticks` in `flux_value_record.c`.
 pub(super) fn slider_tick_offsets(span: f32, frequency: f32, travel: f32) -> Vec<f32> {
     if frequency <= f32::EPSILON || span <= f32::EPSILON || travel <= f32::EPSILON {
         return Vec::new();
@@ -746,12 +744,6 @@ impl SliderFocus {
     }
 }
 
-/// WinUI 3 `Slider` with the `flux_value_record.c` thumb scale
-/// (`0.86` normal, `1.167` hover, `0.71` pressed).
-///
-/// A horizontal slider drags along x. A vertical slider grows upward, so the
-/// minimum sits at the bottom. A range slider has two thumbs that cannot cross;
-/// Tab reaches each thumb.
 #[derive(IntoElement)]
 pub struct Slider {
     selector: Option<SelectorEvents>,

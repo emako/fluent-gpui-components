@@ -17,7 +17,7 @@ use gpui::{
 
 use store::rasterize_svg_at;
 
-/// Image stretch mode matching `FluxImageStretch` / `oxent::ImageStretch`.
+/// Image stretch mode.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ImageStretch {
     None,
@@ -38,7 +38,6 @@ impl ImageStretch {
     }
 }
 
-/// Nine-grid slice insets (in source pixels) matching `XentInsets` in `flux_image.c::image_draw_nine`.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct NineGrid {
     pub left: f32,
@@ -72,7 +71,6 @@ impl NineGrid {
     }
 }
 
-/// Exact port of `flux_image.c::image_dest`.
 pub fn compute_image_dest(
     bounds: Bounds<Pixels>,
     nat_w: f32,
@@ -103,7 +101,6 @@ pub fn compute_image_dest(
     }
 }
 
-/// Exact port of `flux_image_view.c::image_measure` for optional explicit width/height.
 pub fn measure_image_size(
     explicit_w: Option<f32>,
     explicit_h: Option<f32>,
@@ -192,7 +189,6 @@ pub(crate) fn paint_decoded_image(
     }
 }
 
-/// Exact port of `flux_image.c::image_draw_nine` + `image_snap`.
 fn paint_nine_grid(
     image: std::sync::Arc<gpui::RenderImage>,
     frame_index: usize,
@@ -219,7 +215,7 @@ fn paint_nine_grid(
     let mut dx = [x0, x0 + n.left * k, x0 + dw - n.right * k, x0 + dw];
     let mut dy = [y0, y0 + n.top * k, y0 + dh - n.bottom * k, y0 + dh];
 
-    // Snap slice boundaries to device pixels (matching `flux_image.c::image_snap`).
+    // Snap slice boundaries to device pixels.
     let sf = window.scale_factor();
     if sf > 0.0 {
         for v in &mut dx {
@@ -261,11 +257,6 @@ fn paint_nine_grid(
     }
 }
 
-/// WinUI 3 `Image` control refactored 1:1 from `vendor/fluxent/src/render/flux_image.c`,
-/// `flux_image_decode.c`, and `flux_image_view.c`.
-///
-/// Supports off-UI-thread decoding, natural-size measurement, `Uniform` / `Fill` / `None` /
-/// `UniformToFill` stretch modes, animated GIF, APNG, crisp vector SVG rasterization, and NineGrid.
 #[derive(IntoElement, Clone)]
 pub struct FluentImage {
     mask: Option<gpui::Hsla>,

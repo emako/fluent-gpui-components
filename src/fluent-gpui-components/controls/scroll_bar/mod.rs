@@ -14,25 +14,22 @@ use crate::icon::font_icon;
 use crate::motion::{FluentAnimator, SCROLLBAR_SMALL_CHANGE, anim_key, lerpf};
 use crate::theme::ActiveFluentTheme;
 
-// Exact constants from `vendor/fluxent/src/render/flux_scroll_geom.h`,
-// `vendor/fluxent/src/controls/draw/flux_scroll.c`, and
-// `vendor/fluxent/src/controls/behavior/flux_scroll_bar.c`.
-const BAR_SIZE: f32 = 12.0; // FLUX_SCROLLBAR_FULL_SIZE
-const MINI_SIZE: f32 = 2.0; // FLUX_SCROLLBAR_MINI_SIZE
-const OVERLAY_THUMB_MAX: f32 = 8.0; // flux_scroll.c:156
-const THUMB_THIN: f32 = 8.0; // FLUX_SCROLLBAR_THUMB_THIN
-const THUMB_OFFSET: f32 = 2.0; // FLUX_SCROLLBAR_THUMB_OFFSET
-const THUMB_STROKE: f32 = 6.0; // FLUX_SCROLLBAR_THUMB_STROKE
-const THUMB_CORNER: f32 = 3.0; // FLUX_SCROLLBAR_CORNER
-const BTN_SIZE: f32 = 12.0; // FLUX_SCROLLBAR_BUTTON_SIZE
-const MIN_THUMB: f32 = 30.0; // FLUX_SCROLLBAR_MIN_THUMB
-const TOUCH_WIDTH: f32 = 2.0; // FLUX_SCROLLBAR_TOUCH_WIDTH
-const TOUCH_MIN: f32 = 32.0; // FLUX_SCROLLBAR_TOUCH_MIN
-const TOUCH_MARGIN: f32 = 2.0; // FLUX_SCROLLBAR_TOUCH_MARGIN
-const SB_REPEAT_DELAY_MS: u64 = 400; // flux_scroll_bar.c:12
-const SB_REPEAT_INTERVAL_MS: u64 = 50; // flux_scroll_bar.c:13
+const BAR_SIZE: f32 = 12.0;
+const MINI_SIZE: f32 = 2.0;
+const OVERLAY_THUMB_MAX: f32 = 8.0;
+const THUMB_THIN: f32 = 8.0;
+const THUMB_OFFSET: f32 = 2.0;
+const THUMB_STROKE: f32 = 6.0;
+const THUMB_CORNER: f32 = 3.0;
+const BTN_SIZE: f32 = 12.0;
+const MIN_THUMB: f32 = 30.0;
+const TOUCH_WIDTH: f32 = 2.0;
+const TOUCH_MIN: f32 = 32.0;
+const TOUCH_MARGIN: f32 = 2.0;
+const SB_REPEAT_DELAY_MS: u64 = 400;
+const SB_REPEAT_INTERVAL_MS: u64 = 50;
 
-/// WinUI 3 `ScrollBar` indicator mode matching `FluxScrollBarIndicator`.
+/// WinUI 3 `ScrollBar` indicator mode.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ScrollBarIndicatorMode {
     None,
@@ -59,7 +56,6 @@ pub(crate) struct ScrollBarParts {
     pub thumb_visible: bool,
 }
 
-/// Exact port of `flux_scroll_bar_parts` (`vendor/fluxent/src/render/flux_scroll_geom.h:71-122`).
 pub(crate) fn compute_scroll_bar_parts(
     bar_len: f32,
     minimum: f64,
@@ -242,8 +238,8 @@ fn spawn_sb_repeat_timer(
         .detach();
 }
 
-/// WinUI 3 `ScrollBar` ported 1:1 from `vendor/fluxent`:
-/// - **Standalone mode** (`flux_scroll_bar.c` + `flux_scroll.c:238-415` + `flux_scroll_geom.h`):
+/// WinUI 3 `ScrollBar`.
+/// - **Standalone mode**:
 ///   - Real `minimum..=maximum` range, `viewport_size` in range units, `small_change`, `large_change`
 ///   - `Mouse`, `Touch`, and `None` indicator modes; disabled state never expands on hover
 ///   - Exponential hover expansion (`1 - exp(-dt * 16.0)`) animating thumb cross-thickness (`2px -> 6px`),
@@ -865,7 +861,6 @@ impl RenderOnce for ScrollBar {
             return bar.child(dec).child(track).child(inc);
         }
 
-        // 2. Standalone ScrollBar — 1:1 port of `flux_scroll_bar.c` & `flux_scroll.c:238-415`.
         let minimum = self.minimum;
         let maximum = self.maximum.max(minimum);
         let range = (maximum - minimum).max(0.0);
@@ -952,7 +947,6 @@ impl RenderOnce for ScrollBar {
             if is_touch { 0.0 } else { 1.0 },
         );
 
-        // Exact `scroll_bar_palette` (`flux_scroll.c:248-259`)
         let (thumb_color, arrow_color_base, arrow_active_base, track_color_base) = if enabled {
             (
                 colors.ctrl_strong_fill_default,
@@ -1019,7 +1013,7 @@ impl RenderOnce for ScrollBar {
                     if is_touch { 0.0 } else { 1.0 },
                 );
 
-                // Paint track & thumb (`flux_scroll.c:297-361`)
+                // Paint track & thumb
                 let mut transparent = thumb_color;
                 transparent.a = 0.0;
 
@@ -1064,7 +1058,6 @@ impl RenderOnce for ScrollBar {
                     }
 
                     if p.thumb_visible {
-                        // Exact `scroll_bar_thumb_box` + `scroll_bar_inset` (`flux_scroll.c:277-295, 341-348`)
                         let across = if horizontal { bh } else { bw };
                         let box_size = THUMB_THIN + (across - THUMB_THIN) * expanded;
                         let box_offset =
@@ -1100,7 +1093,7 @@ impl RenderOnce for ScrollBar {
                     }
                 }
 
-                // Register window-level pointer handlers for drag & repeat (`flux_scroll_bar.c:144-189`)
+                // Register window-level pointer handlers for drag & repeat
                 if enabled {
                     let origin_along = if horizontal { bx } else { by };
                     let free_travel = (p.track_len - p.thumb_len).max(0.0);
@@ -1318,7 +1311,7 @@ impl RenderOnce for ScrollBar {
             .flex_shrink_0()
             .child(interactive_canvas);
 
-        // Paint arrow glyphs in Mouse mode when expanded > 0.005 (`flux_scroll.c:334-360`).
+        // Paint arrow glyphs in Mouse mode when expanded > 0.005.
         if !is_touch && expanded > 0.005 {
             let dec_el = div()
                 .absolute()
@@ -1360,7 +1353,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn scroll_bar_parts_match_flux_scroll_geom_h() {
+    fn scroll_bar_parts_follow_spec() {
         // Vertical bar height 200, range 0..1000, viewport 200, value 200, mouse mode (expanded=1.0)
         // track_len = 200 - 24 = 176
         // thumb_len = max(30, 176 * 200 / (200 + 1000)) = max(30, 29.333) = 30.0

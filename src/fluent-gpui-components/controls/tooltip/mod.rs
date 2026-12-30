@@ -15,8 +15,6 @@ use crate::motion::{FluentAnimator, anim_key};
 use crate::theme::{ActiveFluentTheme, FluentThemeColors};
 use crate::typography::UI_FONT_FAMILY;
 
-// Exact WinUI 3 / `vendor/fluxent` ToolTip constants
-// (`flux_tooltip.h:12-21`, `flux_tooltip.c:17`, `flux_app.c:45`).
 pub const TOOLTIP_DELAY_MS: u64 = 800;
 pub const TOOLTIP_RESHOW_WINDOW_SECS: f64 = 0.500;
 pub const TOOLTIP_MAX_WIDTH: f32 = 320.0;
@@ -30,12 +28,6 @@ pub const TOOLTIP_CORNER_RADIUS: f32 = 4.0;
 pub const TOOLTIP_CURSOR_ANCHOR_H: f32 = 20.0;
 const TOOLTIP_FADE_SECS: f64 = 0.083;
 
-/// Global ToolTip coordinator ported 1-to-1 from `struct FluxTooltip`
-/// (`vendor/fluxent/src/popup/flux_tooltip.c` + `src/app/flux_app.c`):
-/// - `800ms` initial hover delay (`FLUX_TOOLTIP_DELAY_MS`)
-/// - `500ms` quick-reshow window (`TOOLTIP_RESHOW_WINDOW_MS`) & instant switch while visible
-/// - Pointer position updates anchor while waiting, freezes once visible
-/// - Dismisses on pointer leave, any mouse down, or any keystroke
 pub struct TooltipManager {
     hovered_key: Option<u64>,
     text: Option<SharedString>,
@@ -67,7 +59,7 @@ impl Default for TooltipManager {
 impl TooltipManager {
     fn ensure(cx: &mut App) -> &mut Self {
         if !cx.has_global::<Self>() {
-            // Exact `app_key` (`flux_app.c:713`): any keystroke dismisses an active/pending tooltip.
+            // Any keystroke dismisses a visible tooltip or cancels a pending one.
             let sub = cx.intercept_keystrokes(|_ev, window, cx| {
                 if Self::dismiss_active(cx) {
                     window.refresh();
@@ -80,7 +72,7 @@ impl TooltipManager {
         cx.global_mut::<Self>()
     }
 
-    /// Dismiss any visible or pending tooltip (`flux_tooltip_dismiss`, `flux_tooltip.c:153-157`).
+    /// Dismiss any visible or pending tooltip.
     /// Keeps `hovered_key` intact so minor pointer movement after a click does not re-open the
     /// tooltip until the pointer leaves and re-enters the target.
     pub fn dismiss(window: &mut Window, cx: &mut App) {
@@ -111,7 +103,7 @@ impl TooltipManager {
                 .is_some_and(|t| (now - t) < TOOLTIP_RESHOW_WINDOW_SECS)
     }
 
-    /// Handle hover enter (`flux_tooltip_hover`, `flux_tooltip.c:130-151`).
+    /// Handle hover enter.
     fn hover_enter(
         key: u64,
         text: SharedString,
@@ -221,8 +213,7 @@ impl TooltipManager {
     }
 }
 
-/// Measure wrapped tooltip box size and whether it fits on a single line,
-/// matching `tooltip_measure_content` (`flux_tooltip.c:161-183`).
+/// Return the tooltip dimensions and whether the text fits on one line.
 fn measure_tooltip_box(window: &Window, text: &str) -> (f32, f32, bool) {
     let max_text_w = TOOLTIP_MAX_WIDTH - TOOLTIP_PAD_LEFT - TOOLTIP_PAD_RIGHT;
     if text.is_empty() {
@@ -339,12 +330,6 @@ fn build_tooltip_surface(
     el.child(text).into_any_element()
 }
 
-/// Hover-triggered WinUI 3 `ToolTip` wrapper ported 1-to-1 from
-/// `vendor/fluxent/src/popup/flux_tooltip.c` + `vendor/fluxent/src/app/flux_app.c`.
-///
-/// Wraps any element (`with_tooltip(id, child, text)`), showing a floating Fluent tooltip
-/// after `800ms` of hover (or immediately within the `500ms` quick-reshow window), anchored
-/// `4px` below the `20px` cursor box with automatic viewport flipping and clamping.
 #[derive(IntoElement)]
 pub struct ToolTipHost {
     settings: Option<crate::TemplateSettingsHandle<ToolTipTemplateSettings>>,
@@ -632,7 +617,7 @@ pub struct ToolTipTemplateSettings {
     pub bounds: Bounds<gpui::Pixels>,
 }
 
-/// Attach a hover-triggered WinUI 3 `ToolTip` to any GPUI element (matching `xtk_tooltip`).
+/// Attach a hover-triggered WinUI 3 `ToolTip` to any GPUI element.
 pub fn with_tooltip(
     id: impl Into<ElementId>,
     child: impl IntoElement,
@@ -641,7 +626,7 @@ pub fn with_tooltip(
     ToolTipHost::new(id, child, text)
 }
 
-/// Standalone WinUI 3 `ToolTip` surface element matching `flux_tooltip.h` / `flux_tooltip.c`.
+/// Standalone WinUI 3 `ToolTip` surface element.
 #[derive(IntoElement)]
 pub struct ToolTip {
     text: SharedString,
@@ -670,7 +655,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn tooltip_constants_match_flux_tooltip_h() {
+    fn tooltip_constants_follow_spec() {
         assert_eq!(TOOLTIP_DELAY_MS, 800);
         assert!((TOOLTIP_RESHOW_WINDOW_SECS - 0.5).abs() < 1e-9);
         assert_eq!(TOOLTIP_MAX_WIDTH, 320.0);
@@ -684,7 +669,7 @@ mod tests {
     }
 
     #[test]
-    fn tooltip_reshow_window_matches_flux_tooltip_c() {
+    fn tooltip_reshow_window_uses_expected_timing() {
         let mut mgr = TooltipManager::default();
         assert!(!mgr.should_reshow(10.0));
 

@@ -11,10 +11,6 @@ use crate::theme::{ActiveFluentTheme, metrics};
 
 type BoolCallback = Rc<dyn Fn(bool, &mut Window, &mut App)>;
 
-/// WinUI 3 `ToggleSwitch` with exact `flux_toggle_record.c` animation:
-/// - Linear-sRGB track crossfade & fading off-border
-/// - Smooth knob travel (`off_x -> on_x`) + press travel extension (`±3px`)
-/// - Hover grow (`12 -> 14px`) + press horizontal stretch (`14 -> 17px`)!
 #[derive(IntoElement)]
 pub struct ToggleSwitch {
     settings: Option<crate::TemplateSettingsHandle<ToggleSwitchTemplateSettings>>,
@@ -160,7 +156,6 @@ impl RenderOnce for ToggleSwitch {
         };
         let knob_color = lerp_color(knob_off, knob_on, st.check);
 
-        // Exact `switch_draw_knob` geometry from `flux_toggle_record.c`
         let track_w = metrics::TOGGLE_WIDTH;
         let track_h = metrics::TOGGLE_HEIGHT;
         let off_x = track_h * 0.5;

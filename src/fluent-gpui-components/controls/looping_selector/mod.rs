@@ -1,9 +1,3 @@
-//! WinUI 3 `LoopingSelector` ported 1-to-1 from `vendor/fluxent`:
-//! - `src/render/flux_looping_geom.h`
-//! - `src/controls/data/flux_looping_data.h`
-//! - `src/controls/behavior/flux_looping_selector.c`
-//! - `src/controls/draw/flux_looping_record.c`
-
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::Duration;
@@ -21,9 +15,9 @@ use crate::controls::datetime::{
 use crate::motion::{FluentAnimator, SCROLLBAR_SMALL_CHANGE, anim_key, ease_out_cubic};
 use crate::theme::{ActiveFluentTheme, metrics};
 
-pub const FLUX_LOOPING_PANEL_SLOTS: i32 = 1001;
-pub const FLUX_LOOPING_ITEM_HEIGHT: f32 = 40.0;
-pub const FLUX_LOOPING_BUTTON_H: f32 = 34.0;
+pub const LOOPING_PANEL_SLOTS: i32 = 1001;
+pub const LOOPING_ITEM_HEIGHT: f32 = 40.0;
+pub const LOOPING_BUTTON_H: f32 = 34.0;
 
 const LOOP_REPEAT_DELAY_MS: u64 = 500;
 const LOOP_REPEAT_INTERVAL_MS: u64 = 33;
@@ -98,12 +92,12 @@ fn looping_mod(x: i32, n: usize) -> usize {
 
 #[inline]
 fn looping_up_rect(w: f32, h: f32) -> FRect {
-    FRect::new(0.0, 0.0, w, h.min(FLUX_LOOPING_BUTTON_H))
+    FRect::new(0.0, 0.0, w, h.min(LOOPING_BUTTON_H))
 }
 
 #[inline]
 fn looping_down_rect(w: f32, h: f32) -> FRect {
-    let bh = h.min(FLUX_LOOPING_BUTTON_H);
+    let bh = h.min(LOOPING_BUTTON_H);
     FRect::new(0.0, h - bh, w, bh)
 }
 
@@ -153,7 +147,7 @@ impl LoopingState {
         Self {
             initialized: false,
             item_count: 0,
-            item_height: FLUX_LOOPING_ITEM_HEIGHT,
+            item_height: LOOPING_ITEM_HEIGHT,
             viewport_h: 200.0,
             should_loop: false,
             selected: 0,
@@ -190,7 +184,7 @@ impl LoopingState {
                 .unwrap_or(i32::MAX)
                 .saturating_mul(3)
                 .saturating_add(1)
-                .max(FLUX_LOOPING_PANEL_SLOTS)
+                .max(LOOPING_PANEL_SLOTS)
         } else {
             self.item_count.max(1) as i32
         };
@@ -526,7 +520,7 @@ impl LoopingSelector {
             selected: sel,
             width: 140.0,
             height: 200.0,
-            item_height: FLUX_LOOPING_ITEM_HEIGHT,
+            item_height: LOOPING_ITEM_HEIGHT,
             should_loop: true,
             enabled: true,
             accent: false,
@@ -762,7 +756,7 @@ impl RenderOnce for LoopingSelector {
             let first = m.first_visible(snapshot.scroll_y);
             let margin = LOOP_ITEM_MARGIN_X + LOOP_ITEM_CONTENT_X;
             let inset = if enabled && snapshot.pointer_inside {
-                FLUX_LOOPING_BUTTON_H.min(height * 0.5)
+                LOOPING_BUTTON_H.min(height * 0.5)
             } else {
                 0.
             };
@@ -1170,7 +1164,6 @@ impl RenderOnce for LoopingSelector {
                                 };
 
                                 if accent {
-                                    // 3-band pixel clip matching `looping_accent_text` in `flux_looping_record.c:67-85`
                                     let cell_top = cell.y;
                                     let cell_bottom = cell.y + cell.h;
                                     let bands = [
@@ -1225,7 +1218,7 @@ impl RenderOnce for LoopingSelector {
                                 }
                             }
 
-                            // Hover up/down repeat buttons (`flux_looping_record`)
+                            // Hover up/down repeat buttons
                             if enabled && paint_st.pointer_inside {
                                 let up = looping_up_rect(bw, bh);
                                 let down = looping_down_rect(bw, bh);

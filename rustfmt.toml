@@ -2,7 +2,7 @@
 # https://doc.rust-lang.org/style-guide/
 #
 # Crate edition comes from each Cargo.toml. edition = "2024" selects
-# style edition 2024. vendor/oxent/rustfmt.toml does not apply here.
+# style edition 2024.
 
 max_width = 100
 hard_tabs = false

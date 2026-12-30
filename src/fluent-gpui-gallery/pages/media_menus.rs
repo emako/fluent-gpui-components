@@ -302,7 +302,6 @@ fn avatar_labeled(caption: &str, avatar: impl IntoElement) -> impl IntoElement {
         .child(fluent_text(caption.to_string()).size(12.0))
 }
 
-/// 1:1 port of `vendor/fluxent/examples/gallery_decl/pages/media/avatar.c`.
 pub fn render_person_picture(
     app: &GalleryApp,
     _w: &mut Window,
@@ -375,7 +374,7 @@ pub fn render_person_picture(
                     .items_center()
                     .gap(px(16.0))
                     .child(
-                        person_picture("Fluxent User")
+                        person_picture("Alex Morgan")
                             .size(96.0)
                             .badge_number(app.pp_badge)
                             .group(app.pp_group),
@@ -416,8 +415,6 @@ pub fn render_person_picture(
         .into_any_element()
 }
 
-/// 1:1 port of `vendor/fluxent/examples/gallery_decl/pages/shell/motion.c`
-/// driven at 60-120fps by `FluentAnimator` (`flux_motion_*.c` pure-Rust port).
 pub fn render_motion(
     app: &GalleryApp,
     window: &mut Window,
@@ -948,7 +945,7 @@ pub fn render_motion(
         );
     }
 
-    // Exact dual-layer Z elevation shadow matching `flux_motion_paint_shadow`.
+    // Exact dual-layer Z elevation shadow.
     if flight.shadow_z > 0.5 {
         conn_stage = conn_stage.child(connected_shadow(
             flight.shadow_rect,
@@ -1349,7 +1346,6 @@ const MENU_CHOICES: [&str; 10] = [
     "Help > About",
 ];
 
-/// 1:1 port of `vendor/fluxent/examples/gallery_decl/pages/menus/menubar.c`.
 pub fn render_menus(app: &GalleryApp, _w: &mut Window, cx: &mut Context<GalleryApp>) -> AnyElement {
     let choice_idx = if app.menu_choice < MENU_CHOICES.len() {
         app.menu_choice
@@ -1453,8 +1449,8 @@ pub fn render_menus(app: &GalleryApp, _w: &mut Window, cx: &mut Context<GalleryA
         .child(example_plain(
             "A HyperlinkButton opens the project page.",
             card().w_full().items_start().child(
-                hyperlink_button("menus-link", "FluXent on GitHub")
-                    .url("https://github.com/Project-Xent"),
+                hyperlink_button("menus-link", "WinUI on GitHub")
+                    .url("https://github.com/microsoft/microsoft-ui-xaml"),
             ),
             None,
         ))
@@ -2017,7 +2013,6 @@ pub fn render_task_dialog(
         .into_any_element()
 }
 
-/// 1:1 port of `vendor/fluxent/examples/gallery_decl/pages/dialogs/teachtip.c`.
 pub fn render_teaching_tip(
     app: &GalleryApp,
     _w: &mut Window,

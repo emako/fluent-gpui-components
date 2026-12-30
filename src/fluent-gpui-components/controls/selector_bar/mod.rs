@@ -16,8 +16,6 @@ use crate::theme::{ActiveFluentTheme, metrics};
 
 type IndexCallback = Rc<dyn Fn(usize, &mut Window, &mut App)>;
 
-// Exact WinUI 3 / `vendor/fluxent` SelectorBar constants
-// (`flux_selector_bar.c:24,175,213-218`, `flux_adv_record.c:819-865`).
 const SB_ANIM_SECS: f64 = 0.167;
 const SB_VIEWPORT_PAD_V: f32 = 4.0;
 const SB_ITEM_PAD_X: f32 = 12.0;
@@ -76,13 +74,12 @@ impl SelectorBarStore {
     }
 }
 
-/// Exact port of `selector_draw_pill` width formula (`flux_adv_record.c:833`).
 #[inline]
 pub(crate) fn selector_pill_width(pill_t: f32) -> f32 {
     SB_PILL_MIN_W + SB_PILL_GROW_W * pill_t.clamp(0.0, 1.0)
 }
 
-/// Item descriptor for `SelectorBar` matching `XtkSelectorItem` (`flux_selector_bar_data.h`).
+/// Item descriptor for `SelectorBar`.
 #[derive(Clone, Debug)]
 pub struct SelectorBarItem {
     pub label: SharedString,
@@ -110,13 +107,6 @@ impl SelectorBarItem {
     }
 }
 
-/// WinUI 3 `SelectorBar` ported 1:1 from `vendor/fluxent/src/controls/behavior/flux_selector_bar.c`
-/// and `flux_adv_record.c:819-865`:
-/// - Horizontal strip of pill toggles with no background fill hover box (pure foreground state color)
-/// - `167ms` `(0, 0, 0, 1)` bottom indicator pill growing from `4px` to `16px` (`3px` tall, `1px` radius)
-/// - Deselected items clear `pill_t = 0.0` immediately; initial selection starts at `1.0` without intro animation
-/// - Keyboard navigation (`Left` / `Right` / `Home` / `End` / `Enter` / `Space`) skipping disabled items
-///   with keyboard-only focus ring (`2px` outset around item bounds)
 #[derive(IntoElement)]
 pub struct SelectorBar {
     tab_strip: Option<Vec<bool>>,
@@ -219,7 +209,6 @@ impl RenderOnce for SelectorBar {
             .map(|it| !self.enabled || it.disabled)
             .collect();
 
-        // Exact `sb_select` + `sb_anim_step` (`flux_selector_bar.c:32-66`):
         // Initial selection snaps immediately to pill_t = 1.0; selection change animates new item
         // from 0.0 -> 1.0 over 167ms cubic_bezier(0, 0, 0, 1) while old item drops to 0.0 immediately.
         let (pill_anim_item, pill_t, anim_active, focused_idx, keyboard_focus, focus_handle) =
@@ -287,7 +276,6 @@ impl RenderOnce for SelectorBar {
             let item_key = anim_key(&item_id);
             let (hovered, pressed) = control_hover_press(item_key, cx);
 
-            // Exact `selector_fg` (`flux_adv_record.c:819-828`):
             let contextual = self.tab_strip.as_ref().is_some_and(|flags| flags[i]);
             let fg = if !enabled {
                 colors.text_disabled
@@ -348,7 +336,6 @@ impl RenderOnce for SelectorBar {
                 }
             }
 
-            // Content sits vertically centered in `bounds.h - 3.0` (`flux_adv_record.c:851,856`).
             let mut inner = div()
                 .mb(px(if tab_strip { 0. } else { SB_PILL_H * 0.5 }))
                 .flex()
@@ -385,7 +372,6 @@ impl RenderOnce for SelectorBar {
                 btn = btn.child(crate::anchor_bounds_tracker(item_key));
             }
 
-            // Exact `selector_draw_pill` (`flux_adv_record.c:830-839`).
             if item_pill_t > 0.001 {
                 btn = btn.child(
                     div().absolute().inset_0().child(

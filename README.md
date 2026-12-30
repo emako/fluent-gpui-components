@@ -2,7 +2,7 @@
 
 Pure-Rust [Fluent Design](https://learn.microsoft.com/windows/apps/design/) (WinUI 3) components for [GPUI](https://gpui.rs), plus an interactive gallery.
 
-The library implements the controls in Rust using the reference trees in [`vendor/fluxent`](https://github.com/Project-Xent/fluxent) and [`vendor/oxent`](https://github.com/Project-Xent/oxent). Widgets, color tokens, metrics, the bundled Fluent System Icons table, and the WinUI 3 motion timings live in Rust and render through GPUI (`gpui-pre` 0.3.12).
+Widgets, color tokens, metrics, the bundled Fluent System Icons table, and the WinUI 3 motion timings live in Rust and render through GPUI (`gpui-pre` 0.3.12).
 
 ## Crates
 
@@ -28,16 +28,15 @@ cargo run -p fluent-gpui-gallery
 Fetch the reference submodules with
 
 ```powershell
-git submodule update --init
+git submodule update --init --recursive
 ```
 
 The workspace pins the following reference revisions.
 
 | Submodule | Upstream | Commit |
 | --- | --- | --- |
-| `vendor/fluxent` | https://github.com/Project-Xent/fluxent.git | `330985260e9c735ed247e0198edee0d9d5a704de` |
-| `vendor/oxent` | https://github.com/Project-Xent/oxent.git | `48ba926ac749d5b2f8b49e89b4122c69305c81db` |
 | `vendor/microsoft-ui-xaml` | https://github.com/microsoft/microsoft-ui-xaml.git | `e07a84fb6b69dd1fb674470dcc767889a8137159` |
+| `vendor/community-toolkit-windows` | https://github.com/CommunityToolkit/Windows.git | `141e405ebd79545e9a8436c87a1069a01db355b1` |
 
 ## Gallery visual tests
 

@@ -30,12 +30,6 @@ pub struct MenuBarGroup {
     pub items: Vec<MenuFlyoutEntry>,
 }
 
-/// WinUI 3 `MenuBar` ported 1-to-1 from `vendor/fluxent/src/controls/behavior/flux_menu_bar.c`
-/// and `flux_adv_record.c::flux_rec_menuitem`.
-///
-/// Supports hover-switching across top-level menus when open, keyboard navigation
-/// (`Up`/`Down`/`Left`/`Right`/`Home`/`End`/`Enter`/`Space`/`Escape`), and both
-/// controlled (`open_group` + `on_toggle_group`) and uncontrolled open state.
 #[derive(IntoElement)]
 pub struct MenuBar {
     id: ElementId,
@@ -228,7 +222,7 @@ impl RenderOnce for MenuBar {
 
             btn = crate::controls::interaction::focus_target(btn, btn_key, None, window, cx)
                 .role(gpui::Role::MenuItem);
-            // Hover-switching between top-level menus when any menu is open (`flux_menu_bar.c:59-64`)
+            // Hover-switching between top-level menus when any menu is open
             if any_open && !is_open {
                 btn = btn.on_hover(move |hovered, w, cx| {
                     if *hovered {

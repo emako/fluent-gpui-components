@@ -10,10 +10,6 @@ use crate::theme::{ActiveFluentTheme, metrics};
 
 type ClickCallback = Rc<dyn Fn(&mut Window, &mut App)>;
 
-/// WinUI 3 `RadioButton` with exact `flux_toggle_record.c` animation:
-/// - Inner dot scales via `ease_out_quad(anim.check)`
-/// - Hover grows dot radius `6 -> 7`, press shrinks `7 -> 5`
-/// - Unchecked press displays press preview dot (`10px * anim.press`).
 #[derive(IntoElement)]
 pub struct RadioButton {
     id: ElementId,
@@ -227,7 +223,6 @@ impl RenderOnce for RadioButton {
             (fill, stroke, colors.text_on_accent_primary)
         };
 
-        // Exact `radio_glyph_size` from `flux_toggle_record.c`
         let radius = lerpf(lerpf(6.0, 7.0, st.hover), 5.0, st.press);
         let checked_d = radius * 2.0 * ease_out_quad(st.check);
         let preview_d = if !self.checked && self.enabled {

@@ -98,7 +98,7 @@ pub struct GalleryApp {
     pub time_picker_24: ClockTime,
     pub looping_idx: usize,
 
-    // Layout & scrolling (1:1 port of vendor/fluxent gallery_model.c)
+    // Layout & scrolling
     pub exp_open: bool,
     pub panel_narrow: bool,
     pub panel_clicks: usize,
@@ -116,7 +116,7 @@ pub struct GalleryApp {
     pub scroll_h: f64,
     pub scroll_v: f64,
 
-    // Media & motion (1:1 port of vendor/fluxent gallery_decl pages/media + pages/shell/motion.c)
+    // Media & motion
     pub pp_badge: i32,
     pub pp_group: bool,
     pub imp_mask: u32,
@@ -131,7 +131,7 @@ pub struct GalleryApp {
     pub conn_detail: bool,
     pub reduced_override: ReducedMotionOverride,
 
-    // Menus, dialogs & flyouts (1:1 port of vendor/fluxent gallery_model.c)
+    // Menus, dialogs & flyouts
     pub cmd_last: Option<usize>,
     pub flyout_action: Option<&'static str>,
     pub flyout_expanded: bool,
@@ -159,7 +159,7 @@ pub struct GalleryApp {
     pub tip_actions: i32,
     pub tip_close_reason: i32,
 
-    // Navigation (1:1 port of vendor/fluxent gallery_model.c)
+    // Navigation
     pub breadcrumb_click: Option<usize>,
     pub nav_demo_sel: usize,
     pub nav_demo_mode: usize,
@@ -183,13 +183,13 @@ pub struct GalleryApp {
     pub tab_sel: usize,
     pub next_tab_id: usize,
 
-    // Status & info (1:1 port of vendor/fluxent gallery_model.c)
+    // Status & info
     pub badge_value: i32,
     pub infobar_open: [bool; 4],
     pub progress_val: f32,
     pub progress_indet: bool,
 
-    // Text (1:1 port of vendor/fluxent gallery_model.c)
+    // Text
     pub suggest_input: Entity<TextInputState>,
     pub token_input: Entity<TextInputState>,
     pub tags: Vec<gpui::SharedString>,
@@ -202,7 +202,7 @@ pub struct GalleryApp {
     pub terms: fluent_gpui_components::TextDictionary,
     pub password_input: Entity<TextInputState>,
 
-    // Windowing & system (1:1 port of vendor/fluxent gallery_model.c)
+    // Windowing & system
     pub tb_back_clicks: i32,
     pub tb_pane_clicks: i32,
     pub dd_hover: bool,
@@ -212,18 +212,17 @@ pub struct GalleryApp {
     pub dd_exe: String,
 }
 
-/// Path to `%LOCALAPPDATA%\fluxent-gallery.ini` matching `settings_path` in `gallery_model.c:12-15`.
 fn backdrop_settings_path() -> Option<std::path::PathBuf> {
     let base = std::env::var_os("LOCALAPPDATA")?;
     if base.is_empty() {
         return None;
     }
     let mut path = std::path::PathBuf::from(base);
-    path.push("fluxent-gallery.ini");
+    path.push("fluent-gpui-gallery.ini");
     Some(path)
 }
 
-/// Loads the persisted backdrop choice (`gallery_backdrop_load` in `gallery_model.c:17-25`).
+/// Loads the persisted backdrop choice.
 pub fn load_saved_backdrop() -> Backdrop {
     let Some(path) = backdrop_settings_path() else {
         return Backdrop::Mica;
@@ -243,7 +242,7 @@ pub fn load_saved_backdrop() -> Backdrop {
     Backdrop::Mica
 }
 
-/// Persists the backdrop choice (`gallery_backdrop_apply` in `gallery_model.c:27-34`).
+/// Persists the backdrop choice.
 pub fn save_backdrop(backdrop: Backdrop) {
     if let Some(path) = backdrop_settings_path() {
         let _ = std::fs::write(path, format!("backdrop={}\n", backdrop.index()));

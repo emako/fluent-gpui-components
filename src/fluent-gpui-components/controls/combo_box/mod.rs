@@ -220,8 +220,6 @@ impl ComboNavigation {
     }
 }
 
-/// WinUI 3 `ComboBox` with exact 28-frame Down-Chevron bounce, editable input support,
-/// and WinUI 3 `FLUX_POPUP_ANIM_SPLIT` bidirectional clip-reveal overlay animation.
 #[derive(IntoElement)]
 pub struct ComboBox {
     accessible_name: Option<SharedString>,
