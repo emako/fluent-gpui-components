@@ -1,4 +1,4 @@
-//! Independent GPUI scenes paired with tools/toolkit-parity/reference.
+//! GPUI capture scenes for WinUI and Toolkit controls.
 //! Every sample is rendered by the public control, without reference bitmaps.
 mod scenes;
 use fluent_gpui_components::*;
@@ -8,8 +8,8 @@ use gpui::{
 };
 use std::path::{Path, PathBuf};
 
-const CASES: &str = include_str!("../../../tools/toolkit-parity/cases.tsv");
-const EXTRA: &str = include_str!("../../../tools/toolkit-parity/extra.tsv");
+const CASES: &str = include_str!("toolkit/cases.tsv");
+const EXTRA: &str = include_str!("toolkit/extra.tsv");
 fn scene_height(name: &str) -> f32 {
     if name == "ToolkitColorPicker" {
         520.

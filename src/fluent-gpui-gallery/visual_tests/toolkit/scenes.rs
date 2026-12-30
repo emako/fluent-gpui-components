@@ -3,9 +3,8 @@ use super::*;
 use gpui::{AnyElement, Div, rgb};
 const PALETTE: [u32; 6] = [0xc7e5ff, 0xc3efda, 0xffd6c2, 0xded2fc, 0xffedb9, 0xc2edf2];
 use std::sync::LazyLock;
-static INPUT: LazyLock<serde_json::Value> = LazyLock::new(|| {
-    serde_json::from_str(include_str!("../../../../tools/toolkit-parity/inputs.json")).unwrap()
-});
+static INPUT: LazyLock<serde_json::Value> =
+    LazyLock::new(|| serde_json::from_str(include_str!("inputs.json")).unwrap());
 fn value(key: &str, i: usize) -> usize {
     INPUT[key][i].as_u64().unwrap() as usize
 }
