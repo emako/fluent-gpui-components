@@ -1,11 +1,9 @@
 use fluent_gpui_components::{
     ActiveFluentTheme, Backdrop, Button, ButtonStyle, FluentTheme, InfoBarSeverity, NavPaneMode,
     ThemeMode, TypeStyle, card, checkbox, combo_box, fluent_text, font_icon, info_bar, rgb_bytes,
+    settings_card,
 };
-use gpui::{
-    AnyElement, Context, InteractiveElement, IntoElement, ParentElement,
-    StatefulInteractiveElement, Styled, Window, div, px,
-};
+use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, Window, div, px};
 
 use crate::gallery_pages::{self, Page};
 use crate::state::GalleryApp;
@@ -88,27 +86,18 @@ pub fn render_home(
 ) -> AnyElement {
     let accent = cx.fluent_theme().colors.accent_default;
 
-    let tile = |icon: &str, title: &str, body: &str, target: Page| {
-        let view = cx.entity().clone();
-        card()
-            .flex_1()
-            .min_w(px(210.0))
-            .child(font_icon(icon.to_string()).size(22.0).color(accent))
-            .child(
-                fluent_text(title.to_string())
-                    .style(TypeStyle::BodyStrong)
-                    .size(15.0),
-            )
-            .child(fluent_text(body.to_string()).size(13.0).secondary())
-            .child(
-                div().pt(px(4.0)).child(
-                    Button::new(format!("home-go-{title}"), "Explore")
-                        .style(ButtonStyle::Subtle)
-                        .on_click(move |_, cx| {
-                            view.update(cx, |a, cx| a.navigate(target, cx));
-                        }),
-                ),
-            )
+    let tile = |icon: &'static str, title: &'static str, body: &'static str, target: Page| {
+        let view = cx.entity();
+        div().flex().flex_1().min_w(px(248.0)).child(
+            settings_card(format!("home-go-{title}"), title)
+                .header_icon_element(font_icon(icon).size(20.0).color(accent))
+                .wrap_thresholds(476.0, 248.0)
+                .header(fluent_text(title).style(TypeStyle::BodyStrong))
+                .description(body)
+                .on_click(move |_, cx| {
+                    view.update(cx, |a, cx| a.navigate(target, cx));
+                }),
+        )
     };
 
     div()
@@ -159,41 +148,19 @@ pub fn render_category(
     _window: &mut Window,
     cx: &mut Context<GalleryApp>,
 ) -> AnyElement {
-    let kids = gallery_pages::children_of(cat);
-    let accent = cx.fluent_theme().colors.accent_default;
-
     let mut grid = div().w_full().flex().flex_wrap().gap(px(12.0));
-    for child_page in kids {
-        let view = cx.entity().clone();
+    for child_page in gallery_pages::children_of(cat) {
+        let view = cx.entity();
         let name = gallery_pages::label(child_page);
         grid = grid.child(
-            div()
-                .id(format!("cat-card-{name}"))
-                .w(px(210.0))
-                .on_click(move |_, _, cx| {
-                    view.update(cx, |a, cx| a.navigate(child_page, cx));
-                })
-                .child(
-                    card()
-                        .w_full()
-                        .flex_row()
-                        .items_center()
-                        .justify_between()
-                        .gap(12.0)
-                        .child(
-                            div()
-                                .flex()
-                                .flex_col()
-                                .gap(px(2.0))
-                                .child(fluent_text(name).style(TypeStyle::BodyStrong))
-                                .child(
-                                    fluent_text("Open interactive sample")
-                                        .size(12.0)
-                                        .secondary(),
-                                ),
-                        )
-                        .child(font_icon("ChevronRight").size(12.0).color(accent)),
-                ),
+            div().w(px(248.0)).max_w_full().child(
+                settings_card(format!("cat-card-{name}"), name)
+                    .header(fluent_text(name).style(TypeStyle::BodyStrong))
+                    .description("Open interactive sample")
+                    .on_click(move |_, cx| {
+                        view.update(cx, |a, cx| a.navigate(child_page, cx));
+                    }),
+            ),
         );
     }
 

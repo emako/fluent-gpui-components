@@ -714,11 +714,7 @@ pub fn render_scroll_bar(
     _w: &mut Window,
     cx: &mut Context<GalleryApp>,
 ) -> AnyElement {
-    use fluent_gpui_components::{
-        ActiveFluentTheme, FluentAnimator, ScrollBarIndicatorMode, scroll_viewer,
-    };
-    let v_vert = cx.entity().clone();
-    let v_horiz = cx.entity().clone();
+    use fluent_gpui_components::{ActiveFluentTheme, FluentAnimator, scroll_viewer};
     let preview = cx.entity().clone();
     let auto_hide = app
         .scroll_bar_auto_hide
@@ -786,55 +782,122 @@ pub fn render_scroll_bar(
             ),
             None,
         ))
-        .child(example_section(
-            "A vertical ScrollBar over a range of 1000 with a viewport of 200.",
-            scroll_bar("sb-v")
-                .always_visible(!auto_hide)
-                .horizontal(false)
-                .length(200.0)
-                .max(1000.0)
-                .value(app.scroll_v)
-                .viewport_size(200.0)
-                .on_change(move |val, _, cx| {
-                    v_vert.update(cx, |a, cx| {
-                        a.scroll_v = val;
-                        cx.notify();
-                    });
-                }),
-            Some(format!("{:.0}", app.scroll_v)),
-        ))
-        .child(example_section(
-            "A horizontal ScrollBar with a line step of 5 and a page step of 100.",
-            scroll_bar("sb-h")
-                .always_visible(!auto_hide)
-                .horizontal(true)
-                .length(300.0)
-                .max(500.0)
-                .value(app.scroll_h)
-                .viewport_size(100.0)
-                .small_change(5.0)
-                .large_change(100.0)
-                .on_change(move |val, _, cx| {
-                    v_horiz.update(cx, |a, cx| {
-                        a.scroll_h = val;
-                        cx.notify();
-                    });
-                }),
-            Some(format!("{:.0}", app.scroll_h)),
-        ))
-        .child(example_section(
-            "A disabled touch indicator follows the horizontal value.",
-            scroll_bar("sb-disabled")
-                .horizontal(true)
-                .length(300.0)
-                .max(500.0)
-                .value(app.scroll_h)
-                .viewport_size(100.0)
-                .indicator_mode(ScrollBarIndicatorMode::Touch)
-                .enabled(false),
-            None,
-        ))
+        .child(standalone_scroll_bars(app, auto_hide, cx))
         .into_any_element()
+}
+
+fn standalone_scroll_bars(
+    app: &GalleryApp,
+    auto_hide: bool,
+    cx: &mut Context<GalleryApp>,
+) -> impl IntoElement {
+    use fluent_gpui_components::{ScrollBarIndicatorMode as Mode, TypeStyle};
+
+    let mode = app.scroll_indicator_mode;
+    let modes = [
+        ("MouseIndicator", Mode::Mouse),
+        ("TouchIndicator", Mode::Touch),
+        ("None", Mode::None),
+    ];
+    let view = cx.entity();
+    let selector = combo_box("sb-indicator-mode", modes.map(|(label, _)| label))
+        .header("IndicatorMode")
+        .width(192.)
+        .selected(modes.iter().position(|&(_, value)| value == mode))
+        .on_select(move |index, _, cx| {
+            view.update(cx, |a, cx| {
+                a.scroll_indicator_mode = modes[index].1;
+                cx.notify();
+            });
+        });
+    let help = match mode {
+        Mode::Mouse => "Drag either thumb. The disabled indicator follows the horizontal bar.",
+        Mode::Touch => "The thin bars show position only. Switch to MouseIndicator to drag.",
+        Mode::None => "Both bars are hidden. Their values are preserved.",
+    };
+    let v = cx.entity();
+    let vertical = scroll_bar("sb-v")
+        .indicator_mode(mode)
+        .always_visible(!auto_hide)
+        .length(200.)
+        .max(1000.)
+        .value(app.scroll_v)
+        .viewport_size(200.)
+        .on_change(move |value, _, cx| {
+            v.update(cx, |a, cx| {
+                a.scroll_v = value;
+                cx.notify();
+            });
+        });
+    let horizontal_bar = |id: &'static str| {
+        scroll_bar(id)
+            .horizontal(true)
+            .length(300.)
+            .max(500.)
+            .value(app.scroll_h)
+            .viewport_size(100.)
+    };
+    let h = cx.entity();
+    let horizontal = horizontal_bar("sb-h")
+        .indicator_mode(mode)
+        .always_visible(!auto_hide)
+        .small_change(5.)
+        .large_change(100.)
+        .on_change(move |value, _, cx| {
+            h.update(cx, |a, cx| {
+                a.scroll_h = value;
+                cx.notify();
+            });
+        });
+    let follower = horizontal_bar("sb-disabled")
+        .indicator_mode(Mode::Touch)
+        .enabled(false);
+    let caption = |text| fluent_text(text).size(13.).secondary();
+    let column = || div().flex().flex_col().gap(px(8.));
+    example_section(
+        "Standalone scroll bars",
+        div()
+            .w_full()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(px(28.))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(16.))
+                    .child(vertical)
+                    .child(
+                        column()
+                            .w(px(248.))
+                            .child(
+                                fluent_text(format!("Vertical   {:.0} / 1000", app.scroll_v))
+                                    .style(TypeStyle::BodyStrong),
+                            )
+                            .child(caption("Viewport 200  ·  Steps 1 / 10"))
+                            .child(selector)
+                            .child(div().min_h(px(36.)).child(caption(help))),
+                    ),
+            )
+            .child(
+                column()
+                    .w(px(300.))
+                    .child(
+                        fluent_text(format!("Horizontal   {:.0} / 500", app.scroll_h))
+                            .style(TypeStyle::BodyStrong),
+                    )
+                    .child(caption("Viewport 100  ·  Steps 5 / 100"))
+                    .child(horizontal)
+                    .child(
+                        div()
+                            .mt(px(12.))
+                            .child(caption("TouchIndicator (disabled)")),
+                    )
+                    .child(follower),
+            ),
+        None,
+    )
 }
 
 pub fn render_scroll_view(app: &GalleryApp, cx: &mut Context<GalleryApp>) -> AnyElement {
