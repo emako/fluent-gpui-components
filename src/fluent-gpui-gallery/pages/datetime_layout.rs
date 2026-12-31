@@ -714,21 +714,49 @@ pub fn render_scroll_bar(
     _w: &mut Window,
     cx: &mut Context<GalleryApp>,
 ) -> AnyElement {
-    use fluent_gpui_components::{ActiveFluentTheme, FluentAnimator, scroll_viewer};
-    let preview = cx.entity().clone();
+    use fluent_gpui_components::{
+        ActiveFluentTheme, FluentAnimator, ScrollBarIndicatorMode as Mode, scroll_viewer,
+    };
+    let preview = cx.entity();
+    let view = cx.entity();
     let auto_hide = app
         .scroll_bar_auto_hide
         .unwrap_or_else(|| FluentAnimator::global(cx).auto_hide_scroll_bars());
-    let help = if auto_hide {
-        "Move over the list to see the thin indicator. Pause on it to reveal the arrows."
-    } else {
-        "The track and arrows stay visible. Turn on auto-hide to preview the transition."
+    let modes = [
+        ("Auto", None),
+        ("MouseIndicator", Some(Mode::Mouse)),
+        ("TouchIndicator", Some(Mode::Touch)),
+        ("None", Some(Mode::None)),
+    ];
+    let mode = app.viewer_indicator_mode;
+    let help = match mode {
+        Some(Mode::None) => "The indicator is hidden. You can still scroll the list.",
+        Some(Mode::Touch) => "Scroll the list to move the thin indicator. It cannot be dragged.",
+        None if auto_hide => {
+            "Touch pans show a thin indicator. Move the mouse over the bar to reveal the arrows."
+        }
+        _ if auto_hide => {
+            "Move over the list to see the thin indicator. Pause on it to reveal the arrows."
+        }
+        _ => "The track and arrows stay visible while auto-hide is off.",
     };
     let options = div()
         .w(px(248.))
         .flex()
         .flex_col()
         .gap(px(10.))
+        .child(
+            combo_box("sb-viewer-mode", modes.map(|(label, _)| label))
+                .header("IndicatorMode")
+                .width(192.)
+                .selected(modes.iter().position(|&(_, value)| value == mode))
+                .on_select(move |index, _, cx| {
+                    view.update(cx, |a, cx| {
+                        a.viewer_indicator_mode = modes[index].1;
+                        cx.notify();
+                    });
+                }),
+        )
         .child(
             toggle_switch("sb-auto-hide")
                 .header("Automatically hide scroll bars")
@@ -746,18 +774,19 @@ pub fn render_scroll_bar(
                 .size(12.)
                 .secondary(),
         );
+    let mut viewer = scroll_viewer("sb-colors")
+        .h(240.)
+        .auto_hide_scroll_bars(auto_hide);
+    if let Some(mode) = mode {
+        viewer = viewer.indicator_mode(mode);
+    }
     let palette = div()
         .w(px(288.))
         .max_w_full()
         .rounded(px(4.))
         .overflow_hidden()
         .bg(cx.fluent_theme().colors.solid_background)
-        .child(
-            scroll_viewer("sb-colors")
-                .h(240.)
-                .auto_hide_scroll_bars(auto_hide)
-                .child(scroll_bar_palette(cx)),
-        );
+        .child(viewer.child(scroll_bar_palette(cx)));
 
     div()
         .w_full()

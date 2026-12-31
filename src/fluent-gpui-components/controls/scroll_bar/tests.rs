@@ -229,6 +229,151 @@ fn advance(cx: &mut gpui::VisualTestContext, ms: u64) {
     cx.run_until_parked();
 }
 
+fn sizes(cx: &mut gpui::VisualTestContext) -> Vec<(f32, f32)> {
+    cx.update(|w, _| {
+        let scale = w.scale_factor();
+        w.painted_quads()
+            .into_iter()
+            .filter(|q| q.background.as_solid().is_some_and(|c| c.a > 0.))
+            .map(|q| {
+                (
+                    q.bounds.size.width.0 / scale,
+                    q.bounds.size.height.0 / scale,
+                )
+            })
+            .collect::<Vec<_>>()
+    })
+}
+
+#[test]
+fn touch_pan_uses_both_rails_then_mouse_takes_over() {
+    use gpui::{TouchEvent, TouchId, TouchPhase};
+    let mut app = test_app();
+    app.update(|cx| FluentAnimator::hold_reference_frame(true, cx));
+    let handle = ScrollViewerHandle::default();
+    let (_, cx) = app.add_window_view(|_, _| ScrollArea {
+        handle: handle.clone(),
+        two_axes: true,
+        deferred: false,
+    });
+    advance(cx, 3000);
+    let finger = |phase, y| TouchEvent {
+        id: TouchId(1),
+        phase,
+        position: point(px(90.), px(y)),
+        predicted_position: None,
+        force: None,
+    };
+    for (phase, y) in [
+        (TouchPhase::Started, 150.),
+        (TouchPhase::Moved, 90.),
+        (TouchPhase::Moved, 60.),
+    ] {
+        cx.simulate_event(finger(phase, y));
+    }
+    advance(cx, 10);
+    assert!(handle.view().vertical_offset > 0.);
+    let touch = sizes(cx);
+    assert!(
+        touch.contains(&(2., 46.)) && touch.contains(&(56., 2.)),
+        "{touch:?}"
+    );
+    cx.simulate_event(finger(TouchPhase::Cancelled, 60.));
+    advance(cx, 450);
+    assert_eq!(sizes(cx), touch);
+    advance(cx, 100);
+    assert!(sizes(cx).is_empty());
+    cx.simulate_mouse_move(point(px(233.), px(50.)), None, Modifiers::default());
+    advance(cx, 5);
+    advance(cx, 410);
+    let mouse = sizes(cx);
+    assert!(mouse.contains(&(12., 184.)), "{mouse:?}");
+}
+
+#[test]
+fn precision_pointer_scroll_keeps_mouse_priority_until_hidden() {
+    use gpui::{ScrollDelta, ScrollEvent, ScrollSource};
+    let mut app = test_app();
+    app.update(|cx| FluentAnimator::hold_reference_frame(true, cx));
+    let (_, cx) = app.add_window_view(|_, _| ScrollArea {
+        handle: ScrollViewerHandle::default(),
+        two_axes: true,
+        deferred: false,
+    });
+    advance(cx, 3000);
+    let scroll = |source| ScrollEvent {
+        source,
+        position: point(px(90.), px(90.)),
+        delta: ScrollDelta::Pixels(point(px(0.), px(-20.))),
+        ..Default::default()
+    };
+    cx.simulate_event(scroll(ScrollSource::Pointer));
+    advance(cx, 600);
+    let mouse = sizes(cx);
+    assert!(!mouse.is_empty() && !mouse.contains(&(2., 46.)));
+    cx.simulate_event(scroll(ScrollSource::Touch));
+    advance(cx, 600);
+    assert_eq!(sizes(cx), mouse);
+    advance(cx, 1500);
+    assert!(sizes(cx).is_empty());
+    cx.simulate_event(scroll(ScrollSource::Touch));
+    assert!(sizes(cx).contains(&(2., 46.)));
+    cx.simulate_event(scroll(ScrollSource::Pointer));
+    assert_eq!(sizes(cx), mouse);
+}
+
+#[test]
+fn viewer_overrides_preserve_scrolling_and_control_hit_testing() {
+    struct Area(ScrollViewerHandle, Option<ScrollBarIndicatorMode>);
+    impl Render for Area {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let mut viewer = scroll_viewer("fixed-mode")
+                .handle(self.0.clone())
+                .auto_hide_scroll_bars(false)
+                .h(200.);
+            if let Some(mode) = self.1 {
+                viewer = viewer.indicator_mode(mode);
+            }
+            div().w(px(240.)).child(viewer.child(div().h(px(800.))))
+        }
+    }
+    for mode in [
+        None,
+        Some(ScrollBarIndicatorMode::Touch),
+        Some(ScrollBarIndicatorMode::None),
+    ] {
+        let mut app = test_app();
+        let handle = ScrollViewerHandle::default();
+        let (_, cx) = app.add_window_view(|_, _| Area(handle.clone(), mode));
+        cx.simulate_event(gpui::ScrollEvent {
+            source: gpui::ScrollSource::Touch,
+            position: point(px(90.), px(90.)),
+            delta: gpui::ScrollDelta::Pixels(point(px(0.), px(-40.))),
+            ..Default::default()
+        });
+        assert_eq!(handle.view().vertical_offset, 40.);
+        cx.simulate_click(point(px(233.), px(191.)), Modifiers::default());
+        cx.run_until_parked();
+        assert_eq!(
+            handle.view().vertical_offset,
+            if mode.is_none() { 56. } else { 40. }
+        );
+        match mode {
+            Some(ScrollBarIndicatorMode::Touch) => {
+                let quads = sizes(cx);
+                assert!(
+                    quads
+                        .iter()
+                        .any(|&(w, h)| w == 2. && (h - 49.5).abs() <= 0.5),
+                    "{quads:?}"
+                );
+            }
+            Some(ScrollBarIndicatorMode::None) => assert!(sizes(cx).is_empty()),
+            _ => {}
+        }
+    }
+}
+
 #[test]
 fn holding_one_axis_keeps_the_peer_indicator_slim_and_visible() {
     let mut app = test_app();
@@ -238,21 +383,6 @@ fn holding_one_axis_keeps_the_peer_indicator_slim_and_visible() {
         two_axes: true,
         deferred: false,
     });
-    let sizes = |cx: &mut gpui::VisualTestContext| {
-        cx.update(|w, _| {
-            let scale = w.scale_factor();
-            w.painted_quads()
-                .into_iter()
-                .filter(|q| q.background.as_solid().is_some_and(|c| c.a > 0.))
-                .map(|q| {
-                    (
-                        q.bounds.size.width.0 / scale,
-                        q.bounds.size.height.0 / scale,
-                    )
-                })
-                .collect::<Vec<_>>()
-        })
-    };
     cx.simulate_mouse_move(point(px(233.), px(23.)), None, Modifiers::default());
     advance(cx, 10);
     advance(cx, 3000);

@@ -388,6 +388,13 @@ impl ScrollBar {
             schedule(now);
             mode
         } else {
+            // The mouse move that restored the interactive strips was delivered
+            // to the viewer while the touch indicator had no hitbox.
+            if s.displayed == Some(ScrollBarIndicatorMode::Touch)
+                && let Some(h) = &hits
+            {
+                s.over_viewer = h.strip.is_hovered(window) || h.viewer.is_hovered(window);
+            }
             s.displayed = Some(self.indicator_mode);
             s.fade_start = None;
             self.indicator_mode

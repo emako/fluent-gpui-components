@@ -116,6 +116,7 @@ pub struct GalleryApp {
     pub scroll_h: f64,
     pub scroll_v: f64,
     pub scroll_indicator_mode: fluent_gpui_components::ScrollBarIndicatorMode,
+    pub viewer_indicator_mode: Option<fluent_gpui_components::ScrollBarIndicatorMode>,
     pub scroll_bar_auto_hide: Option<bool>,
 
     // Media & motion
@@ -454,6 +455,7 @@ impl GalleryApp {
             scroll_h: 0.0,
             scroll_v: 200.0,
             scroll_indicator_mode: Default::default(),
+            viewer_indicator_mode: None,
             scroll_bar_auto_hide: None,
 
             pp_badge: 0,

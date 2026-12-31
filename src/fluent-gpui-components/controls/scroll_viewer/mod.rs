@@ -10,14 +10,15 @@ pub use anchor::ScrollAnchorCandidate;
 use anchor::{Anchors, ChooseAnchor};
 use gpui::{
     AnyElement, App, ElementId, InteractiveElement, IntoElement, ParentElement, RenderOnce,
-    ScrollDelta, ScrollEvent, ScrollHandle, StatefulInteractiveElement, Styled, Window, div, px,
+    ScrollDelta, ScrollEvent, ScrollHandle, ScrollSource, StatefulInteractiveElement, Styled,
+    Window, div, px,
 };
 use std::{cell::Cell, rc::Rc};
 use zoom::{Pivot, ZoomChild};
 
-use crate::motion::{FluentAnimator, SCROLLBAR_SMALL_CHANGE, anim_key};
+use crate::motion::{FluentAnimator, SCROLL_ACTIVITY_HOLD_SECS, SCROLLBAR_SMALL_CHANGE, anim_key};
 
-use crate::controls::scroll_bar::scroll_bar;
+use crate::controls::scroll_bar::{ScrollBarIndicatorMode, scroll_bar};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ScrollBarVisibility {
@@ -92,6 +93,7 @@ struct Request {
 #[derive(Clone, Default)]
 pub struct ScrollViewerHandle {
     anchors: Anchors,
+    input_indicator: Rc<Cell<ScrollBarIndicatorMode>>,
     manipulating: Rc<Cell<bool>>,
     input_revision: Rc<Cell<u64>>,
     completing: Rc<Cell<bool>>,
@@ -101,6 +103,32 @@ pub struct ScrollViewerHandle {
     request: Rc<Cell<Option<Request>>>,
 }
 impl ScrollViewerHandle {
+    // WinUI keeps a visible mouse indicator until it has finished hiding.
+    // Check before applying the delta, which restarts the activity clock.
+    fn input_mode(&self, touch: bool, key: u64, cx: &App) -> ScrollBarIndicatorMode {
+        use ScrollBarIndicatorMode::{Mouse, Touch};
+        if !touch {
+            return Mouse;
+        }
+        let animator = FluentAnimator::global(cx);
+        if self.input_indicator.get() == Mouse
+            && animator.scrolls.get(&key).is_some_and(|s| {
+                s.dragging
+                    || s.dec_pressed
+                    || s.inc_pressed
+                    || s.indicator_opacity(
+                        animator.now(),
+                        SCROLL_ACTIVITY_HOLD_SECS,
+                        animator.animations_enabled(),
+                    )
+                    .0 > 0.
+            })
+        {
+            return Mouse;
+        }
+        Touch
+    }
+
     pub fn anchor_candidate(
         &self,
         key: impl Into<gpui::SharedString>,
@@ -272,6 +300,7 @@ pub struct ScrollViewer {
     control: Option<ScrollViewerHandle>,
     bars: [ScrollBarVisibility; 2],
     auto_hide_bars: Option<bool>,
+    indicator_mode: Option<ScrollBarIndicatorMode>,
     snap: [Snap; 2],
     zoom_snap: Snap,
     zoom_mode: Option<ZoomMode>,
@@ -346,6 +375,7 @@ impl ScrollViewer {
             control: None,
             bars: [ScrollBarVisibility::Auto; 2],
             auto_hide_bars: None,
+            indicator_mode: None,
             snap: Default::default(),
             zoom_snap: Default::default(),
             zoom_mode: None,
@@ -389,6 +419,13 @@ impl ScrollViewer {
     /// The per-axis visibility policies still decide which bars participate.
     pub fn auto_hide_scroll_bars(mut self, enabled: bool) -> Self {
         self.auto_hide_bars = Some(enabled);
+        self
+    }
+    /// Override the indicator on both axes without changing scrollability.
+    /// By default touch pans show a passive position indicator, while mouse
+    /// and trackpad input or disabling auto-hide favor interactive scroll bars.
+    pub fn indicator_mode(mut self, mode: ScrollBarIndicatorMode) -> Self {
+        self.indicator_mode = Some(mode);
         self
     }
     pub fn horizontal_scroll_bar_visibility(mut self, value: ScrollBarVisibility) -> Self {
@@ -802,6 +839,14 @@ impl RenderOnce for ScrollViewer {
             }
         };
 
+        let auto_hide = self
+            .auto_hide_bars
+            .unwrap_or_else(|| FluentAnimator::global(cx).auto_hide_scroll_bars());
+        let automatic = auto_hide && self.indicator_mode.is_none();
+        let input_indicator = control.input_indicator.clone();
+        if !automatic {
+            input_indicator.set(ScrollBarIndicatorMode::Mouse);
+        }
         let wheel_control = control.clone();
         let gesture_control = control.clone();
         let phase = move |phase: gpui::TouchPhase, w: &mut Window, cx: &mut App| match phase {
@@ -825,29 +870,37 @@ impl RenderOnce for ScrollViewer {
         };
         let pinch_phase = phase.clone();
         let zoom_handle = handle.clone();
-        let zoom_input =
-            move |delta: f32, position: gpui::Point<gpui::Pixels>, w: &mut Window, cx: &mut App| {
-                if !input_zoom || !delta.is_finite() || delta == 0. {
-                    return;
+        let zoom_input = move |delta: f32,
+                               position: gpui::Point<gpui::Pixels>,
+                               touch: bool,
+                               w: &mut Window,
+                               cx: &mut App| {
+            if !input_zoom || !delta.is_finite() || delta == 0. {
+                return;
+            }
+            let current = control.zoom_target.get().unwrap_or(zoom);
+            let next = self
+                .zoom_snap
+                .step(current, current * delta, 0., self.zoom_range.1)
+                .clamp(self.zoom_range.0, self.zoom_range.1);
+            if (next - current).abs() > 0.0001 {
+                if automatic {
+                    control
+                        .input_indicator
+                        .set(control.input_mode(touch, skey, cx));
                 }
-                let current = control.zoom_target.get().unwrap_or(zoom);
-                let next = self
-                    .zoom_snap
-                    .step(current, current * delta, 0., self.zoom_range.1)
-                    .clamp(self.zoom_range.0, self.zoom_range.1);
-                if (next - current).abs() > 0.0001 {
-                    control.zoom_to(next, w);
-                    control.pivot.set(Some(Pivot::new(
-                        position,
-                        zoom_handle.bounds(),
-                        zoom_handle.offset(),
-                        zoom,
-                    )));
-                    cx.stop_propagation();
-                } else if !self.zoom_chain {
-                    cx.stop_propagation();
-                }
-            };
+                control.zoom_to(next, w);
+                control.pivot.set(Some(Pivot::new(
+                    position,
+                    zoom_handle.bounds(),
+                    zoom_handle.offset(),
+                    zoom,
+                )));
+                cx.stop_propagation();
+            } else if !self.zoom_chain {
+                cx.stop_propagation();
+            }
+        };
         let pinch = zoom_input.clone();
         let focus_scroll = handle.clone();
         let mut content_wrap = div()
@@ -892,7 +945,13 @@ impl RenderOnce for ScrollViewer {
                 if input_zoom {
                     pinch_phase(ev.phase, window, cx);
                     if ev.phase != gpui::TouchPhase::Cancelled {
-                        pinch(ev.delta, ev.position, window, cx);
+                        pinch(
+                            ev.delta,
+                            ev.position,
+                            window.last_input_was_touch(),
+                            window,
+                            cx,
+                        );
                     }
                 }
             })
@@ -902,12 +961,14 @@ impl RenderOnce for ScrollViewer {
                     return;
                 }
                 let (mut dx, mut dy, smooth) = scroll_event_delta(ev, allow_x, allow_y);
+                let touch = ev.source == ScrollSource::Touch;
                 if input_zoom && ev.modifiers.control {
                     let delta = dx + dy;
                     if delta != 0. {
                         zoom_input(
                             if delta < 0. { 0.1 } else { 1. / 1.1 - 1. },
                             ev.position,
+                            touch,
                             window,
                             cx,
                         );
@@ -937,7 +998,8 @@ impl RenderOnce for ScrollViewer {
                 let block = (!self.chain[0] && dx != 0.) || (!self.chain[1] && dy != 0.);
                 dx = snap(&wheel_x, offset.x, viewport.width, max.x, dx);
                 dy = snap(&wheel_y, offset.y, viewport.height, max.y, dy);
-                if FluentAnimator::scroll_wheel(
+                let mode = automatic.then(|| wheel_control.input_mode(touch, skey, cx));
+                let moved = FluentAnimator::scroll_wheel(
                     skey,
                     dx,
                     dy,
@@ -946,8 +1008,11 @@ impl RenderOnce for ScrollViewer {
                     allow_y,
                     window,
                     cx,
-                ) || block
-                {
+                );
+                if moved && let Some(mode) = mode {
+                    wheel_control.input_indicator.set(mode);
+                }
+                if moved || block {
                     wheel_control.take_control();
                     cx.stop_propagation();
                 }
@@ -1039,12 +1104,22 @@ impl RenderOnce for ScrollViewer {
         let horizontal_bar = allow_x && self.bars[0] != ScrollBarVisibility::Hidden;
         let pair =
             (vertical_bar && horizontal_bar).then(crate::controls::scroll_bar::BarPair::default);
-        let auto_hide = self
-            .auto_hide_bars
-            .unwrap_or_else(|| FluentAnimator::global(cx).auto_hide_scroll_bars());
+        let mode = self.indicator_mode.unwrap_or_else(|| input_indicator.get());
+        if automatic && mode == ScrollBarIndicatorMode::Touch {
+            // Passive indicators have no hitboxes. Observe the viewport so the
+            // first mouse movement can bring back both interactive bars.
+            root = root.on_mouse_move(move |_, w, cx| {
+                input_indicator.set(ScrollBarIndicatorMode::Mouse);
+                let anim = FluentAnimator::global_mut(cx);
+                let now = anim.now();
+                anim.scrolls.entry(skey).or_default().last_activity_time = now;
+                w.refresh();
+            });
+        }
         if vertical_bar {
             root = root.child(
                 scroll_bar(ElementId::Name(format!("{id_str}-vbar").into()))
+                    .indicator_mode(mode)
                     .horizontal(false)
                     .overlay(true)
                     .paired(pair.clone())
@@ -1057,6 +1132,7 @@ impl RenderOnce for ScrollViewer {
         if horizontal_bar {
             root = root.child(
                 scroll_bar(ElementId::Name(format!("{id_str}-hbar").into()))
+                    .indicator_mode(mode)
                     .horizontal(true)
                     .overlay(true)
                     .paired(pair)
