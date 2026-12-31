@@ -930,7 +930,6 @@ fn bind_pointer(
 ) {
     window.on_mouse_event({
         let geom = geom.clone();
-        let focus = focus.clone();
         let on_fit = on_fit.clone();
         let hitbox = hitbox.clone();
         move |event: &MouseDownEvent, phase, window, cx| {
@@ -1004,9 +1003,7 @@ fn bind_pointer(
     });
 
     window.on_mouse_event({
-        let geom = geom.clone();
         let on_resize = on_resize.clone();
-        let hitbox = hitbox.clone();
         move |event: &MouseMoveEvent, phase, window, cx| {
             if phase != DispatchPhase::Bubble {
                 return;
@@ -1545,10 +1542,9 @@ impl RenderOnce for DetailsHeader {
             .id(self.id)
             .w_full()
             .min_w(px(0.0))
-            .track_focus(&focus.clone().tab_stop(true))
+            .track_focus(&focus.tab_stop(true))
             .tab_index(0)
             .on_key_down({
-                let geom = geom.clone();
                 let on_sort = self.on_sort.clone();
                 let on_resize = self.on_resize.clone();
                 move |event: &KeyDownEvent, window, cx| {

@@ -1747,7 +1747,7 @@ impl RenderOnce for Slider {
                         w.refresh()
                     }
                 })
-                .track_focus(&focus_lo.clone().tab_stop(enabled))
+                .track_focus(&focus_lo.tab_stop(enabled))
                 .on_hover(move |hovered, w, cx| FluentAnimator::set_hovered(key, *hovered, w, cx))
                 .on_key_down(move |ev: &KeyDownEvent, window, cx| {
                     if slider_on_key(

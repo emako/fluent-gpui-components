@@ -307,9 +307,9 @@ pub fn render_person_picture(
     _w: &mut Window,
     cx: &mut Context<GalleryApp>,
 ) -> AnyElement {
-    let v_dec = cx.entity().clone();
-    let v_inc = cx.entity().clone();
-    let v_grp = cx.entity().clone();
+    let v_dec = cx.entity();
+    let v_inc = cx.entity();
+    let v_grp = cx.entity();
 
     div()
         .w_full()
@@ -421,7 +421,7 @@ pub fn render_motion(
     cx: &mut Context<GalleryApp>,
 ) -> AnyElement {
     let is_dark = cx.fluent_theme().is_dark();
-    let root_entity = cx.entity().clone();
+    let root_entity = cx.entity();
 
     let pill = |id: &str,
                 label: &str,
@@ -679,9 +679,9 @@ pub fn render_motion(
         items_stage = items_stage.child(ghost_layer);
     }
 
-    let v_add = cx.entity().clone();
-    let v_rem = cx.entity().clone();
-    let v_shf = cx.entity().clone();
+    let v_add = cx.entity();
+    let v_rem = cx.entity();
+    let v_shf = cx.entity();
     let enter_exit_sec = example_plain(
         "Enter, Exit & Reorder Theme Transitions (with PVL stagger & unloading ghost storage)",
         div()
@@ -787,8 +787,8 @@ pub fn render_motion(
         )
     };
 
-    let v_fb = cx.entity().clone();
-    let v_fn = cx.entity().clone();
+    let v_fb = cx.entity();
+    let v_fn = cx.entity();
     let mut frame_stage = div().relative().w(px(480.0)).h(px(90.0)).overflow_hidden();
     if let Some((out_key, out_pose)) = frame_sample.outgoing {
         frame_stage = frame_stage.child(subpage_card(
@@ -903,7 +903,7 @@ pub fn render_motion(
         cx,
     );
 
-    let v_conn = cx.entity().clone();
+    let v_conn = cx.entity();
     let mut conn_stage = div().relative().w_full().h(px(140.0));
 
     if app.conn_detail {
@@ -1221,8 +1221,8 @@ pub fn render_commandbar(
     };
 
     // Bar 1: Labels show when open; secondary commands go to overflow menu.
-    let v1_act = cx.entity().clone();
-    let v1_open = cx.entity().clone();
+    let v1_act = cx.entity();
+    let v1_open = cx.entity();
     let labeled_items = vec![
         cmd(0, false, ""),
         cmd(1, false, ""),
@@ -1257,7 +1257,7 @@ pub fn render_commandbar(
         });
 
     // Bar 2: Labels on the right with dynamic overflow.
-    let v2_act = cx.entity().clone();
+    let v2_act = cx.entity();
     let dynamic_items = vec![
         cmd(0, false, ""),
         cmd(1, false, ""),
@@ -1289,7 +1289,7 @@ pub fn render_commandbar(
         });
 
     // Bar 3: Minimal closed display mode.
-    let v3_act = cx.entity().clone();
+    let v3_act = cx.entity();
     let minimal_items = vec![cmd(0, false, ""), cmd(1, false, ""), cmd(9, true, "Ctrl+P")];
     let minimal_bar = command_bar("cb-minimal", minimal_items)
         .closed_display_mode(CommandBarClosedDisplayMode::Minimal)
@@ -1382,9 +1382,9 @@ pub fn render_menus(app: &GalleryApp, _w: &mut Window, cx: &mut Context<GalleryA
         MenuFlyoutEntry::with_icon("Print", "Print"),
     ];
 
-    let v_mb = cx.entity().clone();
-    let v_dd = cx.entity().clone();
-    let v_rep = cx.entity().clone();
+    let v_mb = cx.entity();
+    let v_dd = cx.entity();
+    let v_rep = cx.entity();
     let plural = if app.menu_repeats == 1 { "" } else { "s" };
 
     div()
@@ -1557,8 +1557,8 @@ pub fn render_dialog(
     _w: &mut Window,
     cx: &mut Context<GalleryApp>,
 ) -> AnyElement {
-    let v_open = cx.entity().clone();
-    let v_res = cx.entity().clone();
+    let v_open = cx.entity();
+    let v_res = cx.entity();
 
     let result_label = match app.dialog_result {
         Some(DialogResult::None) => "Cancelled",
@@ -1615,23 +1615,23 @@ pub fn render_task_dialog(
     _w: &mut Window,
     cx: &mut Context<GalleryApp>,
 ) -> AnyElement {
-    let v_info = cx.entity().clone();
-    let v_warn = cx.entity().clone();
-    let v_err = cx.entity().clone();
-    let v_three = cx.entity().clone();
-    let v_custom = cx.entity().clone();
-    let v_scroll = cx.entity().clone();
+    let v_info = cx.entity();
+    let v_warn = cx.entity();
+    let v_err = cx.entity();
+    let v_three = cx.entity();
+    let v_custom = cx.entity();
+    let v_scroll = cx.entity();
 
-    let v_prog_open = cx.entity().clone();
-    let v_prog_25 = cx.entity().clone();
-    let v_prog_65 = cx.entity().clone();
-    let v_prog_100 = cx.entity().clone();
-    let v_prog_indet = cx.entity().clone();
-    let v_prog_close = cx.entity().clone();
+    let v_prog_open = cx.entity();
+    let v_prog_25 = cx.entity();
+    let v_prog_65 = cx.entity();
+    let v_prog_100 = cx.entity();
+    let v_prog_indet = cx.entity();
+    let v_prog_close = cx.entity();
 
-    let v_modal_open = cx.entity().clone();
-    let v_modal_res = cx.entity().clone();
-    let root_entity = cx.entity().clone();
+    let v_modal_open = cx.entity();
+    let v_modal_res = cx.entity();
+    let root_entity = cx.entity();
 
     let prog_open = app
         .task_dlg_progress_handle
@@ -2018,9 +2018,9 @@ pub fn render_teaching_tip(
     _w: &mut Window,
     cx: &mut Context<GalleryApp>,
 ) -> AnyElement {
-    let v_toggle = cx.entity().clone();
-    let v_act = cx.entity().clone();
-    let v_cls = cx.entity().clone();
+    let v_toggle = cx.entity();
+    let v_act = cx.entity();
+    let v_cls = cx.entity();
 
     let status = if app.tip_open {
         "Tip is open."

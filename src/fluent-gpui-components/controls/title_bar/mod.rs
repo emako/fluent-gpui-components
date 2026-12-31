@@ -459,7 +459,6 @@ fn width_observer(key: u64, slot: u8, refresh: bool) -> AnyElement {
 }
 
 /// WinUI 3 custom `TitleBar`.
-
 ///
 /// Features:
 /// - Height is [`TitleBarHeight`]: `System` (OS caption), `Compact` (32px), or `Tall` (48px).
@@ -827,7 +826,7 @@ impl RenderOnce for TitleBar {
             if enabled {
                 back_btn = AnimatedIconSource::Back
                     .button(back_btn, anim_fg, window, cx)
-                    .track_focus(&back_fh.clone().tab_stop(enabled))
+                    .track_focus(&back_fh.tab_stop(enabled))
                     .on_hover(move |&h, w, cx| {
                         FluentAnimator::set_hovered(back_key, h, w, cx);
                     })
@@ -902,7 +901,7 @@ impl RenderOnce for TitleBar {
                 .flex()
                 .items_center()
                 .justify_center()
-                .track_focus(&pane_fh.clone().tab_stop(true))
+                .track_focus(&pane_fh.tab_stop(true))
                 .on_hover(move |&h, w, cx| {
                     FluentAnimator::set_hovered(pane_key, h, w, cx);
                 })

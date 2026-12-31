@@ -179,61 +179,95 @@ impl CheckBox {
     }
 }
 
+pub(super) fn check_indicator(
+    key: u64,
+    colors: &crate::theme::FluentThemeColors,
+    state: CheckState,
+    enabled: bool,
+    in_row: bool,
+    window: &Window,
+    cx: &mut App,
+) -> gpui::Div {
+    let filled = state != CheckState::Unchecked;
+
+    let st = FluentAnimator::step_control_states(key, enabled, false, filled, window, cx);
+    let (trim_from, trim_to) =
+        FluentAnimator::step_check_trim(key, state == CheckState::Checked, window, cx);
+
+    let (box_bg, box_border, glyph_fg) = if !enabled {
+        if filled {
+            (
+                colors.accent_disabled,
+                colors.ctrl_strong_stroke_disabled,
+                colors.text_on_accent_disabled,
+            )
+        } else {
+            (
+                colors.ctrl_alt_fill_disabled,
+                colors.ctrl_strong_stroke_disabled,
+                colors.text_on_accent_disabled,
+            )
+        }
+    } else {
+        let off_bg = lerp_color(
+            lerp_color(
+                colors.ctrl_alt_fill_secondary,
+                colors.ctrl_alt_fill_tertiary,
+                st.hover,
+            ),
+            colors.ctrl_alt_fill_quarternary,
+            st.press,
+        );
+        let on_bg = lerp_color(
+            lerp_color(colors.accent_default, colors.accent_secondary, st.hover),
+            colors.accent_tertiary,
+            st.press,
+        );
+        let fill = lerp_color(off_bg, on_bg, st.check);
+        let off_stroke = lerp_color(
+            colors.ctrl_strong_stroke_default,
+            colors.ctrl_strong_stroke_disabled,
+            st.press,
+        );
+        let stroke = lerp_color(off_stroke, on_bg, st.check);
+        let glyph = lerp_color(
+            colors.text_on_accent_primary,
+            colors.text_on_accent_secondary,
+            st.press,
+        );
+        (fill, stroke, glyph)
+    };
+
+    let is_indet = state == CheckState::Indeterminate;
+    let mut check_canvas = crate::controls::animated_icon::accept_canvas(
+        metrics::CHECKBOX_SIZE,
+        glyph_fg,
+        trim_from,
+        trim_to,
+        is_indet,
+        in_row.then_some(1.0),
+    );
+    // Standalone indicators keep their full size. Row glyphs fit the available space.
+    if !in_row {
+        check_canvas = check_canvas.flex_shrink_0();
+    }
+    div()
+        .size(px(metrics::CHECKBOX_SIZE))
+        .rounded(px(metrics::CHECKBOX_CORNER))
+        .bg(box_bg)
+        .border_1()
+        .border_color(box_border)
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(check_canvas)
+}
+
 impl RenderOnce for CheckBox {
     fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         self.enabled &= self.command.as_ref().is_none_or(|c| c.can_execute(cx));
         let key = anim_key(&self.id);
         let colors = cx.fluent_theme().colors.clone();
-        let filled = self.state != CheckState::Unchecked;
-
-        let st = FluentAnimator::step_control_states(key, self.enabled, false, filled, window, cx);
-        let (trim_from, trim_to) =
-            FluentAnimator::step_check_trim(key, self.state == CheckState::Checked, window, cx);
-
-        let (box_bg, box_border, glyph_fg) = if !self.enabled {
-            if filled {
-                (
-                    colors.accent_disabled,
-                    colors.ctrl_strong_stroke_disabled,
-                    colors.text_on_accent_disabled,
-                )
-            } else {
-                (
-                    colors.ctrl_alt_fill_disabled,
-                    colors.ctrl_strong_stroke_disabled,
-                    colors.text_on_accent_disabled,
-                )
-            }
-        } else {
-            let off_bg = lerp_color(
-                lerp_color(
-                    colors.ctrl_alt_fill_secondary,
-                    colors.ctrl_alt_fill_tertiary,
-                    st.hover,
-                ),
-                colors.ctrl_alt_fill_quarternary,
-                st.press,
-            );
-            let on_bg = lerp_color(
-                lerp_color(colors.accent_default, colors.accent_secondary, st.hover),
-                colors.accent_tertiary,
-                st.press,
-            );
-            let fill = lerp_color(off_bg, on_bg, st.check);
-            let off_stroke = lerp_color(
-                colors.ctrl_strong_stroke_default,
-                colors.ctrl_strong_stroke_disabled,
-                st.press,
-            );
-            let stroke = lerp_color(off_stroke, on_bg, st.check);
-            let glyph = lerp_color(
-                colors.text_on_accent_primary,
-                colors.text_on_accent_secondary,
-                st.press,
-            );
-            (fill, stroke, glyph)
-        };
-
         let label_fg = if self.enabled {
             colors.text_primary
         } else {
@@ -241,25 +275,8 @@ impl RenderOnce for CheckBox {
         };
 
         let next = self.state.next(self.three_state);
-        let is_indet = self.state == CheckState::Indeterminate;
-        let check_canvas = crate::controls::animated_icon::accept(
-            metrics::CHECKBOX_SIZE,
-            glyph_fg,
-            trim_from,
-            trim_to,
-            is_indet,
-        );
-        let box_el = div()
-            .size(px(metrics::CHECKBOX_SIZE))
-            .rounded(px(metrics::CHECKBOX_CORNER))
-            .bg(box_bg)
-            .border_1()
-            .border_color(box_border)
-            .flex()
-            .items_center()
-            .justify_center()
-            .flex_shrink_0()
-            .child(check_canvas);
+        let box_el = check_indicator(key, &colors, self.state, self.enabled, false, window, cx)
+            .flex_shrink_0();
 
         let mut root = div()
             .id(self.id)

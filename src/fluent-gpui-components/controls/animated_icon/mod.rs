@@ -23,7 +23,7 @@ use gpui::{
     Styled, Window, div, px,
 };
 
-pub(crate) use accept::accept;
+pub(crate) use accept::{accept, accept_canvas};
 pub(crate) use chevrons::{down_icon, navigation_scale, up_down_icon};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

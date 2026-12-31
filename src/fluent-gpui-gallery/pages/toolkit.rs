@@ -98,7 +98,7 @@ pub(super) fn setting(
     step: f32,
     set: fn(&mut ToolkitDemo, f32),
 ) -> gpui::Div {
-    let owner = cx.entity().clone();
+    let owner = cx.entity();
     div()
         .flex()
         .flex_col()
@@ -178,7 +178,7 @@ pub fn transform(app: &GalleryApp, cx: &mut Context<GalleryApp>) -> AnyElement {
 }
 pub fn presenter(app: &GalleryApp, cx: &mut Context<GalleryApp>) -> AnyElement {
     let mode = app.toolkit.mode;
-    let owner = cx.entity().clone();
+    let owner = cx.entity();
     let tabs = selector_bar(
         "switch-mode",
         ["Overview", "Files", "Activity"]
@@ -222,7 +222,7 @@ pub fn presenter(app: &GalleryApp, cx: &mut Context<GalleryApp>) -> AnyElement {
 pub fn headers(app: &GalleryApp, cx: &mut Context<GalleryApp>) -> AnyElement {
     let d = &app.toolkit;
     let colors = cx.fluent_theme().colors.clone();
-    let owner = cx.entity().clone();
+    let owner = cx.entity();
     let mut data = vec![MetadataItem::new("Project"), MetadataItem::new("Design")];
     for i in 2..d.metadata_count {
         data.push(
@@ -327,7 +327,7 @@ pub fn headers(app: &GalleryApp, cx: &mut Context<GalleryApp>) -> AnyElement {
 pub fn layouts(app: &GalleryApp, cx: &mut Context<GalleryApp>) -> AnyElement {
     let d = &app.toolkit;
     let width = px(d.layout_width);
-    let stretch = cx.entity().clone();
+    let stretch = cx.entity();
     let axis = stretch.clone();
     let controls = div()
         .flex()
@@ -393,7 +393,7 @@ pub fn layouts(app: &GalleryApp, cx: &mut Context<GalleryApp>) -> AnyElement {
         .into_any_element()
 }
 pub fn property(app: &GalleryApp, cx: &mut Context<GalleryApp>) -> impl IntoElement + use<> {
-    let owner = cx.entity().clone();
+    let owner = cx.entity();
     example_section(
         "PropertySizer adjusts opacity",
         div()

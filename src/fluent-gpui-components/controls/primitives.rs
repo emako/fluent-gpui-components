@@ -465,7 +465,6 @@ fn snap_stroke_px(logical: f32, scale_factor: f32) -> f32 {
 }
 
 /// Paint a WinUI 3 elevation gradient border.
-
 ///
 /// - Dark mode (non-accent): top 3dp highlight band (`ctrl_stroke_secondary` -> `ctrl_stroke_default`).
 /// - Light mode or accent: bottom 3dp shadow band (`ctrl_stroke_secondary` -> `ctrl_stroke_default`
@@ -694,7 +693,7 @@ pub fn control_chrome_layer(
 }
 
 /// Paint WinUI 3 text-input chrome.
-
+///
 /// - Background fill inset by the 1px stroke so semi-transparent borders never double-blend.
 /// - Disabled: uniform 1px `ctrl_stroke_default` rounded stroke.
 /// - Unfocused: 1px rounded stroke transitioning over the bottom 2dp from
@@ -1065,7 +1064,6 @@ pub fn inner_border_stroke_layer(
     inner_border_surface_layer(transparent_fill, stroke, corners, edges)
 }
 
-#[allow(dead_code)]
 pub fn accent_fallback() -> Hsla {
     crate::theme::rgb_bytes(0, 95, 184)
 }

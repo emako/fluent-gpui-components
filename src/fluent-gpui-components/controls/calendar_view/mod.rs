@@ -380,7 +380,7 @@ impl CalendarState {
     #[inline]
     fn start(&self, view: CalView) -> i32 {
         if view == CalView::Month {
-            ((self.min_date.weekday() as i32 - self.first_day as i32).rem_euclid(7)) as i32
+            (self.min_date.weekday() as i32 - self.first_day as i32).rem_euclid(7)
         } else {
             0
         }
@@ -1593,7 +1593,7 @@ impl RenderOnce for CalendarView {
         let on_select_key = self.on_select;
         let fh_down = focus_handle.clone();
 
-        let paint_colors = colors.clone();
+        let paint_colors = colors;
         let settings = self.settings.map(|h| h.bind(key, window));
         let paint_st = snapshot;
         let nav_scales = [CAL_PREV, CAL_NEXT].map(|part| {
@@ -1608,7 +1608,7 @@ impl RenderOnce for CalendarView {
 
         div()
             .id(self.id)
-            .track_focus(&focus_handle.clone().tab_stop(enabled))
+            .track_focus(&focus_handle.tab_stop(enabled))
             .w(px(desired_w))
             .h(px(desired_h))
             .flex_shrink_0()

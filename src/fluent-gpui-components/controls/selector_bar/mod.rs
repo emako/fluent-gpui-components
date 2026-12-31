@@ -470,7 +470,7 @@ impl RenderOnce for SelectorBar {
         root.py(px(if tab_strip { 0. } else { SB_VIEWPORT_PAD_V }))
             .flex()
             .items_center()
-            .track_focus(&focus_handle.clone().tab_stop(self.enabled))
+            .track_focus(&focus_handle.tab_stop(self.enabled))
             .capture_any_mouse_down(move |_, _, cx| {
                 SelectorBarStore::with_state(key, cx, |st| st.keyboard_focus = false)
             })

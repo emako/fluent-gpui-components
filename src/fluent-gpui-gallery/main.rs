@@ -54,7 +54,7 @@ impl Render for GalleryApp {
         let search = auto_suggest_box("gallery-search", self.search_input.clone());
         let query = search.query_text(cx);
         let suggestions = gallery_pages::search(&query);
-        let view_pick = cx.entity().clone();
+        let view_pick = cx.entity();
         let search = search
             .placeholder("Search controls")
             .suggestions(suggestions)
@@ -67,11 +67,11 @@ impl Render for GalleryApp {
                 }
             });
 
-        let view_back = cx.entity().clone();
+        let view_back = cx.entity();
         let search_focus = self.search_input.read(cx).focus_handle(cx);
-        let view_theme = cx.entity().clone();
-        let view_nav = cx.entity().clone();
-        let view_grp = cx.entity().clone();
+        let view_theme = cx.entity();
+        let view_nav = cx.entity();
+        let view_grp = cx.entity();
 
         let next_mode = if theme.is_dark() {
             ThemeMode::Light

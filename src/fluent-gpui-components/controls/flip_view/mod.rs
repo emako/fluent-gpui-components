@@ -487,7 +487,7 @@ impl RenderOnce for FlipView {
 
         // Click to focus for keyboard arrow navigation.
         if self.enabled {
-            let fh = focus_handle.clone();
+            let fh = focus_handle;
             root = root.on_mouse_down(MouseButton::Left, move |_: &MouseDownEvent, w, cx| {
                 w.focus(&fh, cx);
             });

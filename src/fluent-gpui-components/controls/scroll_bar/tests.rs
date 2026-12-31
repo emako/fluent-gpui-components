@@ -1,10 +1,7 @@
 use super::*;
 use crate::{ReducedMotionOverride, ScrollBarVisibility, ScrollViewerHandle, scroll_viewer};
-use gpui::{
-    Context, IntoElement, Modifiers, MouseButton, ParentElement, Render, Styled, TestAppContext,
-    div, point, px,
-};
-use std::{cell::Cell, rc::Rc};
+use gpui::{Context, Modifiers, MouseButton, Render, TestAppContext, point};
+use std::cell::Cell;
 
 struct ScrollArea {
     handle: ScrollViewerHandle,

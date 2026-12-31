@@ -56,7 +56,7 @@ pub(crate) fn render(app: &GalleryApp, cx: &mut Context<GalleryApp>) -> AnyEleme
     let query = auto_suggest_box("toolbar-search", demo.query.clone());
     let filter = query.query_text(cx).to_lowercase();
     for (tab, title) in ["Home", "Insert", "Picture Format"].into_iter().enumerate() {
-        let owner = cx.entity().clone();
+        let owner = cx.entity();
         let commands = COMMANDS[tab]
             .iter()
             .enumerate()
@@ -88,7 +88,7 @@ pub(crate) fn render(app: &GalleryApp, cx: &mut Context<GalleryApp>) -> AnyEleme
                 .visible(tab != 2 || demo.picture),
         );
     }
-    let search_owner = cx.entity().clone();
+    let search_owner = cx.entity();
     let search = query
         .placeholder("Search")
         .suggestions(results.iter().map(|r| r.2))
@@ -101,7 +101,7 @@ pub(crate) fn render(app: &GalleryApp, cx: &mut Context<GalleryApp>) -> AnyEleme
                 });
             }
         });
-    let owner = cx.entity().clone();
+    let owner = cx.entity();
     let toggle = owner.clone();
     let mut ribbon =
         tabbed_command_bar("ribbon", tabs, demo.selected).on_select(move |i, _, cx| {
@@ -116,7 +116,7 @@ pub(crate) fn render(app: &GalleryApp, cx: &mut Context<GalleryApp>) -> AnyEleme
             .gap(px(4.))
             .children(
                 [("Share", "share"), ("Comments", "comment")].map(|(name, icon)| {
-                    let owner = cx.entity().clone();
+                    let owner = cx.entity();
                     icon_button(format!("doc-{name}"), icon)
                         .accessible_name(name)
                         .width(34.)

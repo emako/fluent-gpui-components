@@ -1253,12 +1253,12 @@ impl Render for TaskDialogWindow {
             colors.text_secondary
         };
 
-        let entity_btn = cx.entity().clone();
-        let entity_ptr = cx.entity().clone();
-        let entity_close = cx.entity().clone();
-        let entity_hover = cx.entity().clone();
-        let entity_key = cx.entity().clone();
-        let entity_keyup = cx.entity().clone();
+        let entity_btn = cx.entity();
+        let entity_ptr = cx.entity();
+        let entity_close = cx.entity();
+        let entity_hover = cx.entity();
+        let entity_key = cx.entity();
+        let entity_keyup = cx.entity();
 
         let close_bg = if self.close_hovered {
             rgb_bytes(0xC4, 0x2B, 0x1C)

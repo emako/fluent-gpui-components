@@ -3573,7 +3573,7 @@ mod tests {
     }
 
     fn check_selection_fade(height: f32, render: fn(usize) -> gpui::AnyElement) {
-        use gpui::{Context, IntoElement, Render, TestAppContext, point, px};
+        use gpui::{Context, IntoElement, Render, TestAppContext};
         use std::{cell::Cell, rc::Rc, time::Duration};
 
         struct Rows {

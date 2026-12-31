@@ -266,7 +266,7 @@ impl Render for WebSample {
 }
 
 async fn within<T>(future: impl std::future::Future<Output = T>, app: &gpui::AsyncApp) -> T {
-    use std::future::{Future, poll_fn};
+    use std::future::poll_fn;
     let mut operation = std::pin::pin!(future);
     let mut timeout = std::pin::pin!(
         app.background_executor()

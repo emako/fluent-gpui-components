@@ -840,7 +840,7 @@ impl RenderOnce for LoopingSelector {
         } else {
             root = root.a11y_synthetic_children(|tree| tree.parent_node().set_disabled());
         }
-        root.track_focus(&focus_handle.clone().tab_stop(enabled && n > 0))
+        root.track_focus(&focus_handle.tab_stop(enabled && n > 0))
             .w(px(width))
             .h(px(height))
             .flex_shrink_0()

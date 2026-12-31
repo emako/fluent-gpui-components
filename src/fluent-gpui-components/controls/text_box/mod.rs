@@ -1094,7 +1094,7 @@ impl RenderOnce for TextBox {
             let st_rev_down = self.state.clone();
             let st_rev_up = self.state.clone();
             let st_rev_out = self.state.clone();
-            let fh_rev = focus_handle.clone();
+            let fh_rev = focus_handle;
 
             field = field.child(
                 div()
@@ -1158,7 +1158,7 @@ impl RenderOnce for TextBox {
                 TB_ACTION_BTN_W - 4.0
             };
             let st_clear = self.state.clone();
-            let fh_clear = focus_handle.clone();
+            let fh_clear = focus_handle;
             let on_change_clear = self.on_change.clone();
 
             field = field.child(

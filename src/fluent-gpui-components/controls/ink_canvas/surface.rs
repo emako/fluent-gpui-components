@@ -7,7 +7,7 @@ use gpui::{
     App, Bounds, ContentMask, DispatchPhase, ElementId, HitboxBehavior, InteractiveElement,
     IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement,
     PathBuilder, Pixels, Point, RenderOnce, Role, SharedString, StatefulInteractiveElement, Styled,
-    Window, canvas, div, fill, point, px, size,
+    canvas, div, fill, point, px, size,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq)]

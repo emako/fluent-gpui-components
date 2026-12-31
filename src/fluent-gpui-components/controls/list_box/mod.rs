@@ -157,7 +157,6 @@ enum ListBoxHeight {
 }
 
 /// WinUI 3 `ListBox` inline list control.
-
 ///
 /// Standard rows use neutral fills with the shared animated selection indicator.
 ///

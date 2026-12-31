@@ -2,7 +2,6 @@ use fluent_gpui_components::*;
 use gpui::{Context, IntoElement, Render, Styled, TestAppContext, Window, div, px};
 use std::{
     cell::{Cell, RefCell},
-    future::Future,
     rc::Rc,
     task::{Poll, Waker},
     time::Duration,

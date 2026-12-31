@@ -20,8 +20,8 @@ pub fn render_flipview(
     cx: &mut Context<GalleryApp>,
 ) -> AnyElement {
     const TITLES: [&str; 5] = ["Sunrise", "Forest", "Ocean", "Dunes", "Aurora"];
-    let v_flip = cx.entity().clone();
-    let v_pips = cx.entity().clone();
+    let v_flip = cx.entity();
+    let v_pips = cx.entity();
 
     let pages = TITLES.iter().enumerate().map(|(i, title)| {
         card()
@@ -112,7 +112,7 @@ pub fn render_gridview(
         Some(i) => format!("Selected cell: {i}"),
         None => "Nothing selected yet.".to_string(),
     };
-    let v = cx.entity().clone();
+    let v = cx.entity();
 
     div()
         .w_full()
@@ -187,7 +187,7 @@ pub fn render_items_view(
         None => "Tap a cell to invoke.".to_string(),
     };
 
-    let owner = cx.entity().clone();
+    let owner = cx.entity();
     let flow = fluent_gpui_components::items_view("items-view-scroll", 10000, move |i| {
         div()
             .id(ElementId::Name(format!("item-{i}").into()))
@@ -410,9 +410,9 @@ pub fn render_listview(
         None => "Select a window card.".to_string(),
     };
 
-    let v_sel = cx.entity().clone();
-    let v_multi = cx.entity().clone();
-    let v_custom = cx.entity().clone();
+    let v_sel = cx.entity();
+    let v_multi = cx.entity();
+    let v_custom = cx.entity();
 
     div()
         .w_full()
@@ -471,7 +471,7 @@ pub fn render_listview(
                                 .color(colors.text_secondary),
                         )
                         .child({
-                            let c = colors.clone();
+                            let c = colors;
                             list_view_custom("lv-custom-cards", WINDOWS.len(), move |i, state: ListItemState| {
                                 let (title, proc_info, offscreen) = WINDOWS[i];
                                 let bg = if state.pressed {
@@ -677,8 +677,8 @@ pub fn render_listbox(
         .and_then(|i| PROCESSES.get(i))
         .map(|(title, proc_info, _)| format!("Selected: {title} ({proc_info})"))
         .unwrap_or_else(|| "Pick a window item.".to_string());
-    let v = cx.entity().clone();
-    let v_custom = cx.entity().clone();
+    let v = cx.entity();
+    let v_custom = cx.entity();
 
     let custom_rows = PROCESSES.iter().map(|(title, info, offscreen)| {
         let mut sub = div()
@@ -780,8 +780,8 @@ pub fn render_pull_refresh(
     _w: &mut Window,
     cx: &mut Context<GalleryApp>,
 ) -> AnyElement {
-    let v_refresh = cx.entity().clone();
-    let v_done = cx.entity().clone();
+    let v_refresh = cx.entity();
+    let v_done = cx.entity();
     let phase = if app.refresh_busy {
         "Refreshing…"
     } else {
@@ -981,10 +981,10 @@ pub fn render_details(
                 .collect()
         })
         .collect();
-    let v_sort = cx.entity().clone();
-    let v_resize = cx.entity().clone();
-    let v_fit = cx.entity().clone();
-    let v_reorder = cx.entity().clone();
+    let v_sort = cx.entity();
+    let v_resize = cx.entity();
+    let v_fit = cx.entity();
+    let v_reorder = cx.entity();
 
     div()
         .w_full()
@@ -1185,10 +1185,10 @@ pub fn render_tree_view(
     _w: &mut Window,
     cx: &mut Context<GalleryApp>,
 ) -> AnyElement {
-    let v_tog = cx.entity().clone();
-    let v_sel = cx.entity().clone();
-    let v_inv = cx.entity().clone();
-    let v_multi_tog = cx.entity().clone();
+    let v_tog = cx.entity();
+    let v_sel = cx.entity();
+    let v_inv = cx.entity();
+    let v_multi_tog = cx.entity();
 
     let sel = app
         .tree_sel
@@ -1268,9 +1268,8 @@ pub fn render_table(
     cx: &mut Context<GalleryApp>,
 ) -> AnyElement {
     use fluent_gpui_components::{
-        ActiveFluentTheme, DetailsAlign, ItemsSourceView, TableViewColumn,
-        TableViewGridLinesVisibility, TableViewSortCycle, anchor_bounds_tracker, anim_key, button,
-        table_view,
+        DetailsAlign, ItemsSourceView, TableViewColumn, TableViewGridLinesVisibility,
+        TableViewSortCycle, anchor_bounds_tracker, anim_key, button, table_view,
     };
     use std::rc::Rc;
     struct Document {

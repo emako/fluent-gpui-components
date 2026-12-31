@@ -500,7 +500,7 @@ impl RenderOnce for ToolTipHost {
         {
             window.defer(cx, cb);
         }
-        let text_for_hover = text.clone();
+        let text_for_hover = text;
         let mut host = div()
             .id(self.id)
             .relative()

@@ -1304,7 +1304,7 @@ impl RenderOnce for NumberBox {
         }
 
         if self.enabled {
-            let inp_key = input.clone();
+            let inp_key = input;
             let fh_blur = focus_handle.clone();
             let fh_wheel = focus_handle.clone();
             let cb_key = on_change.clone();
@@ -1317,7 +1317,7 @@ impl RenderOnce for NumberBox {
                     self.selection_menu.unwrap_or_default(),
                     cx,
                 )
-                .track_focus(&focus_handle.clone().tab_stop(true))
+                .track_focus(&focus_handle.tab_stop(true))
                 .on_mouse_down_out(move |ev: &MouseDownEvent, w, cx| {
                     if menu_open {
                         return;

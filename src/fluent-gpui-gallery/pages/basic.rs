@@ -15,13 +15,13 @@ use crate::pages::home_settings::{example_section, page_header};
 use crate::state::GalleryApp;
 
 pub fn render_button(app: &GalleryApp, w: &mut Window, cx: &mut Context<GalleryApp>) -> AnyElement {
-    let v1 = cx.entity().clone();
-    let v2 = cx.entity().clone();
-    let v3 = cx.entity().clone();
-    let v4 = cx.entity().clone();
-    let v5 = cx.entity().clone();
-    let v6 = cx.entity().clone();
-    let v7 = cx.entity().clone();
+    let v1 = cx.entity();
+    let v2 = cx.entity();
+    let v3 = cx.entity();
+    let v4 = cx.entity();
+    let v5 = cx.entity();
+    let v6 = cx.entity();
+    let v7 = cx.entity();
 
     let dd_key = anim_key(&ElementId::Name("dd-btn-anchor".into()));
     let mut dd_col = div().relative().flex().flex_col().gap(px(4.0)).child(
@@ -63,7 +63,7 @@ pub fn render_button(app: &GalleryApp, w: &mut Window, cx: &mut Context<GalleryA
             } else {
                 pos.y
             };
-            let v_dismiss = cx.entity().clone();
+            let v_dismiss = cx.entity();
             dd_col = dd_col.child(
                 deferred(
                     anchored()
@@ -205,9 +205,9 @@ pub fn render_split(app: &GalleryApp, w: &mut Window, cx: &mut Context<GalleryAp
         ("Purple", rgb_bytes(0x88, 0x17, 0x98)),
     ];
     let (name, swatch) = swatches[app.split_swatch_idx % swatches.len()];
-    let v1 = cx.entity().clone();
-    let v2 = cx.entity().clone();
-    let v3 = cx.entity().clone();
+    let v1 = cx.entity();
+    let v2 = cx.entity();
+    let v3 = cx.entity();
 
     let sp_key = anim_key(&ElementId::Name("split-btn-anchor".into()));
     let mut col = div().relative().flex().flex_col().gap(px(6.0)).child(
@@ -261,7 +261,7 @@ pub fn render_split(app: &GalleryApp, w: &mut Window, cx: &mut Context<GalleryAp
             } else {
                 pos.y
             };
-            let v_dismiss = cx.entity().clone();
+            let v_dismiss = cx.entity();
             col = col.child(
                 deferred(
                     anchored()
@@ -325,9 +325,9 @@ pub fn render_toggle_split(
 ) -> AnyElement {
     let modes = ["Bullets", "Numbered", "Check list"];
     let cur = modes[app.toggle_split_mode % modes.len()];
-    let v1 = cx.entity().clone();
-    let v2 = cx.entity().clone();
-    let v3 = cx.entity().clone();
+    let v1 = cx.entity();
+    let v2 = cx.entity();
+    let v3 = cx.entity();
 
     let tsp_key = anim_key(&ElementId::Name("tsplit-btn-anchor".into()));
     let mut col = div().relative().flex().flex_col().gap(px(6.0)).child(
@@ -380,7 +380,7 @@ pub fn render_toggle_split(
             } else {
                 pos.y
             };
-            let v_dismiss = cx.entity().clone();
+            let v_dismiss = cx.entity();
             col = col.child(
                 deferred(
                     anchored()
@@ -446,8 +446,8 @@ pub fn render_checkbox(
     _w: &mut Window,
     cx: &mut Context<GalleryApp>,
 ) -> AnyElement {
-    let v1 = cx.entity().clone();
-    let v2 = cx.entity().clone();
+    let v1 = cx.entity();
+    let v2 = cx.entity();
     let tri_label = match app.checkbox_tri {
         CheckState::Unchecked => "Unchecked",
         CheckState::Checked => "Checked",
@@ -555,13 +555,13 @@ pub fn render_combo(app: &GalleryApp, _w: &mut Window, cx: &mut Context<GalleryA
         "Nothing submitted yet".to_owned()
     };
 
-    let vc_tog = cx.entity().clone();
-    let vc_sel = cx.entity().clone();
-    let vf_tog = cx.entity().clone();
-    let vf_sel = cx.entity().clone();
-    let ve_tog = cx.entity().clone();
-    let ve_sel = cx.entity().clone();
-    let ve_sub = cx.entity().clone();
+    let vc_tog = cx.entity();
+    let vc_sel = cx.entity();
+    let vf_tog = cx.entity();
+    let vf_sel = cx.entity();
+    let ve_tog = cx.entity();
+    let ve_sel = cx.entity();
+    let ve_sub = cx.entity();
 
     div()
         .w_full()
@@ -664,7 +664,7 @@ pub fn render_radio(app: &GalleryApp, _w: &mut Window, cx: &mut Context<GalleryA
     let opts = ["Option A", "Option B", "Option C"];
     let mut col = div().flex().flex_col().gap(px(4.0));
     for (i, label) in opts.iter().enumerate() {
-        let v = cx.entity().clone();
+        let v = cx.entity();
         col = col.child(
             radio_button(format!("rb-s-{i}"), *label)
                 .checked(app.radio_single == i)
@@ -700,7 +700,7 @@ pub fn render_radio_buttons(
     cx: &mut Context<GalleryApp>,
 ) -> AnyElement {
     let opts = ["Green", "Blue", "Red", "Orange"];
-    let v = cx.entity().clone();
+    let v = cx.entity();
     div()
         .w_full()
         .flex()
@@ -732,7 +732,7 @@ pub fn render_rating(
     _w: &mut Window,
     cx: &mut Context<GalleryApp>,
 ) -> AnyElement {
-    let v = cx.entity().clone();
+    let v = cx.entity();
     let out = if app.rating_val >= 0.0 {
         format!("Value: {:.0}", app.rating_val)
     } else {
@@ -777,11 +777,11 @@ pub fn render_slider(
     _w: &mut Window,
     cx: &mut Context<GalleryApp>,
 ) -> AnyElement {
-    let v_basic = cx.entity().clone();
-    let v_step = cx.entity().clone();
-    let v_tick = cx.entity().clone();
-    let v_vert = cx.entity().clone();
-    let v_range = cx.entity().clone();
+    let v_basic = cx.entity();
+    let v_step = cx.entity();
+    let v_tick = cx.entity();
+    let v_vert = cx.entity();
+    let v_range = cx.entity();
     div()
         .w_full()
         .flex()
@@ -882,8 +882,8 @@ pub fn render_toggle(
     _w: &mut Window,
     cx: &mut Context<GalleryApp>,
 ) -> AnyElement {
-    let v1 = cx.entity().clone();
-    let v2 = cx.entity().clone();
+    let v1 = cx.entity();
+    let v2 = cx.entity();
     div()
         .w_full()
         .flex()

@@ -2,7 +2,6 @@ use super::DialogResult;
 use gpui::Window;
 use std::{
     cell::{Cell, RefCell},
-    future::Future,
     pin::Pin,
     rc::Rc,
     task::{Context, Poll, Waker},

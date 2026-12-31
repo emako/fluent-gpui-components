@@ -1154,7 +1154,7 @@ impl RenderOnce for ComboBox {
                             .overlay(true)
                             .scroll_key(popup_key)
                             .scroll_handle(
-                                scroll_handle.clone(),
+                                scroll_handle,
                                 raw_content_h - 2.0,
                                 (full_h - 2.0).max(1.0),
                             ),

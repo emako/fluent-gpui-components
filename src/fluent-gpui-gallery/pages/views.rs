@@ -17,7 +17,7 @@ fn mark(id: &'static str, content: impl IntoElement) -> impl IntoElement {
         .child(anchor_bounds_tracker(anim_key(&id.into())))
 }
 pub fn render_pivot(app: &GalleryApp, cx: &mut Context<GalleryApp>) -> AnyElement {
-    let view = cx.entity().clone();
+    let view = cx.entity();
     let ink = cx.fluent_theme().colors.accent_text_primary;
     const TABS: [(&str, &str, &str, &str); 4] = [
         (
@@ -286,7 +286,7 @@ pub(crate) fn draft_text(app: &GalleryApp, cx: &gpui::App) -> (gpui::EntityId, S
 }
 pub fn render_frame(app: &GalleryApp, cx: &mut Context<GalleryApp>) -> AnyElement {
     let mut frame = app.sample_frame.borrow_mut();
-    let back = cx.entity().clone();
+    let back = cx.entity();
     let forward = back.clone();
     let details = back.clone();
     let editing = frame.current().page == "editor";
@@ -386,7 +386,7 @@ pub fn render_selection(app: &GalleryApp, cx: &mut Context<GalleryApp>) -> AnyEl
         .and_then(|key| source.index_from_key(&key))
         .unwrap_or_default();
     let opacity = app.palette_opacity;
-    let value = cx.entity().clone();
+    let value = cx.entity();
     let sort = value.clone();
     let choices = ComboBox::from_source("palette-combo", &source, |c| c.1.into())
         .accessible_name("Color name")

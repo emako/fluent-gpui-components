@@ -20,7 +20,7 @@ fn image_completion_and_failure_arrive_once_per_source_and_allow_view_updates() 
             } else {
                 self.png.clone()
             };
-            let owner = cx.entity().clone();
+            let owner = cx.entity();
             let fail = owner.clone();
             div().child(
                 fluent_image(source)

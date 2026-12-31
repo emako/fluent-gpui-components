@@ -9,7 +9,7 @@ use fluent_gpui_components::{
 use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, div, point, px, rgb, size};
 
 pub fn render(app: &GalleryApp, cx: &mut Context<GalleryApp>) -> AnyElement {
-    let view = cx.entity().clone();
+    let view = cx.entity();
     let h = app.map.clone();
     let origin = GeoPoint::new(0., 0.);
     let base = MapCamera::new(origin, 16.);

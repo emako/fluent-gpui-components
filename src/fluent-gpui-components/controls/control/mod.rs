@@ -380,7 +380,7 @@ impl RenderOnce for Control {
                 .text
                 .font_family
                 .clone()
-                .unwrap_or_else(|| w.text_style().font_family.clone());
+                .unwrap_or_else(|| w.text_style().font_family);
             base = base.font_family(self.stretch.resolve(family, cx));
         }
         if let Some(scale) = self.font_scale.filter(|s| s.is_finite()) {

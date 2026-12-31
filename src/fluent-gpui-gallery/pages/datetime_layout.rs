@@ -22,8 +22,8 @@ pub fn render_calendar(
     _w: &mut Window,
     cx: &mut Context<GalleryApp>,
 ) -> AnyElement {
-    let v_single = cx.entity().clone();
-    let v_multi = cx.entity().clone();
+    let v_single = cx.entity();
+    let v_multi = cx.entity();
     let multi_count = app.calendar_multi.len();
     let multi_text = format!(
         "{multi_count} date{} selected",
@@ -109,7 +109,7 @@ pub fn render_date_picker(
     _w: &mut Window,
     cx: &mut Context<GalleryApp>,
 ) -> AnyElement {
-    let v = cx.entity().clone();
+    let v = cx.entity();
     let calendar_owner = v.clone();
     let converted = v.clone();
     let sample = app
@@ -194,8 +194,8 @@ pub fn render_time_picker(
     _w: &mut Window,
     cx: &mut Context<GalleryApp>,
 ) -> AnyElement {
-    let v12 = cx.entity().clone();
-    let v24 = cx.entity().clone();
+    let v12 = cx.entity();
+    let v24 = cx.entity();
 
     div()
         .w_full()
@@ -259,7 +259,7 @@ pub fn render_looping(
     use fluent_gpui_components::ActiveFluentTheme;
     let ink = cx.fluent_theme().colors.accent_default;
     const SPEEDS: [&str; 5] = ["Slowest", "Slow", "Normal", "Fast", "Fastest"];
-    let v = cx.entity().clone();
+    let v = cx.entity();
     div()
         .w_full()
         .flex()
@@ -313,8 +313,8 @@ pub fn render_expander(
     _w: &mut Window,
     cx: &mut Context<GalleryApp>,
 ) -> AnyElement {
-    let v_exp = cx.entity().clone();
-    let v_chk = cx.entity().clone();
+    let v_exp = cx.entity();
+    let v_chk = cx.entity();
     div()
         .w_full()
         .flex()
@@ -360,14 +360,14 @@ pub fn render_split_view(
     const MODES: [&str; 4] = ["Inline", "CompactInline", "Overlay", "CompactOverlay"];
     const NAV: [&str; 4] = ["People", "Globe", "Message", "Mail"];
 
-    let v_toggle = cx.entity().clone();
-    let v_open = cx.entity().clone();
-    let v_place = cx.entity().clone();
-    let v_mode_toggle = cx.entity().clone();
-    let v_mode_sel = cx.entity().clone();
-    let v_open_len = cx.entity().clone();
-    let v_compact_len = cx.entity().clone();
-    let v_nav = cx.entity().clone();
+    let v_toggle = cx.entity();
+    let v_open = cx.entity();
+    let v_place = cx.entity();
+    let v_mode_toggle = cx.entity();
+    let v_mode_sel = cx.entity();
+    let v_open_len = cx.entity();
+    let v_compact_len = cx.entity();
+    let v_nav = cx.entity();
 
     let is_right = app.split_view_placement == SplitViewPlacement::Right;
     let mode_idx = match app.split_view_mode {
@@ -590,9 +590,9 @@ pub fn render_split_view(
 }
 
 pub fn render_pager(app: &GalleryApp, _w: &mut Window, cx: &mut Context<GalleryApp>) -> AnyElement {
-    let v_panel = cx.entity().clone();
-    let v_number = cx.entity().clone();
-    let v_combo = cx.entity().clone();
+    let v_panel = cx.entity();
+    let v_number = cx.entity();
+    let v_combo = cx.entity();
 
     div()
         .w_full()

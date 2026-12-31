@@ -68,7 +68,7 @@ fn token_label(_: usize, label: &SharedString) -> gpui::Div {
 }
 
 pub(crate) fn tokens(app: &GalleryApp, cx: &mut Context<GalleryApp>) -> AnyElement {
-    let owner = cx.entity().clone();
+    let owner = cx.entity();
     let clicked = owner.clone();
     let editor = tokenizing_text_box("project-tags", app.token_input.clone())
         .header(
@@ -122,7 +122,7 @@ pub(crate) fn tokens(app: &GalleryApp, cx: &mut Context<GalleryApp>) -> AnyEleme
 pub(crate) fn mentions(app: &GalleryApp, cx: &mut Context<GalleryApp>) -> AnyElement {
     let demo = &app.toolkit.input;
     let draft = demo.draft.clone();
-    let owner = cx.entity().clone();
+    let owner = cx.entity();
     let items = draft
         .read(cx)
         .suggest_tokens()
@@ -221,7 +221,7 @@ pub(crate) fn mentions(app: &GalleryApp, cx: &mut Context<GalleryApp>) -> AnyEle
 
 pub(crate) fn gauge(app: &GalleryApp, cx: &mut Context<GalleryApp>) -> AnyElement {
     let demo = &app.toolkit.input;
-    let owner = cx.entity().clone();
+    let owner = cx.entity();
     let enabled = owner.clone();
     let reset = owner.clone();
     let option = |name: &'static str,
@@ -230,7 +230,7 @@ pub(crate) fn gauge(app: &GalleryApp, cx: &mut Context<GalleryApp>) -> AnyElemen
                   max: f32,
                   step: f32,
                   set: fn(&mut InputDemo, f32)| {
-        let owner = cx.entity().clone();
+        let owner = cx.entity();
         div()
             .flex()
             .flex_col()

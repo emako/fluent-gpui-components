@@ -3,8 +3,7 @@ use std::rc::Rc;
 
 use gpui::{
     App, ElementId, InteractiveElement, IntoElement, KeyDownEvent, MouseButton, ParentElement,
-    RenderOnce, SharedString, StatefulInteractiveElement, Styled, Window, anchored, canvas,
-    deferred, div, point, px,
+    RenderOnce, SharedString, StatefulInteractiveElement, Styled, Window, canvas, div, px,
 };
 
 use crate::controls::datetime::{CalendarDate, CalendarIdentifier};
@@ -14,10 +13,10 @@ use crate::controls::looping_selector::{
 };
 use crate::controls::picker_flyout::*;
 use crate::controls::primitives::{
-    PopupAnimStyle, anchor_bounds_tracker, eval_popup_split_frame, step_popup_open_progress,
+    PopupAnimStyle, anchor_bounds_tracker, step_popup_open_progress,
 };
 use crate::motion::{FluentAnimator, anim_key};
-use crate::theme::{ActiveFluentTheme, metrics};
+use crate::theme::ActiveFluentTheme;
 
 type DateCallback = Rc<dyn Fn(CalendarDate, &mut Window, &mut App)>;
 type BoolCallback = Rc<dyn Fn(bool, &mut Window, &mut App)>;
@@ -518,7 +517,7 @@ impl RenderOnce for DatePicker {
 
         let trigger = div()
             .id(ElementId::Name(format!("{id_str}-trg").into()))
-            .track_focus(&focus_handle.clone().tab_stop(enabled))
+            .track_focus(&focus_handle.tab_stop(enabled))
             .relative()
             .w(px(self.width))
             .h(px(PICKER_BUTTON_H
@@ -609,55 +608,13 @@ impl RenderOnce for DatePicker {
             );
 
         let root = div().id(self.id).relative().flex().flex_col().gap(px(4.));
-        let header = self.custom_header.or_else(|| {
-            self.header.map(|h| {
-                div()
-                    .text_size(px(metrics::FONT_SIZE_DEFAULT))
-                    .text_color(if enabled {
-                        colors.text_primary
-                    } else {
-                        colors.text_disabled
-                    })
-                    .child(h)
-                    .into_any_element()
-            })
-        });
+        let header = picker_header(self.custom_header, self.header, enabled, &colors);
         let mut anchor_wrap = div().relative().child(trigger);
 
         if let Some((eased, closing)) = popup_anim {
             if let Some(anchor) = FluentAnimator::anchor_bounds(key, cx) {
-                let viewport = window.viewport_size();
-                let win_w = f32::from(viewport.width).max(self.width + 16.0);
-                let win_h = f32::from(viewport.height).max(200.0);
-                let full_w = f32::from(anchor.size.width)
-                    .max(self.width)
-                    .min(win_w - 16.0);
-                let full_h = PFLY_MAX_H.min(win_h - 16.0);
-                let body_h = (full_h - PFLY_ROW_H - 2.0 * PFLY_BORDER).max(40.0);
-
-                let ax = f32::from(anchor.origin.x);
-                let ay = f32::from(anchor.origin.y);
-                let ah = f32::from(anchor.size.height).max(PICKER_BUTTON_H);
-                let center_y = ay + ah * 0.5;
-                let popup_x = pfly_constrain(ax, full_w, 8.0, win_w - 8.0, false).round();
-                let popup_y = pfly_constrain(
-                    center_y - (PFLY_BORDER + body_h * 0.5),
-                    full_h,
-                    8.0,
-                    win_h - 8.0,
-                    true,
-                )
-                .round();
-                let offset_from_center = center_y - (popup_y + full_h * 0.5);
-                let split = eval_popup_split_frame(
-                    full_h,
-                    full_h * 0.5,
-                    offset_from_center,
-                    eased,
-                    true,
-                    closing,
-                );
-
+                let flyout = PickerFlyout::new(anchor, self.width, weights, eased, closing, window);
+                let body_h = flyout.body_h;
                 let (draft_y, draft_m, draft_d) = draft;
                 let days_count = calendar.days_in_month(draft_y, draft_m).max(1);
                 let months: Vec<_> = (1..=calendar.months_in_year(draft_y))
@@ -719,9 +676,8 @@ impl RenderOnce for DatePicker {
                     })
                 };
 
-                let cols = split_columns(&weights, (full_w - 2.0 * PFLY_BORDER).max(0.0));
                 let mut widths = [0.; 3];
-                for (&idx, col) in columns.iter().zip(cols) {
+                for (&idx, col) in columns.iter().zip(&flyout.cols) {
                     widths[idx] = col.1;
                 }
                 let day_wheel_key = wheel_keys[1];
@@ -807,35 +763,19 @@ impl RenderOnce for DatePicker {
                     .filter_map(|idx| all[idx].take())
                     .map(|wheel| wheel.into_any_element())
                     .collect();
-                let shell = build_picker_flyout_shell(
-                    &id_str,
-                    full_w,
-                    full_h,
-                    false,
-                    &weights,
-                    wheels,
-                    split.visible_top,
-                    split.visible_h,
-                    split.opacity,
-                    &colors,
-                    accept_flyout,
-                    dismiss_flyout,
-                );
-
                 if self.overlay {
                     anchor_wrap = anchor_wrap.child(
                         crate::controls::interaction::light_dismiss_overlay(window, 9),
                     );
                 }
-                anchor_wrap = anchor_wrap.child(
-                    deferred(
-                        anchored()
-                            .position(point(px(popup_x), px(popup_y + split.visible_top)))
-                            .snap_to_window()
-                            .child(shell),
-                    )
-                    .with_priority(10),
-                );
+                anchor_wrap = anchor_wrap.child(flyout.build(
+                    &id_str,
+                    false,
+                    wheels,
+                    &colors,
+                    accept_flyout,
+                    dismiss_flyout,
+                ));
             } else {
                 FluentAnimator::schedule_frame(window, cx);
             }

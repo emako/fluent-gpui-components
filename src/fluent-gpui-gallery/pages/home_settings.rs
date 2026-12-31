@@ -192,13 +192,13 @@ pub fn render_settings(
     let top_nav = app.nav_mode == NavPaneMode::Top;
     let compact_nav = app.nav_mode == NavPaneMode::Compact;
 
-    let view_mode = cx.entity().clone();
-    let view_mode_sel = cx.entity().clone();
-    let view_bd = cx.entity().clone();
-    let view_bd_sel = cx.entity().clone();
-    let view_top = cx.entity().clone();
-    let view_compact = cx.entity().clone();
-    let view_anim = cx.entity().clone();
+    let view_mode = cx.entity();
+    let view_mode_sel = cx.entity();
+    let view_bd = cx.entity();
+    let view_bd_sel = cx.entity();
+    let view_top = cx.entity();
+    let view_compact = cx.entity();
+    let view_anim = cx.entity();
 
     let accents: [(&str, Option<gpui::Hsla>); 6] = [
         ("Fluent Blue", None),
@@ -211,7 +211,7 @@ pub fn render_settings(
 
     let mut accent_row = div().flex().flex_wrap().gap(px(8.0));
     for (idx, (name, color)) in accents.into_iter().enumerate() {
-        let view = cx.entity().clone();
+        let view = cx.entity();
         accent_row = accent_row.child(
             Button::new(format!("set-acc-{idx}"), name)
                 .style(if theme.custom_accent == color {

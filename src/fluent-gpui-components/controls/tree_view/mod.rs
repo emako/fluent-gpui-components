@@ -10,16 +10,15 @@ use std::rc::Rc;
 use gpui::{
     AnyElement, App, ElementId, FocusHandle, Global, Hsla, InteractiveElement, IntoElement,
     KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement,
-    PathBuilder, RenderOnce, ScrollEvent, ScrollHandle, StatefulInteractiveElement, Styled, Window,
-    canvas, div, point, px,
+    RenderOnce, ScrollEvent, ScrollHandle, StatefulInteractiveElement, Styled, Window, div, point,
+    px,
 };
 
 use crate::controls::scroll_bar::scroll_bar;
 use crate::controls::scroll_viewer::scroll_event_delta;
 use crate::icon::{FLUENT_ICONS, ICON_FONT_FAMILY, icon_optical_size};
 use crate::motion::{
-    ANIM_FAST_SECS, ANIM_PRESS_SECS, Easing, FluentAnimator, anim_key, cubic_bezier, lerp_color,
-    lerpf,
+    ANIM_FAST_SECS, ANIM_PRESS_SECS, Easing, FluentAnimator, anim_key, cubic_bezier,
 };
 use crate::theme::{ActiveFluentTheme, FluentThemeColors, metrics};
 
@@ -36,7 +35,6 @@ const TREE_CHEVRON_ZONE: f32 = TREE_CHEVRON_PAD + TREE_CHEVRON_BOX + TREE_CHEVRO
 
 const TREE_CHECK_MARGIN_L: f32 = 10.0;
 const TREE_CHECK_W: f32 = 32.0;
-const TREE_CHECKBOX_SIZE: f32 = 20.0;
 const TREE_MULTI_CHEVRON_X: f32 = TREE_CHECK_MARGIN_L + TREE_CHECK_W; // 42.0
 const TREE_CHEVRON_ZONE_MULTI: f32 = TREE_CHEVRON_BOX + TREE_CHEVRON_PAD; // 26.0
 const TREE_PILL_W: f32 = 3.0;
@@ -650,150 +648,6 @@ fn tree_row_fg(colors: &FluentThemeColors, enabled: bool, pressed: bool) -> Hsla
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn render_tree_checkbox(
-    cb_key: u64,
-    colors: &FluentThemeColors,
-    state: TreeSelState,
-    enabled: bool,
-    hovered: bool,
-    pressed: bool,
-    window: &mut Window,
-    cx: &mut App,
-) -> AnyElement {
-    let filled = state != TreeSelState::None;
-    FluentAnimator::set_hovered(cb_key, hovered, window, cx);
-    FluentAnimator::set_pressed(cb_key, pressed, window, cx);
-    let st = FluentAnimator::step_control_states(cb_key, enabled, false, filled, window, cx);
-    let (trim_from, trim_to) =
-        FluentAnimator::step_check_trim(cb_key, state == TreeSelState::Selected, window, cx);
-
-    let (box_bg, box_border, glyph_fg) = if !enabled {
-        if filled {
-            (
-                colors.accent_disabled,
-                colors.ctrl_strong_stroke_disabled,
-                colors.text_on_accent_disabled,
-            )
-        } else {
-            (
-                colors.ctrl_alt_fill_disabled,
-                colors.ctrl_strong_stroke_disabled,
-                colors.text_on_accent_disabled,
-            )
-        }
-    } else {
-        let off_bg = lerp_color(
-            lerp_color(
-                colors.ctrl_alt_fill_secondary,
-                colors.ctrl_alt_fill_tertiary,
-                st.hover,
-            ),
-            colors.ctrl_alt_fill_quarternary,
-            st.press,
-        );
-        let on_bg = lerp_color(
-            lerp_color(colors.accent_default, colors.accent_secondary, st.hover),
-            colors.accent_tertiary,
-            st.press,
-        );
-        let fill = lerp_color(off_bg, on_bg, st.check);
-        let off_stroke = lerp_color(
-            colors.ctrl_strong_stroke_default,
-            colors.ctrl_strong_stroke_disabled,
-            st.press,
-        );
-        let stroke = lerp_color(off_stroke, on_bg, st.check);
-        let glyph = lerp_color(
-            colors.text_on_accent_primary,
-            colors.text_on_accent_secondary,
-            st.press,
-        );
-        (fill, stroke, glyph)
-    };
-
-    let is_indet = state == TreeSelState::Partial;
-    let check_canvas = canvas(
-        |_bounds, _w, _cx| (),
-        move |bounds, _, window, _cx| {
-            let bx = f32::from(bounds.origin.x);
-            let by = f32::from(bounds.origin.y);
-            let sz = f32::from(bounds.size.width).min(f32::from(bounds.size.height));
-            let check_map = |v: f32, origin: f32| -> f32 {
-                let c = (v * 0.7 + origin - 24.0) * 1.05 + 24.0;
-                c * sz / 48.0
-            };
-            let stroke_w = 4.0 * 0.7 * 1.05 * sz / 48.0;
-
-            if is_indet {
-                let y = by + check_map(-0.125, 24.0);
-                let mut pb = PathBuilder::stroke(px(stroke_w));
-                pb.move_to(point(px(bx + check_map(-11.75, 24.0)), px(y)));
-                pb.line_to(point(px(bx + check_map(11.875, 24.0)), px(y)));
-                if let Ok(path) = pb.build() {
-                    window.paint_path(path, glyph_fg);
-                }
-                return;
-            }
-
-            if trim_to <= trim_from + 0.001 {
-                return;
-            }
-            const PTS: [(f32, f32); 3] = [(-15.172, 0.016), (-5.0, 10.188), (15.337, -10.337)];
-            let x = [
-                bx + check_map(PTS[0].0, 24.0),
-                bx + check_map(PTS[1].0, 24.0),
-                bx + check_map(PTS[2].0, 24.0),
-            ];
-            let y = [
-                by + check_map(PTS[0].1, 23.0) + 1.0,
-                by + check_map(PTS[1].1, 23.0) + 1.0,
-                by + check_map(PTS[2].1, 23.0) + 1.0,
-            ];
-            let l0 = (x[1] - x[0]).hypot(y[1] - y[0]);
-            let l1 = (x[2] - x[1]).hypot(y[2] - y[1]);
-            let total = l0 + l1;
-            let s0 = trim_from * total;
-            let s1 = trim_to * total;
-            let starts = [0.0, l0];
-            let lengths = [l0, l1];
-
-            for seg in 0..2 {
-                let base = starts[seg];
-                let len = lengths[seg].max(1e-4);
-                let a = ((s0 - base) / len).clamp(0.0, 1.0);
-                let e = ((s1 - base) / len).clamp(0.0, 1.0);
-                if e <= a {
-                    continue;
-                }
-                let ax = lerpf(x[seg], x[seg + 1], a);
-                let ay = lerpf(y[seg], y[seg + 1], a);
-                let ex = lerpf(x[seg], x[seg + 1], e);
-                let ey = lerpf(y[seg], y[seg + 1], e);
-                let mut pb = PathBuilder::stroke(px(stroke_w));
-                pb.move_to(point(px(ax), px(ay)));
-                pb.line_to(point(px(ex), px(ey)));
-                if let Ok(path) = pb.build() {
-                    window.paint_path(path, glyph_fg);
-                }
-            }
-        },
-    )
-    .size(px(TREE_CHECKBOX_SIZE));
-
-    div()
-        .size(px(TREE_CHECKBOX_SIZE))
-        .rounded(px(metrics::CHECKBOX_CORNER))
-        .bg(box_bg)
-        .border_1()
-        .border_color(box_border)
-        .flex()
-        .items_center()
-        .justify_center()
-        .child(check_canvas)
-        .into_any_element()
-}
-
 #[derive(Clone, Default)]
 pub struct TreeItemStyle {
     pub glyph_size: Option<f32>,
@@ -994,20 +848,20 @@ fn render_tree_row(
         let cb_key = anim_key(&ElementId::Name(
             format!("{tree_id}-cb-{:?}", row.path).into(),
         ));
+        FluentAnimator::set_hovered(cb_key, hovered && over_cb, window, cx);
+        FluentAnimator::set_pressed(cb_key, pressed && over_cb, window, cx);
+        let state = match row.sel_state {
+            TreeSelState::None => crate::CheckState::Unchecked,
+            TreeSelState::Selected => crate::CheckState::Checked,
+            TreeSelState::Partial => crate::CheckState::Indeterminate,
+        };
         ib = ib.child(
             div()
                 .absolute()
                 .left(px(col_x))
-                .top(px((row_h - TREE_CHECKBOX_SIZE) * 0.5))
-                .child(render_tree_checkbox(
-                    cb_key,
-                    colors,
-                    row.sel_state,
-                    enabled,
-                    hovered && over_cb,
-                    pressed && over_cb,
-                    window,
-                    cx,
+                .top(px((row_h - metrics::CHECKBOX_SIZE) * 0.5))
+                .child(super::checkbox::check_indicator(
+                    cb_key, colors, state, enabled, true, window, cx,
                 )),
         );
     }

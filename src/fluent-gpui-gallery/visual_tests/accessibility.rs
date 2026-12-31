@@ -18,7 +18,7 @@ struct Controls {
 }
 impl Render for Controls {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let checked = cx.entity().clone();
+        let checked = cx.entity();
         let saved = checked.clone();
         let volume = checked.clone();
         div()

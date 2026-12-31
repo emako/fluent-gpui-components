@@ -1,7 +1,7 @@
 //! Per-element GPUI host for SystemBackdrop. Reuse the material controller
 //! lifecycle and high-contrast fallback without changing the owning window.
 use super::*;
-use gpui::{StyleRefinement, Styled, canvas};
+use gpui::{StyleRefinement, canvas};
 #[derive(Default, Clone)]
 pub struct SystemBackdropElementHandle(Rc<Cell<Option<BackdropState>>>);
 impl SystemBackdropElementHandle {

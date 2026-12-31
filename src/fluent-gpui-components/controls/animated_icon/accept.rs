@@ -1,4 +1,4 @@
-//! Geometry and stroke trim shared by CheckBox and AnimatedAccept.
+//! Checkmark geometry and trim for AnimatedAccept, CheckBox and multi-select rows.
 use crate::motion::{clamp01, lerpf};
 use gpui::{AnyElement, Hsla, IntoElement, PathBuilder, Styled, canvas, point, px};
 pub(crate) fn accept(
@@ -8,6 +8,19 @@ pub(crate) fn accept(
     trim_to: f32,
     is_indet: bool,
 ) -> AnyElement {
+    accept_canvas(size, glyph_fg, trim_from, trim_to, is_indet, None)
+        .flex_shrink_0()
+        .into_any_element()
+}
+
+pub(crate) fn accept_canvas(
+    size: f32,
+    glyph_fg: Hsla,
+    trim_from: f32,
+    trim_to: f32,
+    is_indet: bool,
+    y_offset: Option<f32>,
+) -> gpui::Canvas<()> {
     canvas(
         |_bounds, _w, _cx| (),
         move |bounds, _, window, _cx| {
@@ -40,10 +53,11 @@ pub(crate) fn accept(
                 bx + check_map(PTS[1].0, 24.0),
                 bx + check_map(PTS[2].0, 24.0),
             ];
+            let dy = y_offset.unwrap_or(sz / 20.0);
             let y = [
-                by + check_map(PTS[0].1, 23.0) + sz / 20.0,
-                by + check_map(PTS[1].1, 23.0) + sz / 20.0,
-                by + check_map(PTS[2].1, 23.0) + sz / 20.0,
+                by + check_map(PTS[0].1, 23.0) + dy,
+                by + check_map(PTS[1].1, 23.0) + dy,
+                by + check_map(PTS[2].1, 23.0) + dy,
             ];
             let l0 = (x[1] - x[0]).hypot(y[1] - y[0]);
             let l1 = (x[2] - x[1]).hypot(y[2] - y[1]);
@@ -75,6 +89,4 @@ pub(crate) fn accept(
         },
     )
     .size(px(size))
-    .flex_shrink_0()
-    .into_any_element()
 }

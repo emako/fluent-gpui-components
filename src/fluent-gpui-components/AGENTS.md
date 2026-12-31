@@ -36,62 +36,8 @@ src/
 │       ├── primitives.rs       # popup geometry and control chrome
 │       ├── text_input/         # TextInputState
 │       ├── image/              # FluentImage and its image store
-│       ├── button/             # Button, IconButton
-│       ├── toggle_button/
-│       ├── repeat_button/
-│       ├── hyperlink_button/
-│       ├── dropdown_button/
-│       ├── split_button/       # SplitButton, ToggleSplitButton
-│       ├── checkbox/
-│       ├── radio_button/
-│       ├── radio_buttons/
-│       ├── toggle_switch/
-│       ├── slider/
-│       ├── combo_box/
-│       ├── rating_control/
-│       ├── color_picker/
-│       ├── text_box/           # TextBox, PasswordBox
-│       ├── number_box/
-│       ├── auto_suggest_box/
-│       ├── info_badge/
-│       ├── info_bar/
-│       ├── progress_bar/
-│       ├── progress_ring/
-│       ├── tooltip/
-│       ├── card/
-│       ├── divider/
-│       ├── expander/
-│       ├── split_view/
-│       ├── pager/
-│       ├── scroll_bar/
-│       ├── scroll_viewer/
-│       ├── breadcrumb_bar/
-│       ├── navigation_view/
-│       ├── selector_bar/
-│       ├── tab_view/
-│       ├── menu_flyout/
-│       ├── menu_bar/
-│       ├── command_bar/
-│       ├── content_dialog/
-│       ├── teaching_tip/
-│       ├── list_view/
-│       ├── list_box/
-│       ├── grid_view/
-│       ├── flip_view/
-│       ├── pips_pager/
-│       ├── refresh_container/
-│       ├── tree_view/
-│       ├── details_header/
-│       ├── calendar_view/
-│       ├── date_picker/
-│       ├── time_picker/
-│       ├── looping_selector/
-│       ├── person_picture/
-│       ├── motion_surface/
-│       ├── title_bar/
-│       ├── drag_drop/
-│       └── theme_ripple/
-└── fluent-gpui-gallery/        # Interactive 49-page WinUI 3 Gallery binary
+│       └── <name>/            # control implementations, listed in controls/mod.rs
+└── fluent-gpui-gallery/        # Interactive WinUI 3 Gallery binary
     ├── Cargo.toml
     ├── main.rs
     ├── gallery_pages.rs

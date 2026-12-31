@@ -20,8 +20,8 @@ pub fn render(app: &GalleryApp, cx: &mut Context<GalleryApp>) -> AnyElement {
     let ink = palette.accent_text_primary;
     let stroke = palette.card_stroke_default;
     let width = if app.panel_narrow { 376. } else { 638. };
-    let narrow = cx.entity().clone();
-    let selection = cx.entity().clone();
+    let narrow = cx.entity();
+    let selection = cx.entity();
     let switch = marked(
         "panel-width",
         button(
@@ -205,7 +205,7 @@ pub fn render(app: &GalleryApp, cx: &mut Context<GalleryApp>) -> AnyElement {
         .dock_sized(Dock::Bottom, 44., tile(2, "Bottom"))
         .dock_sized(Dock::Right, 78., tile(3, "Right"))
         .fill(tile(4, "Content"));
-    let cols = cx.entity().clone();
+    let cols = cx.entity();
     let flip = cols.clone();
     let settings = div()
         .flex()
@@ -280,7 +280,7 @@ pub fn render_sizers(app: &GalleryApp, cx: &mut Context<GalleryApp>) -> AnyEleme
     };
     let left = app.split_width;
     let right = 440. - left;
-    let split = cx.entity().clone();
+    let split = cx.entity();
     let columns = grid()
         .w(px(452.))
         .h(px(146.))
@@ -300,7 +300,7 @@ pub fn render_sizers(app: &GalleryApp, cx: &mut Context<GalleryApp>) -> AnyEleme
             }),
         )
         .cell(0, 2, pane("Files", right));
-    let preview = cx.entity().clone();
+    let preview = cx.entity();
     let height = app.preview_height;
     let adjustable = div()
         .flex()

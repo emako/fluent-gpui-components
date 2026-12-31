@@ -880,7 +880,7 @@ async fn hover_and_resize(
     out: &std::path::Path,
     app: &mut gpui::AsyncApp,
 ) {
-    use fluent_gpui_components::{NavDisplayMode, NavPaneMode};
+    use fluent_gpui_components::NavDisplayMode;
     use gpui::{InputEvent, MouseMoveEvent};
     use std::time::{Duration, Instant};
     let mut gallery = GalleryProbe { win, out, app };

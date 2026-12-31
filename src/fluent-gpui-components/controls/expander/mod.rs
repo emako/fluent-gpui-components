@@ -408,7 +408,7 @@ impl RenderOnce for Expander {
             .items_center()
             .justify_between()
             .gap(px(EXP_CHEVRON_ML))
-            .track_focus(&focus_handle.clone().tab_stop(enabled))
+            .track_focus(&focus_handle.tab_stop(enabled))
             .child(inner_border_surface_layer(
                 colors.card_bg_default,
                 colors.card_stroke_default,

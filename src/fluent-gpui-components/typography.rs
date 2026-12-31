@@ -500,7 +500,7 @@ impl RenderOnce for FluentText {
             let family = self
                 .font_family
                 .take()
-                .unwrap_or_else(|| window.text_style().font_family.clone());
+                .unwrap_or_else(|| window.text_style().font_family);
             self.font_family = Some(self.stretch.resolve(family, cx));
         }
         let colors = cx.fluent_theme().colors.clone();
@@ -625,7 +625,7 @@ impl RenderOnce for FluentText {
             let style = TextFormat {
                 family: self
                     .font_family
-                    .or_else(|| Some(window.text_style().font_family.clone())),
+                    .or_else(|| Some(window.text_style().font_family)),
                 weight: Some(weight),
                 italic: self.italic,
                 underline: self.underline,

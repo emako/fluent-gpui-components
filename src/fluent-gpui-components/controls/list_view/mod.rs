@@ -21,15 +21,13 @@ use std::rc::Rc;
 use gpui::{
     AnyElement, App, ElementId, FocusHandle, Global, Hsla, InteractiveElement, IntoElement,
     KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement,
-    PathBuilder, RenderOnce, ScrollEvent, ScrollHandle, StatefulInteractiveElement, Styled, Window,
-    canvas, div, point, px,
+    RenderOnce, ScrollEvent, ScrollHandle, StatefulInteractiveElement, Styled, Window, canvas, div,
+    point, px,
 };
 
 use crate::controls::scroll_bar::scroll_bar;
 use crate::controls::scroll_viewer::scroll_event_delta;
-use crate::motion::{
-    ANIM_FAST_SECS, ANIM_PRESS_SECS, Easing, FluentAnimator, anim_key, lerp_color, lerpf,
-};
+use crate::motion::{ANIM_FAST_SECS, ANIM_PRESS_SECS, Easing, FluentAnimator, anim_key};
 use crate::theme::{ActiveFluentTheme, FluentThemeColors, metrics};
 
 const LIST_DEFAULT_VIEW_H: f32 = 360.0;
@@ -534,7 +532,6 @@ impl Global for ListViewStore {}
 #[derive(Clone)]
 struct ListRuntimeSnapshot {
     focus: FocusHandle,
-    width: f32,
     hover_item: Option<usize>,
     pressed_item: Option<usize>,
     focused_row: i32,
@@ -613,7 +610,6 @@ impl ListViewStore {
         };
         ListRuntimeSnapshot {
             focus: st.focus.clone(),
-            width: st.width,
             hover_item: st.hover_item,
             pressed_item: st.pressed_item,
             focused_row: st.focused_row,
@@ -1235,123 +1231,8 @@ fn list_item_fill_color(
     gpui::transparent_black()
 }
 
-/// WinUI 3 animated multi-select checkbox matching `CheckBox` and `TreeView`:
-/// 4-channel state color interpolation + 3-point vector checkmark stroke trim
-/// animation (`19/60s` draw-on, `4/60s` erase-off via `FluentAnimator::step_check_trim`).
-fn render_list_checkbox(
-    cb_key: u64,
-    colors: &FluentThemeColors,
-    checked: bool,
-    hovered: bool,
-    pressed: bool,
-    window: &mut Window,
-    cx: &mut App,
-) -> AnyElement {
-    FluentAnimator::set_hovered(cb_key, hovered, window, cx);
-    FluentAnimator::set_pressed(cb_key, pressed, window, cx);
-    let st = FluentAnimator::step_control_states(cb_key, true, false, checked, window, cx);
-    let (trim_from, trim_to) = FluentAnimator::step_check_trim(cb_key, checked, window, cx);
-
-    let off_bg = lerp_color(
-        lerp_color(
-            colors.ctrl_alt_fill_secondary,
-            colors.ctrl_alt_fill_tertiary,
-            st.hover,
-        ),
-        colors.ctrl_alt_fill_quarternary,
-        st.press,
-    );
-    let on_bg = lerp_color(
-        lerp_color(colors.accent_default, colors.accent_secondary, st.hover),
-        colors.accent_tertiary,
-        st.press,
-    );
-    let box_bg = lerp_color(off_bg, on_bg, st.check);
-    let off_stroke = lerp_color(
-        colors.ctrl_strong_stroke_default,
-        colors.ctrl_strong_stroke_disabled,
-        st.press,
-    );
-    let box_border = lerp_color(off_stroke, on_bg, st.check);
-    let glyph_fg = lerp_color(
-        colors.text_on_accent_primary,
-        colors.text_on_accent_secondary,
-        st.press,
-    );
-
-    let check_canvas = canvas(
-        |_bounds, _w, _cx| (),
-        move |bounds, _, window, _cx| {
-            if trim_to <= trim_from + 0.001 {
-                return;
-            }
-            let bx = f32::from(bounds.origin.x);
-            let by = f32::from(bounds.origin.y);
-            let sz = f32::from(bounds.size.width).min(f32::from(bounds.size.height));
-            let check_map = |v: f32, origin: f32| -> f32 {
-                let c = (v * 0.7 + origin - 24.0) * 1.05 + 24.0;
-                c * sz / 48.0
-            };
-            let stroke_w = 4.0 * 0.7 * 1.05 * sz / 48.0;
-
-            const PTS: [(f32, f32); 3] = [(-15.172, 0.016), (-5.0, 10.188), (15.337, -10.337)];
-            let x = [
-                bx + check_map(PTS[0].0, 24.0),
-                bx + check_map(PTS[1].0, 24.0),
-                bx + check_map(PTS[2].0, 24.0),
-            ];
-            let y = [
-                by + check_map(PTS[0].1, 23.0) + 1.0,
-                by + check_map(PTS[1].1, 23.0) + 1.0,
-                by + check_map(PTS[2].1, 23.0) + 1.0,
-            ];
-            let l0 = (x[1] - x[0]).hypot(y[1] - y[0]);
-            let l1 = (x[2] - x[1]).hypot(y[2] - y[1]);
-            let total = l0 + l1;
-            let s0 = trim_from * total;
-            let s1 = trim_to * total;
-            let starts = [0.0, l0];
-            let lengths = [l0, l1];
-
-            for seg in 0..2 {
-                let base = starts[seg];
-                let len = lengths[seg].max(1e-4);
-                let a = ((s0 - base) / len).clamp(0.0, 1.0);
-                let e = ((s1 - base) / len).clamp(0.0, 1.0);
-                if e <= a {
-                    continue;
-                }
-                let ax = lerpf(x[seg], x[seg + 1], a);
-                let ay = lerpf(y[seg], y[seg + 1], a);
-                let ex = lerpf(x[seg], x[seg + 1], e);
-                let ey = lerpf(y[seg], y[seg + 1], e);
-                let mut pb = PathBuilder::stroke(px(stroke_w));
-                pb.move_to(point(px(ax), px(ay)));
-                pb.line_to(point(px(ex), px(ey)));
-                if let Ok(path) = pb.build() {
-                    window.paint_path(path, glyph_fg);
-                }
-            }
-        },
-    )
-    .size(px(metrics::CHECKBOX_SIZE));
-
-    div()
-        .size(px(metrics::CHECKBOX_SIZE))
-        .rounded(px(metrics::CHECKBOX_CORNER))
-        .bg(box_bg)
-        .border_1()
-        .border_color(box_border)
-        .flex()
-        .items_center()
-        .justify_center()
-        .child(check_canvas)
-        .into_any_element()
-}
-
 fn list_place(
     y: f32,
-    w: f32,
     h: Option<f32>,
     min_h: Option<f32>,
     clip_top: f32,
@@ -1360,7 +1241,6 @@ fn list_place(
     // Stretch to the canvas. A cached pixel width can be a frame ahead of the
     // scrollport and forces a horizontal scrollbar, which then changes the
     // vertical layout and shakes the rows.
-    let _ = w;
     let mut wrap = div().absolute().left_0().right_0();
     if let Some(fixed_h) = h {
         if clip_top <= 0.5 {
@@ -1547,7 +1427,17 @@ fn render_list_item(
     } else {
         // Multi-select checkbox: {x+14, centered vertically, 20x20} with WinUI 3 check trim motion
         let cb_key = anim_key(&ElementId::Name(format!("{list_id}-rcb-{item_idx}").into()));
-        let box_el = render_list_checkbox(cb_key, colors, selected, hovered, pressed, window, cx);
+        FluentAnimator::set_hovered(cb_key, hovered, window, cx);
+        FluentAnimator::set_pressed(cb_key, pressed, window, cx);
+        let box_el = super::checkbox::check_indicator(
+            cb_key,
+            colors,
+            crate::CheckState::from_bool(selected),
+            true,
+            true,
+            window,
+            cx,
+        );
         cell = cell.child(
             div()
                 .absolute()
@@ -2302,7 +2192,6 @@ impl RenderOnce for ListView {
         let focus = rt.focus.clone();
         let focused = focus.is_focused(window) && rt.keyboard_focus;
 
-        let view_w = if rt.width > 1.0 { rt.width } else { 600.0 };
         let min_row_h = self.spec.min_row_h();
         let var_min_h = match self.spec.item_style {
             ListItemStyle::Standard => Some(LIST_DEFAULT_ITEM_H),
@@ -2350,7 +2239,6 @@ impl RenderOnce for ListView {
                     );
                     canvas = canvas.child(list_place(
                         y,
-                        view_w,
                         Some(LIST_GROUP_HEADER_H),
                         None,
                         clip_top,
@@ -2487,9 +2375,9 @@ impl RenderOnce for ListView {
                     };
                     if geom.is_variable() {
                         var_rows_rendered.push(row);
-                        canvas = canvas.child(list_place(y, view_w, None, var_min_h, 0.0, face));
+                        canvas = canvas.child(list_place(y, None, var_min_h, 0.0, face));
                     } else {
-                        canvas = canvas.child(list_place(y, view_w, Some(h), None, clip_top, face));
+                        canvas = canvas.child(list_place(y, Some(h), None, clip_top, face));
                     }
                 }
             }
@@ -2502,7 +2390,6 @@ impl RenderOnce for ListView {
                 );
                 canvas = canvas.child(list_place(
                     stuck.content_y,
-                    view_w,
                     Some(LIST_GROUP_HEADER_H),
                     None,
                     0.0,

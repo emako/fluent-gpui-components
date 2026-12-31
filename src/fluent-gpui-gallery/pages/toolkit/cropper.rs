@@ -100,7 +100,7 @@ pub(crate) fn render(app: &GalleryApp, w: &mut Window, cx: &mut Context<GalleryA
     let model = demo.model();
     let shape = model.constraints().shape;
     let region = model.cropped_region();
-    let owner = cx.entity().clone();
+    let owner = cx.entity();
     let available = f32::from(w.viewport_size().width);
     let side = if available < 720. {
         (available - 122.).clamp(200., 520.)
@@ -122,7 +122,7 @@ pub(crate) fn render(app: &GalleryApp, w: &mut Window, cx: &mut Context<GalleryA
                 cx.notify();
             })
         });
-    let ratio = cx.entity().clone();
+    let ratio = cx.entity();
     let placement = ratio.clone();
     let toggle = ratio.clone();
     let options = div()
@@ -201,7 +201,7 @@ pub(crate) fn render(app: &GalleryApp, w: &mut Window, cx: &mut Context<GalleryA
                 .style(TypeStyle::BodyStrong),
         )
         .child(fluent_text(format!("X {:.0}    Y {:.0}", region.x, region.y)).secondary());
-    let picker = cx.entity().clone();
+    let picker = cx.entity();
     let save = picker.clone();
     let reset = picker.clone();
     let actions = div()

@@ -1107,7 +1107,6 @@ impl Element for DropTargetTracker {
 }
 
 /// WinUI 3 / Windows OLE Drag and Drop container.
-
 ///
 /// Can act as a **drop target** (accepting `CF_HDROP` files and `CF_UNICODETEXT` text with the
 /// native Windows `IDropTargetHelper` drag image), a **drag source** (offering files and/or text

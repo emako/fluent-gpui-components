@@ -20,8 +20,8 @@ pub fn render_breadcrumb(
 ) -> AnyElement {
     const CRUMBS: [&str; 4] = ["Home", "Documents", "Projects", "Fluent"];
     let folders: Vec<String> = (1..=150).map(|i| format!("Folder {i}")).collect();
-    let v_basic = cx.entity().clone();
-    let v_ovf = cx.entity().clone();
+    let v_basic = cx.entity();
+    let v_ovf = cx.entity();
     let status = match app.breadcrumb_click {
         Some(idx) => format!("Last clicked segment: {}", idx + 1),
         None => "Click a crumb to navigate.".to_string(),
@@ -102,14 +102,14 @@ pub fn render_nav_view(
         NavItem::footer(5, Some("Help"), "Help"),
     ];
 
-    let v_mode_toggle = cx.entity().clone();
-    let v_mode_sel = cx.entity().clone();
-    let v_hide_set = cx.entity().clone();
-    let v_pick_set = cx.entity().clone();
-    let v_hide_hdr = cx.entity().clone();
-    let v_sel = cx.entity().clone();
-    let v_back = cx.entity().clone();
-    let v_pick_sug = cx.entity().clone();
+    let v_mode_toggle = cx.entity();
+    let v_mode_sel = cx.entity();
+    let v_hide_set = cx.entity();
+    let v_pick_set = cx.entity();
+    let v_hide_hdr = cx.entity();
+    let v_sel = cx.entity();
+    let v_back = cx.entity();
+    let v_pick_sug = cx.entity();
 
     let options_row = div()
         .w_full()
@@ -268,7 +268,7 @@ pub fn render_selector_bar(
         .get(app.selector_idx)
         .map(|it| format!("Filter: {}", it.label))
         .unwrap_or_else(|| "No filter selected.".into());
-    let v = cx.entity().clone();
+    let v = cx.entity();
 
     div()
         .w_full()
@@ -324,10 +324,10 @@ pub fn render_tabview(
     _w: &mut Window,
     cx: &mut Context<GalleryApp>,
 ) -> AnyElement {
-    let v_sel = cx.entity().clone();
-    let v_cls = cx.entity().clone();
-    let v_add = cx.entity().clone();
-    let v_mv = cx.entity().clone();
+    let v_sel = cx.entity();
+    let v_cls = cx.entity();
+    let v_add = cx.entity();
+    let v_mv = cx.entity();
 
     let tabs: Vec<TabItem> = app
         .tab_ids
@@ -420,8 +420,8 @@ pub fn render_tabview(
 }
 
 pub fn render_badge(app: &GalleryApp, _w: &mut Window, cx: &mut Context<GalleryApp>) -> AnyElement {
-    let v_add = cx.entity().clone();
-    let v_sub = cx.entity().clone();
+    let v_add = cx.entity();
+    let v_sub = cx.entity();
     div()
         .w_full()
         .flex()
@@ -472,7 +472,7 @@ pub fn render_infobar(
     let mut bars = div().w_full().flex().flex_col().gap(px(8.0));
     for (i, (title, sev)) in specs.into_iter().enumerate() {
         if app.infobar_open[i] {
-            let v = cx.entity().clone();
+            let v = cx.entity();
             bars = bars.child(
                 info_bar(format!("bar-{i}"), title)
                     .open(true)
@@ -487,7 +487,7 @@ pub fn render_infobar(
             );
         }
     }
-    let v_rst = cx.entity().clone();
+    let v_rst = cx.entity();
     let any_open = app.infobar_open.iter().any(|&o| o);
     let mut stack = div().w_full().flex().flex_col().gap(px(8.0));
     if any_open {
@@ -557,8 +557,8 @@ pub fn render_progress(
     _w: &mut Window,
     cx: &mut Context<GalleryApp>,
 ) -> AnyElement {
-    let v_val = cx.entity().clone();
-    let v_ind = cx.entity().clone();
+    let v_val = cx.entity();
+    let v_ind = cx.entity();
 
     div()
         .w_full()
@@ -785,7 +785,7 @@ pub fn render_autosuggest(
         Some(submitted) => format!("Submitted: {submitted}"),
         None => "Type a city name.".to_string(),
     };
-    let v_query = cx.entity().clone();
+    let v_query = cx.entity();
 
     div()
         .w_full()
@@ -826,7 +826,7 @@ pub fn render_numberbox(
     _w: &mut Window,
     cx: &mut Context<GalleryApp>,
 ) -> AnyElement {
-    let v = cx.entity().clone();
+    let v = cx.entity();
     div()
         .w_full()
         .flex()
@@ -863,7 +863,7 @@ pub fn render_numberbox(
                 .spin_placement(fluent_gpui_components::NumberBoxSpinPlacement::Compact)
                 .description("Try (2 + 3) * 4 and press Enter. Clear the field for an empty value.")
                 .on_change({
-                    let v = cx.entity().clone();
+                    let v = cx.entity();
                     move |val, _, cx| {
                         v.update(cx, |a, cx| {
                             a.quantity = val;
@@ -1067,7 +1067,7 @@ pub fn render_textbox(
         if pass_chars == 1 { "" } else { "s" }
     );
 
-    let state = _cx.entity().clone();
+    let state = _cx.entity();
     let mut entry = text_box("tb-name", app.textbox_input.clone())
         .placeholder("Enter your name")
         .selection_highlight_color_when_not_focused(
@@ -1201,10 +1201,10 @@ pub fn render_title_bar(
     window: &mut Window,
     cx: &mut Context<GalleryApp>,
 ) -> AnyElement {
-    let v_back = cx.entity().clone();
-    let v_pane1 = cx.entity().clone();
-    let v_pane2 = cx.entity().clone();
-    let v_pane3 = cx.entity().clone();
+    let v_back = cx.entity();
+    let v_pane1 = cx.entity();
+    let v_pane2 = cx.entity();
+    let v_pane3 = cx.entity();
     let slots_visible = (app.tb_pane_clicks & 1) != 0;
 
     let mut slots_bar = title_bar("tb-demo-slots", "Fluent Gallery")
@@ -1351,7 +1351,7 @@ pub fn render_materials(
         .items_center()
         .gap(px(8.0));
     for bd in choices {
-        let v = cx.entity().clone();
+        let v = cx.entity();
         btn_row = btn_row.child(
             button(format!("mat-bd-{}", bd.index()), bd.short_label())
                 .style(if cur == bd {
@@ -1461,11 +1461,11 @@ pub fn render_drag_drop(
         None => "Drag a card into Explorer, another app, or the target above.",
     };
 
-    let v_hover = cx.entity().clone();
-    let v_files = cx.entity().clone();
-    let v_text = cx.entity().clone();
-    let v_done1 = cx.entity().clone();
-    let v_done2 = cx.entity().clone();
+    let v_hover = cx.entity();
+    let v_files = cx.entity();
+    let v_text = cx.entity();
+    let v_done1 = cx.entity();
+    let v_done2 = cx.entity();
 
     let target = drag_drop("dd-target")
         .w_full()
