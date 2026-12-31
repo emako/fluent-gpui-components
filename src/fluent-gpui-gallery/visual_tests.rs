@@ -28,8 +28,9 @@ fn render_gallery_evidence() {
         crate::init_gallery(cx);
         FluentAnimator::set_override(ReducedMotionOverride::ForceOff, cx);
         FluentTheme::set_mode(ThemeMode::Light, cx);
+        let viewport = size(px(1160.), px(780.));
         let win = {
-            let bounds = Bounds::centered(None, size(px(1160.), px(780.)), cx);
+            let bounds = Bounds::centered(None, viewport, cx);
             cx.open_window(
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(bounds)),
@@ -56,7 +57,13 @@ fn render_gallery_evidence() {
             .unwrap()
         };
         cx.spawn(async move |cx| {
-            let output = check_async_render(capture_pages(win, &out, cx)).await;
+            let output = check_async_render(async {
+                // Centered bounds are capped by the desktop work area. Restore the
+                // reference viewport before measuring samples in the hidden window.
+                resize_gallery(win, viewport, cx, || true).await;
+                capture_pages(win, &out, cx).await;
+            })
+            .await;
             complete.replace(Some(output));
             cx.update(|cx| {
                 let _ = cx.update_window(*win, |_, w, _| w.remove_window());
@@ -875,6 +882,41 @@ fn check_panel_resize(
     );
 }
 
+async fn resize_gallery(
+    win: gpui::WindowHandle<GalleryApp>,
+    target: gpui::Size<gpui::Pixels>,
+    app: &mut gpui::AsyncApp,
+    ready: impl Fn() -> bool,
+) {
+    use std::time::{Duration, Instant};
+    app.update(|cx| cx.update_window(*win, |_, w, _| w.resize(target)).unwrap());
+    let deadline = Instant::now() + Duration::from_secs(4);
+    loop {
+        app.background_executor()
+            .timer(Duration::from_millis(18))
+            .await;
+        let actual = app.update(|cx| {
+            cx.update_window(*win, |_, w, cx| {
+                for _ in 0..3 {
+                    draw_reference_frame(w, cx);
+                }
+                w.viewport_size()
+            })
+            .unwrap()
+        });
+        if (actual.width - target.width).abs() < px(1.)
+            && (actual.height - target.height).abs() < px(1.)
+            && ready()
+        {
+            return;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "Gallery resize did not settle: {actual:?}, expected {target:?}"
+        );
+    }
+}
+
 async fn hover_and_resize(
     win: gpui::WindowHandle<GalleryApp>,
     out: &std::path::Path,
@@ -1021,33 +1063,10 @@ async fn hover_and_resize(
         (520., NavDisplayMode::Minimal, "28-minimal"),
         (1140., NavDisplayMode::Expanded, "29-expanded"),
     ] {
-        app.update(|cx| {
-            cx.update_window(*win, |_, w, _| w.resize(size(px(width), px(640.))))
-                .unwrap()
-        });
-        let deadline = Instant::now() + Duration::from_secs(4);
-        loop {
-            app.background_executor()
-                .timer(Duration::from_millis(18))
-                .await;
-            let actual = app.update(|cx| {
-                cx.update_window(*win, |_, w, cx| {
-                    for _ in 0..3 {
-                        draw_reference_frame(w, cx);
-                    }
-                    w.viewport_size()
-                })
-                .unwrap()
-            });
-            if (f32::from(actual.width) - width).abs() < 1. && nav.display_mode() == Some(mode) {
-                break;
-            }
-            assert!(
-                Instant::now() < deadline,
-                "Unexpected size or mode {actual:?} {:?}, expected {width} {mode:?}",
-                nav.display_mode()
-            );
-        }
+        resize_gallery(win, size(px(width), px(640.)), app, || {
+            nav.display_mode() == Some(mode)
+        })
+        .await;
         app.update(|cx| {
             cx.update_window(*win, |_, w, _| {
                 let image = w.render_to_image().unwrap();
@@ -1193,10 +1212,18 @@ fn capture_page(
             let bounds = FluentAnimator::anchor_bounds(key, cx)
                 .unwrap_or_else(|| panic!("Missing image bounds for {label}"));
             let cv = |p: gpui::Pixels| (f32::from(p) * scale).round() as u32;
-            let l = cv(bounds.left()).min(image.width() - 1);
-            let t = cv(bounds.top()).min(image.height() - 1);
-            let r = cv(bounds.right()).min(image.width());
-            let b = cv(bounds.bottom()).min(image.height());
+            let (l, t) = (cv(bounds.left()), cv(bounds.top()));
+            let (r, b) = (cv(bounds.right()), cv(bounds.bottom()));
+            assert!(
+                bounds.left() >= px(0.)
+                    && bounds.top() >= px(0.)
+                    && l < r
+                    && t < b
+                    && r <= image.width()
+                    && b <= image.height(),
+                "clipped media {theme} / {label}: {bounds:?} at {scale}x in {:?}",
+                image.dimensions()
+            );
             let sample = image.get_pixel(l, t);
             let mut changed = 0;
             let mut ink = 0;
