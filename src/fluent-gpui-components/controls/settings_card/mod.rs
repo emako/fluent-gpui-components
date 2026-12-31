@@ -353,13 +353,16 @@ impl RenderOnce for SettingsCard {
         if layout.show_icon
             && let Some(icon) = self.icon
         {
+            // Center the optically scaled FontIcon without clipping it to the 20 DIP slot.
+            let slot = div()
+                .size(px(20.0))
+                .flex_shrink_0()
+                .flex()
+                .items_center()
+                .justify_center();
             let icon = match icon {
-                Icon::Glyph(name) => font_icon(name).size(20.0).color(b.text).into_any_element(),
-                Icon::Element(el) => div()
-                    .size_full()
-                    .opacity(if self.enabled { 1.0 } else { 0.4 })
-                    .child(el)
-                    .into_any_element(),
+                Icon::Glyph(name) => slot.child(font_icon(name).size(20.0).color(b.text)),
+                Icon::Element(el) => slot.opacity(if self.enabled { 1.0 } else { 0.4 }).child(el),
             };
             indent = indent.max(42.0);
             heading = heading.child(
@@ -368,7 +371,7 @@ impl RenderOnce for SettingsCard {
                     .flex_shrink_0()
                     .flex()
                     .pl(px(if rtl { 20.0 } else { 2.0 }))
-                    .child(div().size(px(20.0)).overflow_hidden().child(icon)),
+                    .child(icon),
             );
         } else if layout.show_text && indent > 0.0 {
             heading = heading.child(div().w(px(indent)).flex_shrink_0());
